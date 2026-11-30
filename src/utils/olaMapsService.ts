@@ -17,6 +17,7 @@ import {
   isHillAreaToken
 } from '../data/indianCities';
 import { searchIndianLandmarks, POPULAR_INDIAN_LANDMARKS } from '../data/indianLandmarks';
+import { getAdminAuthHeaders } from './adminAuth';
 import {
   DEFAULT_PRICING_ENGINE_CONFIG,
   mergePricingConfig,
@@ -228,7 +229,7 @@ export async function saveAdminPricingConfig(
   try {
     const res = await fetch('/api/maps?action=pricing-config', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         action: 'pricing-config',
         config: prepared,
@@ -248,7 +249,7 @@ export async function saveAdminPricingConfig(
       return saved;
     }
   } catch (err: any) {
-    if (err?.message && err.message.includes('rejected') || err?.message?.includes('Profit')) {
+    if (err?.message && (err.message.includes('rejected') || err.message.includes('Profit') || err.message.includes('authentication'))) {
       throw err;
     }
   }
@@ -261,7 +262,9 @@ export async function saveAdminPricingConfig(
 
 export async function fetchPricingVersions(): Promise<{ versions: any[]; auditLogs: any[] }> {
   try {
-    const res = await fetch('/api/maps?action=pricing-versions');
+    const res = await fetch('/api/maps?action=pricing-versions', {
+      headers: getAdminAuthHeaders()
+    });
     if (res.ok) {
       const data = await res.json();
       return {
@@ -276,7 +279,7 @@ export async function fetchPricingVersions(): Promise<{ versions: any[]; auditLo
 export async function rollbackPricingVersion(version: number, actor = 'Admin Console'): Promise<AdminPricingConfig> {
   const res = await fetch('/api/maps?action=pricing-rollback', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ action: 'pricing-rollback', version, actor })
   });
   const data = await res.json();
@@ -349,10 +352,12 @@ export async function submitManualQuoteRequest(payload: {
 
 export async function fetchManualQuoteRequests(): Promise<any[]> {
   try {
-    const res = await fetch('/api/maps?action=manual-quote');
+    const res = await fetch('/api/maps?action=manual-quote', {
+      headers: getAdminAuthHeaders()
+    });
     if (res.ok) {
       const data = await res.json();
-      return Array.isArray(data?.tickets) ? data.tickets : [];
+      return Array.isArray(data?.requests) ? data.requests : Array.isArray(data?.tickets) ? data.tickets : [];
     }
   } catch {}
   return [];
@@ -960,7 +965,9 @@ export async function fetchLiveDriverTelemetry(params: {
  */
 export async function fetchApiMonitoringMetrics(): Promise<any> {
   try {
-    const res = await fetch('/api/maps?action=monitoring');
+    const res = await fetch('/api/maps?action=monitoring', {
+      headers: getAdminAuthHeaders()
+    });
     if (res.ok) {
       const data = await res.json();
       return data?.metrics || null;

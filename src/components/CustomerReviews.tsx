@@ -10,7 +10,6 @@ import {
   MapPin,
   Car,
   Mail,
-  Settings,
   AlertCircle,
   ExternalLink
 } from 'lucide-react';
@@ -29,48 +28,9 @@ export interface Review {
 }
 
 const STORAGE_KEY = 'safar_customer_reviews_v1';
-const EMAIL_CONFIG_STORAGE_KEY = 'safar_review_email_config_v1';
 const REVIEWS_EVENT = 'safar-reviews-updated';
 
 export const REVIEW_ALERT_RECIPIENT_EMAIL = 'safarindiacabs01@gmail.com';
-
-export interface ReviewEmailConfig {
-  resendApiKey: string;
-  emailJsServiceId: string;
-  emailJsTemplateId: string;
-  emailJsPublicKey: string;
-}
-
-export function loadReviewEmailConfig(): ReviewEmailConfig {
-  try {
-    const raw = localStorage.getItem(EMAIL_CONFIG_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        resendApiKey: parsed.resendApiKey || '',
-        emailJsServiceId: parsed.emailJsServiceId || '',
-        emailJsTemplateId: parsed.emailJsTemplateId || '',
-        emailJsPublicKey: parsed.emailJsPublicKey || ''
-      };
-    }
-  } catch {
-    // ignore
-  }
-  return {
-    resendApiKey: '',
-    emailJsServiceId: '',
-    emailJsTemplateId: '',
-    emailJsPublicKey: ''
-  };
-}
-
-export function saveReviewEmailConfig(cfg: ReviewEmailConfig): void {
-  try {
-    localStorage.setItem(EMAIL_CONFIG_STORAGE_KEY, JSON.stringify(cfg));
-  } catch {
-    // ignore
-  }
-}
 
 const DEFAULT_REVIEWS: Review[] = [
   {
@@ -163,122 +123,17 @@ export interface EmailDispatchResult {
   whatsappAlertSent?: boolean;
 }
 
-export async function dispatchReviewEmailAlert(rev: Review): Promise<EmailDispatchResult> {
+export async function dispatchReviewEmailAlert(
+  rev: Review,
+  honeypotValue = ''
+): Promise<EmailDispatchResult> {
   const submittedAt = new Date().toLocaleString('en-IN', {
     timeZone: 'Asia/Kolkata',
     dateStyle: 'medium',
     timeStyle: 'short'
   });
 
-  const savedCfg = loadReviewEmailConfig();
-  const emailJsServiceId = (
-    savedCfg.emailJsServiceId ||
-    import.meta.env.VITE_EMAILJS_SERVICE_ID ||
-    ''
-  ).trim();
-  const emailJsTemplateId = (
-    savedCfg.emailJsTemplateId ||
-    import.meta.env.VITE_EMAILJS_TEMPLATE_ID ||
-    ''
-  ).trim();
-  const emailJsPublicKey = (
-    savedCfg.emailJsPublicKey ||
-    import.meta.env.VITE_EMAILJS_PUBLIC_KEY ||
-    ''
-  ).trim();
-  const resendApiKey = (savedCfg.resendApiKey || '').trim();
-
-  const emailSubject = `★ New ${rev.rating}-Star Review from ${rev.name} (${rev.city}) - Safar India Cabs`;
-  let clientDelivered = false;
-  let clientProvider = '';
-  let needsActivation = false;
-  let activationMessage = '';
-
-  // 1. Direct Client-side EmailJS API call if EmailJS keys are configured
-  if (
-    emailJsServiceId &&
-    emailJsTemplateId &&
-    emailJsPublicKey &&
-    emailJsServiceId !== 'your_emailjs_service_id'
-  ) {
-    try {
-      const ejsRes = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          service_id: emailJsServiceId,
-          template_id: emailJsTemplateId,
-          user_id: emailJsPublicKey,
-          template_params: {
-            to_email: REVIEW_ALERT_RECIPIENT_EMAIL,
-            customer_name: rev.name,
-            from_name: rev.name,
-            city: rev.city,
-            route: rev.route,
-            car: rev.car,
-            star_rating: `${rev.rating} / 5 Stars`,
-            rating: String(rev.rating),
-            review_message: rev.review,
-            message: rev.review,
-            submitted_at: submittedAt,
-            subject: emailSubject
-          }
-        })
-      });
-      if (ejsRes.ok) {
-        clientDelivered = true;
-        clientProvider = 'emailjs';
-      }
-    } catch {
-      // Fall through to browser FormSubmit & backend Resend API
-    }
-  }
-
-  // 2. Direct Browser-Side FormSubmit AJAX Call (includes genuine Browser Origin & Referer headers)
-  if (!clientDelivered && !resendApiKey) {
-    try {
-      const formData = new FormData();
-      formData.append('_subject', emailSubject);
-      formData.append('_template', 'table');
-      formData.append('_captcha', 'false');
-      formData.append('Customer_Name', rev.name);
-      formData.append('City', rev.city);
-      formData.append('Trip_Route', rev.route);
-      formData.append('Cab_Category', rev.car);
-      formData.append('Star_Rating', `${rev.rating} / 5 Stars`);
-      formData.append('Review_Message', rev.review);
-      formData.append('Submitted_At', submittedAt);
-
-      const fsRes = await fetch(`https://formsubmit.co/ajax/${REVIEW_ALERT_RECIPIENT_EMAIL}`, {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json'
-        },
-        body: formData
-      });
-      const fsData = await fsRes.json().catch(() => null);
-      const isFsSuccess =
-        fsRes.ok &&
-        (fsData?.success === true || String(fsData?.success).toLowerCase() === 'true');
-      const msg = String(fsData?.message || '');
-
-      if (isFsSuccess) {
-        clientDelivered = true;
-        clientProvider = 'formsubmit_browser';
-      } else if (
-        msg.toLowerCase().includes('activate') ||
-        msg.toLowerCase().includes('activation') ||
-        msg.toLowerCase().includes('confirm')
-      ) {
-        needsActivation = true;
-        activationMessage = msg;
-      }
-    } catch {
-      // Fall through to backend
-    }
-  }
-
-  // 3. Unified Serverless Backend API (/api/send-booking-sms?endpoint=send-review-email -> Resend API / EmailJS / Admin WhatsApp Alert)
+  // Route review notification strictly through server-side API (no frontend API keys)
   try {
     const apiRes = await fetch('/api/send-booking-sms?endpoint=send-review-email', {
       method: 'POST',
@@ -293,10 +148,7 @@ export async function dispatchReviewEmailAlert(rev: Review): Promise<EmailDispat
         rating: rev.rating,
         reviewMessage: rev.review,
         date: submittedAt,
-        resendApiKey: resendApiKey || undefined,
-        emailJsServiceId: emailJsServiceId || undefined,
-        emailJsTemplateId: emailJsTemplateId || undefined,
-        emailJsPublicKey: emailJsPublicKey || undefined
+        website: honeypotValue
       })
     });
     const apiData = await apiRes.json().catch(() => null);
@@ -307,23 +159,15 @@ export async function dispatchReviewEmailAlert(rev: Review): Promise<EmailDispat
         whatsappAlertSent: apiData.whatsappAlertSent
       };
     }
-    if (apiData?.needsFormSubmitActivation) {
-      needsActivation = true;
-      activationMessage = apiData.activationMessage || activationMessage;
-    }
     return {
-      delivered: clientDelivered,
-      provider: clientProvider || undefined,
-      needsActivation,
-      activationMessage,
+      delivered: false,
+      needsActivation: Boolean(apiData?.needsFormSubmitActivation),
+      activationMessage: apiData?.activationMessage || '',
       whatsappAlertSent: Boolean(apiData?.whatsappAlertSent)
     };
   } catch {
     return {
-      delivered: clientDelivered,
-      provider: clientProvider || undefined,
-      needsActivation,
-      activationMessage
+      delivered: false
     };
   }
 }
@@ -373,10 +217,7 @@ export const WriteReviewForm: React.FC<ReviewFormProps> = ({
   const [activationNotice, setActivationNotice] = useState('');
   const [lastSubmittedReview, setLastSubmittedReview] = useState<Review | null>(null);
 
-  // Optional EmailJS / Resend Settings panel for Owner
-  const [showEmailSettings, setShowEmailSettings] = useState(false);
-  const [emailConfig, setEmailConfig] = useState<ReviewEmailConfig>(() => loadReviewEmailConfig());
-  const [configSavedNotice, setConfigSavedNotice] = useState('');
+  const [honeypot, setHoneypot] = useState('');
 
   useEffect(() => {
     if (currentUser?.name && !name) {
@@ -390,12 +231,6 @@ export const WriteReviewForm: React.FC<ReviewFormProps> = ({
     3: '3/5 · Good',
     4: '4/5 · Very Good',
     5: '5/5 · Excellent Service!'
-  };
-
-  const handleSaveEmailConfig = () => {
-    saveReviewEmailConfig(emailConfig);
-    setConfigSavedNotice('Email API settings saved! Future reviews will use these credentials.');
-    setTimeout(() => setConfigSavedNotice(''), 4000);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -444,7 +279,7 @@ export const WriteReviewForm: React.FC<ReviewFormProps> = ({
       onReviewSubmitted(newReview);
     }
 
-    const emailResult = await dispatchReviewEmailAlert(newReview);
+    const emailResult = await dispatchReviewEmailAlert(newReview, honeypot);
     setIsSubmitting(false);
 
     if (emailResult.delivered) {
@@ -514,109 +349,20 @@ export const WriteReviewForm: React.FC<ReviewFormProps> = ({
                 {ratingLabels[hoverRating || rating]}
               </span>
             </div>
-
-            <button
-              type="button"
-              onClick={() => setShowEmailSettings((prev) => !prev)}
-              title="Configure EmailJS / Resend API Key for safarindiacabs01@gmail.com"
-              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 transition cursor-pointer"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
           </div>
         </div>
 
-        {/* Collapsible EmailJS / Resend Configuration Box */}
-        {showEmailSettings && (
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                <Mail className="w-4 h-4 text-amber-600" />
-                <span>Email Notification Setup ({REVIEW_ALERT_RECIPIENT_EMAIL})</span>
-              </div>
-              <span className="text-[10px] text-slate-500">Resend API or EmailJS</span>
-            </div>
-            <p className="text-[11px] text-slate-600 leading-relaxed">
-              Enter either your <strong>Resend API Key</strong> OR your{' '}
-              <strong>EmailJS Service ID, Template ID &amp; Public Key</strong> below to send instant
-              emails directly via your account:
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
-                  Resend API Key (Optional: re_...)
-                </label>
-                <input
-                  type="password"
-                  value={emailConfig.resendApiKey}
-                  onChange={(e) =>
-                    setEmailConfig((prev) => ({ ...prev, resendApiKey: e.target.value }))
-                  }
-                  placeholder="re_123456789..."
-                  className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
-                  EmailJS Service ID (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={emailConfig.emailJsServiceId}
-                  onChange={(e) =>
-                    setEmailConfig((prev) => ({ ...prev, emailJsServiceId: e.target.value }))
-                  }
-                  placeholder="service_xxxxxxx"
-                  className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
-                  EmailJS Template ID (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={emailConfig.emailJsTemplateId}
-                  onChange={(e) =>
-                    setEmailConfig((prev) => ({ ...prev, emailJsTemplateId: e.target.value }))
-                  }
-                  placeholder="template_xxxxxxx"
-                  className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
-                  EmailJS Public Key (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={emailConfig.emailJsPublicKey}
-                  onChange={(e) =>
-                    setEmailConfig((prev) => ({ ...prev, emailJsPublicKey: e.target.value }))
-                  }
-                  placeholder="Public Key"
-                  className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
-                />
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              {configSavedNotice ? (
-                <span className="text-[11px] font-bold text-emerald-700">{configSavedNotice}</span>
-              ) : (
-                <span className="text-[10px] text-slate-500">
-                  Without keys, FormSubmit free email relay &amp; WhatsApp Admin alert are used automatically.
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={handleSaveEmailConfig}
-                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-xs transition cursor-pointer"
-              >
-                Save Email Settings
-              </button>
-            </div>
-          </div>
-        )}
+        {/* Invisible anti-spam honeypot field */}
+        <input
+          type="text"
+          name="website"
+          value={honeypot}
+          onChange={(e) => setHoneypot(e.target.value)}
+          tabIndex={-1}
+          autoComplete="off"
+          aria-hidden="true"
+          className="hidden"
+        />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
@@ -738,14 +484,6 @@ export const WriteReviewForm: React.FC<ReviewFormProps> = ({
                 <span>Open Gmail ({REVIEW_ALERT_RECIPIENT_EMAIL})</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
-              <button
-                type="button"
-                onClick={() => setShowEmailSettings(true)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-bold text-[11px] transition cursor-pointer"
-              >
-                <Settings className="w-3 h-3" />
-                <span>Or Enter Resend / EmailJS Key</span>
-              </button>
             </div>
           </div>
         )}

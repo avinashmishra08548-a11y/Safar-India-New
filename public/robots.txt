@@ -1,5 +1,9 @@
 User-agent: *
 Allow: /
+Disallow: /admin
+Disallow: /admin-login
+Disallow: /owner
+Disallow: /api/
 
 # Host
 Host: https://safarindiacabs.com

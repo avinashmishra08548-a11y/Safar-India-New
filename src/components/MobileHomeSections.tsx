@@ -27,6 +27,8 @@ import {
 import { getAdminPricingConfigSync } from '../utils/olaMapsService';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from '../utils/whatsapp';
 import { SAFAR_CONTACT_INFO } from './AboutAndHelpViews';
+import { motion } from 'motion/react';
+import { EDITORIAL_EASE } from './MotionPrimitives';
 
 interface HomeTopContextBarProps {
   currentUser: CustomerUser | null;
@@ -230,30 +232,42 @@ export const QuickServiceGrid: React.FC<QuickServiceGridProps> = ({ tripType, on
 
   return (
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-      {services.map((svc) => {
+      {services.map((svc, idx) => {
         const IconComp = svc.icon;
         const isActive =
           tripType === svc.id ||
           (svc.id === 'roundtrip' && (tripType === 'multiday' || tripType === 'custom'));
         return (
-          <button
+          <motion.button
             key={svc.id}
             type="button"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, delay: idx * 0.05, ease: EDITORIAL_EASE }}
+            whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.97 }}
             onClick={() => onSelectMode(svc.id)}
-            className={`min-h-[68px] p-3.5 rounded-2xl text-left transition-all cursor-pointer border flex items-center gap-3 active:scale-[0.98] ${
+            className={`relative min-h-[68px] p-3.5 rounded-2xl text-left transition-colors cursor-pointer border flex items-center gap-3 overflow-hidden ${
               isActive
-                ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
-                : 'bg-white text-slate-900 border-slate-200/85 hover:border-amber-400'
+                ? 'text-white border-slate-900 shadow-md'
+                : 'bg-white text-slate-900 border-slate-200/85 hover:border-amber-400 shadow-2xs'
             }`}
           >
+            {isActive && (
+              <motion.span
+                layoutId="quickServiceActiveBg"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute inset-0 bg-slate-900 rounded-2xl"
+              />
+            )}
             <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                isActive ? 'bg-amber-400 text-slate-950' : 'bg-amber-50 text-amber-700'
+              className={`relative z-10 w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-transform duration-300 ${
+                isActive ? 'bg-amber-400 text-slate-950 scale-105' : 'bg-amber-50 text-amber-700'
               }`}
             >
               <IconComp className="w-5 h-5" />
             </div>
-            <div className="min-w-0">
+            <div className="relative z-10 min-w-0">
               <div className="text-xs sm:text-sm font-extrabold leading-tight truncate">{svc.title}</div>
               <div
                 className={`text-[11px] mt-0.5 truncate ${
@@ -263,7 +277,7 @@ export const QuickServiceGrid: React.FC<QuickServiceGridProps> = ({ tripType, on
                 {svc.subtitle}
               </div>
             </div>
-          </button>
+          </motion.button>
         );
       })}
     </div>
@@ -377,10 +391,14 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
       </div>
 
       <div className="flex lg:grid lg:grid-cols-4 gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 lg:mx-0 lg:px-0 snap-x snap-mandatory">
-        {fareMap.map(({ cab, fare }) => (
-          <div
+        {fareMap.map(({ cab, fare }, idx) => (
+          <motion.div
             key={cab.id}
-            className="snap-start shrink-0 w-[238px] lg:w-auto bg-white border border-slate-200/85 rounded-2xl overflow-hidden flex flex-col justify-between shadow-2xs hover:border-amber-400 transition-colors"
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.15 }}
+            transition={{ duration: 0.45, delay: idx * 0.06, ease: EDITORIAL_EASE }}
+            className="safar-card-lift group snap-start shrink-0 w-[238px] lg:w-auto bg-white border border-slate-200/85 rounded-2xl overflow-hidden flex flex-col justify-between shadow-2xs hover:border-amber-400"
           >
             <div>
               <div className="relative h-28 w-full bg-slate-100 overflow-hidden">
@@ -390,9 +408,9 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
                   loading="lazy"
                   decoding="async"
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover object-center"
+                  className="w-full h-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-105"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/65 via-transparent to-transparent" />
                 <div className="absolute bottom-2 left-3 right-3 text-[11px] font-semibold text-white/95 truncate">
                   {cab.capacityPassengers} Seats · {cab.capacityLuggage} Bags · AC
                 </div>
@@ -413,21 +431,29 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
                 <div className="text-[10px] text-slate-500 font-medium">
                   {routeRequiresManualQuote ? 'Starts at' : 'Est. Total'}
                 </div>
-                <div className="text-base font-extrabold text-slate-950 font-mono tabular-nums">
+                <motion.div
+                  key={`${cab.id}-${fare.totalFare}`}
+                  initial={{ opacity: 0.4, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.25 }}
+                  className="text-base font-extrabold text-slate-950 font-mono tabular-nums"
+                >
                   {routeRequiresManualQuote ? formatINR(cab.minFare ?? 1299) : formatINR(fare.totalFare)}
-                </div>
+                </motion.div>
               </div>
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ scale: 1.04 }}
+                whileTap={{ scale: 0.95 }}
                 onClick={() =>
                   routeRequiresManualQuote ? onExploreAllCabs() : onSelectCab(cab, fare)
                 }
-                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-amber-400 text-amber-400 hover:text-slate-950 font-bold text-xs transition cursor-pointer whitespace-nowrap"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-amber-400 text-amber-400 hover:text-slate-950 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
               >
                 Book →
-              </button>
+              </motion.button>
             </div>
-          </div>
+          </motion.div>
         ))}
       </div>
     </section>
@@ -537,20 +563,24 @@ export const HomeRoutesAndPartnerHub: React.FC<HomeRoutesAndPartnerHubProps> = (
 
         <div className="bg-white border border-slate-200/85 rounded-3xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
           {topRoutes.map((route, idx) => (
-            <button
+            <motion.button
               key={`${route.from}-${route.to}-${idx}`}
               type="button"
+              initial={{ opacity: 0, x: -10 }}
+              whileInView={{ opacity: 1, x: 0 }}
+              viewport={{ once: true, amount: 0.1 }}
+              transition={{ duration: 0.35, delay: idx * 0.04, ease: EDITORIAL_EASE }}
               onClick={() => onSelectRoute(route)}
-              className="w-full min-h-[64px] px-4 py-3.5 hover:bg-slate-50 active:bg-amber-50/50 transition flex items-center justify-between gap-3 text-left cursor-pointer"
+              className="group w-full min-h-[64px] px-4 py-3.5 hover:bg-amber-50/40 active:bg-amber-50/70 transition-colors flex items-center justify-between gap-3 text-left cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-slate-100 group-hover:bg-amber-100 text-slate-700 flex items-center justify-center shrink-0 transition-colors">
                   <MapPin className="w-4 h-4 text-amber-600" />
                 </div>
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
                     <span>{route.from}</span>
-                    <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-amber-600 group-hover:translate-x-0.5 transition-transform shrink-0" />
                     <span>{route.to}</span>
                   </div>
                   <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
@@ -570,9 +600,9 @@ export const HomeRoutesAndPartnerHub: React.FC<HomeRoutesAndPartnerHubProps> = (
                     {formatINR(route.startingPrice)}
                   </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-amber-700 group-hover:translate-x-0.5 transition-transform shrink-0" />
               </div>
-            </button>
+            </motion.button>
           ))}
         </div>
       </section>

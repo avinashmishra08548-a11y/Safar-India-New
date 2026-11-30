@@ -22,6 +22,7 @@ import { CustomerUser } from '../types';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from '../utils/whatsapp';
 import { SAFAR_CONTACT_INFO } from './AboutAndHelpViews';
 import { PWAInstallButton } from './PWAInstallButton';
+import { motion } from 'motion/react';
 
 export type NavTabId = 'booking' | 'routes' | 'rides' | 'about' | 'help';
 
@@ -205,7 +206,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
 
-            {/* Zone 2: Desktop Navigation Links with Active Highlight */}
+            {/* Zone 2: Desktop Navigation Links with Smooth Spring Active Indicator */}
             <nav className="hidden lg:flex items-center gap-1.5 text-xs font-bold" aria-label="Main navigation">
               {navItems.map((item) => {
                 const isActive = activeNavTab === item.id;
@@ -216,14 +217,25 @@ export const Header: React.FC<HeaderProps> = ({
                     type="button"
                     onClick={() => handleNavClick(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`min-h-[42px] px-4 py-2 rounded-xl transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+                    className={`relative min-h-[42px] px-4 py-2 rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                       isActive
-                        ? 'bg-amber-400 text-slate-950 font-black shadow-sm ring-2 ring-amber-400/30'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                        ? 'text-slate-950 font-black'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
                     }`}
                   >
-                    <IconComp className={`w-4 h-4 ${isActive ? 'text-slate-950 stroke-[2.3]' : 'text-amber-400'}`} />
-                    <span>{item.label}</span>
+                    {isActive && (
+                      <motion.span
+                        layoutId="desktopNavPill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                        className="absolute inset-0 rounded-xl bg-amber-400 shadow-sm ring-2 ring-amber-400/30"
+                      />
+                    )}
+                    <IconComp
+                      className={`relative z-10 w-4 h-4 ${
+                        isActive ? 'text-slate-950 stroke-[2.3]' : 'text-amber-400'
+                      }`}
+                    />
+                    <span className="relative z-10">{item.label}</span>
                   </button>
                 );
               })}

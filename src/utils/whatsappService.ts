@@ -1,15 +1,17 @@
 /**
- * WhatsAppService (TypeScript / Web & Serverless Client for Interakt WhatsApp API)
+ * WhatsAppService (TypeScript / Web & Serverless Client for Meta WhatsApp Business Cloud API)
  * Package: com.safarindiacabs.app
  *
- * Uses Safar India Cabs Verified Interakt WhatsApp API via Backend Proxy (/api/send-booking-sms?endpoint=send-whatsapp):
- * - Official WhatsApp API Number: 9570571516
- * - API_URL: https://api.interakt.ai/v1/public/message/
- * - Secret Authorization Header is stored securely in server-side .env (INTERAKT_AUTH_HEADER / INTERAKT_API_KEY)
+ * Uses Safar India Cabs Backend Proxy (/api/send-booking-sms?endpoint=send-whatsapp):
+ * - Primary Gateway: Meta WhatsApp Business Cloud API (v22.0)
+ * - Admin Alert & Helpline Number: 9570571516
+ * - Secret WHATSAPP_ACCESS_TOKEN & WHATSAPP_PHONE_NUMBER_ID stay strictly on server-side process.env
  */
 
-export const DEFAULT_WHATSAPP_PHONE_ID = '9570571516';
-export const DEFAULT_WHATSAPP_WABA_ID = '9570571516';
+import { getAdminAuthHeaders } from './adminAuth';
+
+export const DEFAULT_WHATSAPP_PHONE_ID = '';
+export const DEFAULT_WHATSAPP_WABA_ID = '';
 export const DEFAULT_WHATSAPP_ACCESS_TOKEN = '';
 export const INTERAKT_PUBLIC_API_URL = 'https://api.interakt.ai/v1/public/message/';
 
@@ -172,34 +174,34 @@ export function formatWhatsAppBookingConfirmationMessage(params: {
   const balanceStr = formatWhatsAppAmount(params.balancePayable ?? 0);
 
   return [
-    `🚗 SAFARINDIACABS | BOOKING CONFIRMATION`,
-    `Dear ${customerName},`,
-    `Greetings from SafarIndiaCabs!`,
-    `Your booking has been successfully confirmed. Please find your trip details below:`,
-    `┌──────────────────────────┐`,
-    `TRIP DETAILS`,
-    `├──────────────────────────┤`,
-    `• Booking ID: ${cleanId}`,
-    `• Pickup Location: ${params.pickup}`,
-    `• Drop Location: ${params.drop}`,
-    `• Date & Time: ${dateAndTime}`,
-    `• Cab Category: ${cabCategory}`,
-    `└──────────────────────────┘`,
-    `💵 FARE & PAYMENT BREAKUP`,
-    `• Total Fare: ₹${totalStr}/-`,
-    `• Advance Paid: ₹${advanceStr}/-`,
-    `• Balance Payable: ₹${balanceStr}/- (Payable to driver · Toll & Parking Extra)`,
+    `✅ *SAFAR INDIA CABS — RIDE CONFIRMED*`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
+    `Dear *${customerName}*,`,
+    `Your cab booking has been successfully confirmed!`,
     ``,
-    `📞 CUSTOMER SUPPORT`,
-    `• Helpline: +91-9570571516`,
-    `• Website: https://safarindiacabs.com`,
+    `📋 *TRIP DETAILS*`,
+    `• *Booking ID:* #${cleanId}`,
+    `• *Pickup:* ${params.pickup}`,
+    `• *Drop:* ${params.drop}`,
+    `• *Date & Time:* ${dateAndTime}`,
+    `• *Cab Category:* ${cabCategory}`,
     ``,
-    `We wish you a pleasant, safe, and comfortable journey! 🚖`
+    `💵 *FARE & PAYMENT SUMMARY*`,
+    `• *Total Fare:* ₹${totalStr}/-`,
+    `• *Advance Paid:* ₹${advanceStr}/-`,
+    `• *Balance Payable:* ₹${balanceStr}/-`,
+    `  _(Payable to driver · Toll & Parking Extra)_`,
+    ``,
+    `🚗 Driver & vehicle allotment details will be sent on WhatsApp before pickup.`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
+    `📞 *24×7 Support:* +91 9570571516`,
+    `🌐 https://safarindiacabs.com`,
+    `Wish you a safe & comfortable journey! 🚖`
   ].join('\n');
 }
 
 /**
- * 2) Customer Driver & Vehicle Allotment Message (Box-Drawing Design)
+ * 2) Customer Driver & Vehicle Allotment Message
  */
 export function formatWhatsAppDriverAllotmentCustomerMessage(params: {
   customerName?: string;
@@ -211,6 +213,7 @@ export function formatWhatsAppDriverAllotmentCustomerMessage(params: {
   driverPhone: string;
   vehicleCategory?: string;
   vehicleNumber: string;
+  balanceAmount?: number | string;
 }): string {
   const cleanId = String(params.bookingId || 'SIC').replace(/^#/, '').trim();
   const customerName = (params.customerName || 'Traveler').trim();
@@ -218,35 +221,34 @@ export function formatWhatsAppDriverAllotmentCustomerMessage(params: {
   const cleanDriverPhone = formatClean10DigitPhone(params.driverPhone);
   const vehicleCategory = formatCabCategoryFull(params.vehicleCategory);
   const vehicleNumber = String(params.vehicleNumber || 'Assigned').trim().toUpperCase();
+  const balanceStr =
+    params.balanceAmount !== undefined ? formatWhatsAppAmount(params.balanceAmount) : null;
 
   return [
-    `👨‍✈️ SAFARINDIACABS | DRIVER ALLOTMENT`,
+    `👨‍✈️ *SAFAR INDIA CABS — DRIVER & VEHICLE ALLOTTED*`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
+    `Dear *${customerName}*,`,
+    `Your chauffeur and vehicle have been assigned for your upcoming trip:`,
     ``,
-    `Dear ${customerName},`,
+    `📋 *TRIP SUMMARY*`,
+    `• *Booking ID:* #${cleanId}`,
+    `• *Route:* ${params.pickup} → ${params.drop}`,
+    `• *Pickup Date & Time:* ${dateAndTime}`,
     ``,
-    `Greetings from SafarIndiaCabs!`,
-    `Your driver and vehicle have been assigned for your upcoming trip. Details below:`,
-    ``,
-    `┌──────────────────────────┐`,
-    `TRIP SUMMARY`,
-    `├──────────────────────────┤`,
-    `• Booking ID: ${cleanId}`,
-    `• Route: ${params.pickup} to ${params.drop}`,
-    `• Pickup Date & Time: ${dateAndTime}`,
-    `└──────────────────────────┘`,
-    ``,
-    `🚗 DRIVER & VEHICLE DETAILS`,
-    `• Driver Name: ${(params.driverName || 'Assigned Driver').trim()}`,
-    `• Driver Contact: +91 ${cleanDriverPhone}`,
-    `• Vehicle Category: ${vehicleCategory}`,
-    `• Vehicle Number: ${vehicleNumber}`,
-    ``,
-    `Have a safe, comfortable, and pleasant journey! 🚖`
+    `🚘 *DRIVER & VEHICLE DETAILS*`,
+    `• *Driver Name:* ${(params.driverName || 'Assigned Driver').trim()}`,
+    `• *Driver Mobile:* +91 ${cleanDriverPhone}`,
+    `• *Vehicle:* ${vehicleCategory}`,
+    `• *Vehicle Number:* *${vehicleNumber}*`,
+    ...(balanceStr ? [``, `💵 *Balance Payable:* ₹${balanceStr}/- _(Toll & Parking Extra)_`] : []),
+    `━━━━━━━━━━━━━━━━━━━━━━`,
+    `📞 *24×7 Helpline:* +91 9570571516`,
+    `Have a safe & comfortable journey! 🚖`
   ].join('\n');
 }
 
 /**
- * 3) Driver Duty Allotment Message (Box-Drawing Design)
+ * 3) Driver New Pickup Assignment Message
  */
 export function formatWhatsAppDriverDutyAllotmentMessage(params: {
   driverName: string;
@@ -271,33 +273,30 @@ export function formatWhatsAppDriverDutyAllotmentMessage(params: {
   const balanceStr = formatWhatsAppAmount(params.balanceAmount ?? 0);
 
   return [
-    `🚖 SAFARINDIACABS | DRIVER DUTY ALLOTMENT`,
+    `🚖 *SAFAR INDIA CABS — NEW PICKUP ASSIGNMENT*`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
+    `Namaste *${rawDriverName} ji*,`,
+    `Aapko nayi pickup duty allot ki gayi hai:`,
     ``,
-    `Dear ${rawDriverName} ji,`,
+    `📋 *DUTY DETAILS*`,
+    `• *Booking ID:* #${cleanId}`,
+    `• *Customer Name:* ${customerName}`,
+    `• *Customer Phone:* +91 ${cleanCustomerPhone}`,
+    `• *Pickup Location:* ${params.pickup}`,
+    `• *Drop Location:* ${params.drop}`,
+    `• *Date & Time:* ${dateAndTime}`,
+    `• *Assigned Vehicle:* ${shortVehicle} (*${regNo}*)`,
     ``,
-    `Your pickup duty has been confirmed by SafarIndiaCabs. Details are given below:`,
+    `💵 *PAYMENT COLLECTION*`,
+    `• *Collect Balance:* *₹${balanceStr}/-*`,
+    `  _(Toll & Parking Extra as per actuals)_`,
     ``,
-    `┌──────────────────────────┐`,
-    `TRIP DETAILS`,
-    `├──────────────────────────┤`,
-    `• Booking ID: ${cleanId}`,
-    `• Customer Name: ${customerName}`,
-    `• Customer Mobile: +91 ${cleanCustomerPhone}`,
-    `• Pickup Location: ${params.pickup}`,
-    `• Drop Location: ${params.drop}`,
-    `• Date & Time: ${dateAndTime}`,
-    `• Vehicle: ${shortVehicle} (${regNo})`,
-    `└──────────────────────────┘`,
-    ``,
-    `💵 PAYMENT COLLECTION`,
-    `• Collect Balance: ₹${balanceStr}/- (Collect from customer)`,
-    ``,
-    `📌 Important Instructions:`,
-    `Call the customer immediately and reach the pickup location before time. Keep the vehicle clean and strictly follow the non-smoking/non-drinking policy.`,
-    ``,
-    `📞 HELP & SUPPORT`,
-    `• Helpline: +91-9570571516`,
-    `• Website: https://safarindiacabs.com`
+    `📌 *Driver Instructions:*`,
+    `• Customer ko turant call karke pickup confirm karein.`,
+    `• Time se 15 min pehle clean AC cab ke sath pahunchein.`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
+    `📞 *Dispatch Desk:* +91 9570571516`,
+    `🌐 https://safarindiacabs.com`
   ].join('\n');
 }
 
@@ -318,7 +317,7 @@ export class WhatsAppService {
   }
 
   /**
-   * 1️⃣ CUSTOMER LOGIN OTP (Template + Rich Text)
+   * 1️⃣ CUSTOMER LOGIN OTP (Meta Cloud API Template + Rich Text)
    */
   public sendCustomerOtp(
     customerPhone: string,
@@ -327,30 +326,46 @@ export class WhatsAppService {
     customerName: string = 'Traveler'
   ): Promise<boolean> {
     const phone = this.formatPhoneNumber(customerPhone);
-    const messageText =
-      `🔐 *Safar India Cabs Verification*\n\n` +
-      `Your login OTP is: *${otpCode}*\n` +
-      `Valid for 10 minutes. Do not share this with anyone.`;
+    const cleanOtp = String(otpCode).trim();
+    const messageText = [
+      `🔐 *SAFAR INDIA CABS | OTP LOGIN*`,
+      `━━━━━━━━━━━━━━━━━━━━━━`,
+      `Namaste *${customerName || 'Traveler'}* ji,`,
+      ``,
+      `Your One-Time Password (OTP) is:`,
+      `👉 *${cleanOtp}*`,
+      ``,
+      `⏱️ Valid for *10 minutes*.`,
+      `🔒 Please do not share this OTP with anyone.`,
+      `━━━━━━━━━━━━━━━━━━━━━━`,
+      `📞 24×7 Support: +91 9570571516`,
+      `🌐 www.safarindiacabs.com`
+    ].join('\n');
 
     const templateConfig: WhatsAppTemplateConfig = {
-      name: 'safar_booking_pin_update',
+      name: 'otp_verification',
       language: 'en_US',
       recipientName: customerName || 'Traveler',
-      referenceId: otpCode,
-      params: [customerName || 'Traveler', otpCode],
+      referenceId: cleanOtp,
+      params: [cleanOtp],
       backups: [
+        {
+          name: 'safar_booking_pin_update',
+          language: 'en_US',
+          params: [customerName || 'Traveler', cleanOtp]
+        },
         {
           name: 'safar_account_notice',
           language: 'en_US',
-          params: [customerName || 'Traveler', otpCode, 'instant account login']
+          params: [customerName || 'Traveler', cleanOtp, 'instant account login']
         },
         {
           name: 'safar_ride_update',
           language: 'en_US',
           params: [
             customerName || 'Traveler',
-            `OTP-${otpCode}`,
-            `Your Safar India Cabs verification code is ${otpCode}. Valid for 10 minutes.`
+            `OTP-${cleanOtp}`,
+            `Your Safar India Cabs login OTP is ${cleanOtp}. Valid for 10 minutes.`
           ]
         }
       ]
@@ -431,7 +446,7 @@ export class WhatsAppService {
   }
 
   /**
-   * 3️⃣ NEW BOOKING ALERT TO ADMIN (Complete Details + Owner Panel Update Notice)
+   * 3️⃣ NEW BOOKING ALERT TO ADMIN (Complete Details → Admin WhatsApp 9570571516)
    */
   public sendNewBookingAlertToAdmin(
     adminPhone: string,
@@ -443,30 +458,31 @@ export class WhatsAppService {
     details?: WhatsAppBookingDetails & { totalFare?: number | string },
     callback?: WhatsAppCallback
   ): Promise<boolean> {
-    const phone = this.formatPhoneNumber(adminPhone);
+    const phone = this.formatPhoneNumber(adminPhone || '9570571516');
     const cleanId = String(bookingId).replace(/^#/, '');
     const formattedDate = formatWhatsAppDateTime(details?.travelDateTime);
     const formattedCab = formatCabCategoryFull(details?.cabClass);
+    const cleanCustomerPhone = formatClean10DigitPhone(customerPhone);
 
     const messageText = [
-      `🚨 SAFARINDIACABS | NEW BOOKING ALERT`,
-      `┌──────────────────────────┐`,
-      `TRIP DETAILS`,
-      `├──────────────────────────┤`,
-      `• Booking ID: ${cleanId}`,
-      `• Customer: ${customerName} (+91 ${customerPhone})`,
-      `• Pickup Location: ${pickup}`,
-      ...(details?.pickupAddress ? [`• Pickup Address: ${details.pickupAddress}`] : []),
-      `• Drop Location: ${drop}`,
-      `• Date & Time: ${formattedDate}`,
-      `• Cab Category: ${formattedCab}`,
-      `└──────────────────────────┘`,
-      `💵 FARE & PAYMENT BREAKUP`,
-      `• Total Fare: ₹${formatWhatsAppAmount(details?.totalFare ?? 0)}/-`,
-      `• Advance Paid: ₹${formatWhatsAppAmount(details?.paidAmount ?? 0)}/-`,
-      `• Balance Payable: ₹${formatWhatsAppAmount(details?.balanceAmount ?? 0)}/- (Toll & Parking Extra)`,
-      ``,
-      `⚡ Please assign a driver from the Owner Panel.`
+      `🚨 *NEW BOOKING ALERT | SAFAR INDIA CABS*`,
+      `━━━━━━━━━━━━━━━━━━━━━━`,
+      `🆔 *Booking ID:* #${cleanId}`,
+      `👤 *Customer:* ${customerName}`,
+      `📞 *Mobile:* +91 ${cleanCustomerPhone}`,
+      `📍 *Pickup:* ${pickup}`,
+      ...(details?.pickupAddress ? [`🏠 *Address:* ${details.pickupAddress}`] : []),
+      `🏁 *Drop:* ${drop}`,
+      `📅 *Date & Time:* ${formattedDate}`,
+      `🚘 *Cab Category:* ${formattedCab}`,
+      `━━━━━━━━━━━━━━━━━━━━━━`,
+      `💵 *FARE & PAYMENT BREAKUP*`,
+      `• *Total Fare:* ₹${formatWhatsAppAmount(details?.totalFare ?? 0)}/-`,
+      `• *Advance Paid:* ₹${formatWhatsAppAmount(details?.paidAmount ?? 0)}/-`,
+      `• *Balance to Collect:* ₹${formatWhatsAppAmount(details?.balanceAmount ?? 0)}/-`,
+      `  _(Toll & Parking Extra)_`,
+      `━━━━━━━━━━━━━━━━━━━━━━`,
+      `⚡ *Action Required:* Assign Driver & Vehicle from Owner Panel immediately.`
     ].join('\n');
 
     const templateConfig: WhatsAppTemplateConfig = {
@@ -477,14 +493,38 @@ export class WhatsAppService {
       params: [
         cleanId,
         customerName,
-        `+91 ${customerPhone}`,
+        `+91 ${cleanCustomerPhone}`,
         pickup,
         drop,
         formattedDate,
         formattedCab,
-        String(details?.totalFare ?? 0),
-        String(details?.paidAmount ?? 0),
-        String(details?.balanceAmount ?? 0)
+        `${formatWhatsAppAmount(details?.totalFare ?? 0)}/-`,
+        `${formatWhatsAppAmount(details?.paidAmount ?? 0)}/-`,
+        `${formatWhatsAppAmount(details?.balanceAmount ?? 0)}/- (Toll & Parking Extra)`
+      ],
+      backups: [
+        {
+          name: 'new_booking_alert',
+          language: 'en_US',
+          params: [
+            cleanId,
+            customerName,
+            `+91 ${cleanCustomerPhone}`,
+            `${pickup} to ${drop}`,
+            formattedDate,
+            formattedCab,
+            `₹${formatWhatsAppAmount(details?.balanceAmount ?? 0)}/-`
+          ]
+        },
+        {
+          name: 'safar_ride_update',
+          language: 'en_US',
+          params: [
+            'Fleet Admin',
+            cleanId,
+            `NEW BOOKING: ${customerName} (+91 ${cleanCustomerPhone}) | ${pickup} to ${drop} (${formattedDate}) | ${formattedCab} | Total ₹${formatWhatsAppAmount(details?.totalFare ?? 0)}/- | Adv ₹${formatWhatsAppAmount(details?.paidAmount ?? 0)}/- | Bal ₹${formatWhatsAppAmount(details?.balanceAmount ?? 0)}/-`
+          ]
+        }
       ]
     };
 
@@ -631,7 +671,7 @@ export class WhatsAppService {
   }
 
   /**
-   * Core HTTP Sender Method (Dispatches via Backend Interakt API Proxy `/api/send-booking-sms?endpoint=send-whatsapp`)
+   * Core HTTP Sender Method (Dispatches via Backend Meta WhatsApp Business Cloud API Proxy)
    */
   public async sendTextMessage(
     recipientPhone: string,
@@ -640,25 +680,23 @@ export class WhatsAppService {
     templateConfig?: WhatsAppTemplateConfig
   ): Promise<boolean> {
     const activePhoneId = getWhatsAppPhoneId();
-    const activeToken = getWhatsAppAccessToken();
     const formattedPhone = this.formatPhoneNumber(recipientPhone);
 
     try {
       const serverRes = await fetch('/api/send-booking-sms?endpoint=send-whatsapp', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           endpoint: 'send-whatsapp',
           recipientPhone: formattedPhone,
           messageText,
-          phoneNumberId: activePhoneId,
-          accessToken: activeToken || undefined,
+          phoneNumberId: activePhoneId && activePhoneId !== '9570571516' ? activePhoneId : undefined,
           templateConfig
         })
       });
       const data = await serverRes.json().catch(() => null);
       if (data && data.success) {
-        callback?.onSuccess('Message Sent Successfully via Interakt API');
+        callback?.onSuccess('Message Sent Successfully via WhatsApp Business API');
         return true;
       }
       const err = new Error(data?.error || `HTTP Error Code: ${serverRes.status}`);

@@ -12,25 +12,33 @@
 
 import crypto from 'crypto';
 import dotenv from 'dotenv';
+import {
+  applySecurityHeaders,
+  enforceRateLimit,
+  isAdminRequest,
+  isHoneypotTriggered,
+  logAdminAction,
+  requireAdminAuth,
+  sendSafeError
+} from '../lib/apiSecurity.js';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
 
 export const ADMIN_PHONE_NUMBER =
-  process.env.ADMIN_PHONE_NUMBER || process.env.WHATSAPP_API_NUMBER || '9570571516';
+  process.env.ADMIN_PHONE_NUMBER || process.env.ADMIN_WHATSAPP_NUMBER || process.env.WHATSAPP_API_NUMBER || '9570571516';
 export const TARGET_REVIEW_EMAIL =
   process.env.REVIEW_ALERT_EMAIL || 'safarindiacabs01@gmail.com';
 export const ADMIN_WHATSAPP_NUMBER =
-  process.env.WHATSAPP_API_NUMBER || process.env.ADMIN_PHONE_NUMBER || '9570571516';
+  process.env.ADMIN_WHATSAPP_NUMBER || process.env.WHATSAPP_API_NUMBER || process.env.ADMIN_PHONE_NUMBER || '9570571516';
 
 // ============================================================================
-// TRACCAR LOCAL + CLOUD SMS GATEWAY (/api/send-sms)
+// TRACCAR LOCAL + CLOUD SMS GATEWAY (/api/send-sms) — Env Vars Only
 // ============================================================================
-export const DEFAULT_LOCAL_ENDPOINT = 'http://172.24.139.153:8082';
-export const DEFAULT_LOCAL_TOKEN = 'b45b4260-7725-485b-8a65-15a2dd324fb9';
+export const DEFAULT_LOCAL_ENDPOINT = '';
+export const DEFAULT_LOCAL_TOKEN = '';
 export const TRACCAR_CLOUD_ENDPOINT = 'https://www.traccar.org/sms/';
-export const DEFAULT_CLOUD_TOKEN =
-  'f81x7L5jTmSJNsNrLn_vP9:APA91bEZh7cloIKBCB0sozFUOBiX9TvBGH_Osxi8dM-HdoGWmXIlYhmZbxnKizpCoDSII5t66VaGz6UVO2tno2UpqRXji0X4J3PWFDsrKiy2H9y_kSKJOV8';
+export const DEFAULT_CLOUD_TOKEN = '';
 
 export let ACTIVE_LOCAL_ENDPOINT = process.env.TRACCAR_LOCAL_ENDPOINT || DEFAULT_LOCAL_ENDPOINT;
 export let ACTIVE_LOCAL_TOKEN = process.env.TRACCAR_LOCAL_TOKEN || DEFAULT_LOCAL_TOKEN;
@@ -221,26 +229,78 @@ export async function dispatchTraccarSms(phone, message, options = {}) {
 }
 
 // ============================================================================
-// INTERAKT WHATSAPP API DISPATCHER (/api/send-whatsapp)
-// Official Endpoint: https://api.interakt.ai/v1/public/message/
+// META WHATSAPP BUSINESS CLOUD API v22.0 DISPATCHER (+ INTERAKT FALLBACK)
+// Official Endpoint: https://graph.facebook.com/{version}/{PHONE_NUMBER_ID}/messages
+// All credentials strictly loaded from server-side process.env (never hardcoded)
 // ============================================================================
+export const META_GRAPH_API_VERSION = (process.env.WHATSAPP_GRAPH_VERSION || 'v22.0').trim();
 export const INTERAKT_API_URL =
   process.env.INTERAKT_API_URL || 'https://api.interakt.ai/v1/public/message/';
-export const DEFAULT_PHONE_NUMBER_ID =
-  process.env.WHATSAPP_API_NUMBER || process.env.WHATSAPP_PHONE_NUMBER_ID || '9570571516';
-export const DEFAULT_WABA_ID = process.env.WHATSAPP_WABA_ID || '9570571516';
+export const DEFAULT_PHONE_NUMBER_ID = (
+  process.env.WHATSAPP_PHONE_NUMBER_ID ||
+  process.env.META_WHATSAPP_PHONE_NUMBER_ID ||
+  ''
+).trim();
+export const DEFAULT_WABA_ID = (
+  process.env.WHATSAPP_WABA_ID ||
+  process.env.META_WHATSAPP_WABA_ID ||
+  ''
+).trim();
+
+function isValidMetaPhoneNumberId(val) {
+  const digits = String(val || '').trim();
+  // Meta Phone Number IDs are numeric IDs (typically 14-16 digits), distinct from 10-digit Indian phone numbers
+  return /^\d{11,22}$/.test(digits) && digits !== '9570571516';
+}
+
+export function getMetaWhatsAppConfig(customPhoneId, customAccessToken) {
+  const envToken = (
+    process.env.WHATSAPP_ACCESS_TOKEN ||
+    process.env.META_WHATSAPP_ACCESS_TOKEN ||
+    ''
+  ).trim();
+  const envPhoneId = (
+    process.env.WHATSAPP_PHONE_NUMBER_ID ||
+    process.env.META_WHATSAPP_PHONE_NUMBER_ID ||
+    ''
+  ).trim();
+
+  const resolvedPhoneId = isValidMetaPhoneNumberId(envPhoneId)
+    ? envPhoneId
+    : isValidMetaPhoneNumberId(customPhoneId)
+    ? String(customPhoneId).trim()
+    : '';
+
+  const trimmedCustomToken =
+    customAccessToken && typeof customAccessToken === 'string' && !customAccessToken.trim().startsWith('Basic ')
+      ? customAccessToken.trim()
+      : '';
+  const resolvedToken = envToken || trimmedCustomToken;
+
+  const safeVersion = /^v\d+\.\d+$/.test(META_GRAPH_API_VERSION) ? META_GRAPH_API_VERSION : 'v22.0';
+  const apiUrl = resolvedPhoneId
+    ? `https://graph.facebook.com/${safeVersion}/${resolvedPhoneId}/messages`
+    : '';
+
+  return {
+    token: resolvedToken,
+    phoneNumberId: resolvedPhoneId,
+    wabaId: DEFAULT_WABA_ID,
+    apiUrl,
+    isConfigured: Boolean(resolvedToken && resolvedPhoneId)
+  };
+}
 
 export function getInteraktAuthHeader(customToken) {
-  if (customToken && typeof customToken === 'string' && customToken.trim()) {
-    const trimmed = customToken.trim();
-    return trimmed.startsWith('Basic ') ? trimmed : `Basic ${trimmed}`;
+  if (customToken && typeof customToken === 'string' && customToken.trim().startsWith('Basic ')) {
+    return customToken.trim();
   }
   const envHeader = (process.env.INTERAKT_AUTH_HEADER || '').trim();
-  if (envHeader) {
+  if (envHeader && !envHeader.includes('your_interakt')) {
     return envHeader.startsWith('Basic ') ? envHeader : `Basic ${envHeader}`;
   }
   const envKey = (process.env.INTERAKT_API_KEY || '').trim();
-  if (envKey) {
+  if (envKey && !envKey.includes('your_interakt')) {
     return envKey.startsWith('Basic ') ? envKey : `Basic ${envKey}`;
   }
   return '';
@@ -267,7 +327,171 @@ export function sanitizeTemplateParam(val) {
 }
 
 /**
- * Sends a single Interakt Template message (`type: "Template"`) to https://api.interakt.ai/v1/public/message/
+ * Sends a Meta WhatsApp Business Cloud API Template message
+ * Endpoint: https://graph.facebook.com/{version}/{PHONE_NUMBER_ID}/messages
+ */
+async function sendMetaCloudTemplatePayload(
+  metaConfig,
+  formattedTo,
+  templateName,
+  languageCode = 'en',
+  bodyParams = [],
+  buttonValues = undefined
+) {
+  if (!metaConfig?.isConfigured) {
+    return {
+      success: false,
+      templateName,
+      error: 'Missing WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID in server environment'
+    };
+  }
+
+  const components = [];
+  if (Array.isArray(bodyParams) && bodyParams.length > 0) {
+    components.push({
+      type: 'body',
+      parameters: bodyParams.map((p) => ({
+        type: 'text',
+        text: sanitizeTemplateParam(p)
+      }))
+    });
+  }
+
+  // Support Authentication OTP Copy-Code / Dynamic URL button parameter
+  if (buttonValues && typeof buttonValues === 'object') {
+    for (const [btnIdx, vals] of Object.entries(buttonValues)) {
+      if (Array.isArray(vals) && vals.length > 0) {
+        components.push({
+          type: 'button',
+          sub_type: 'url',
+          index: String(btnIdx),
+          parameters: vals.map((v) => ({
+            type: 'text',
+            text: sanitizeTemplateParam(v)
+          }))
+        });
+      }
+    }
+  }
+
+  const payload = {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: formattedTo,
+    type: 'template',
+    template: {
+      name: templateName,
+      language: { code: languageCode || 'en' },
+      ...(components.length > 0 ? { components } : {})
+    }
+  };
+
+  try {
+    const response = await fetch(metaConfig.apiUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${metaConfig.token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json().catch(() => null);
+    if (response.ok && Array.isArray(data?.messages) && data.messages[0]?.id) {
+      return {
+        success: true,
+        gateway: 'meta_whatsapp_cloud',
+        status: response.status,
+        templateName,
+        messageId: data.messages[0].id,
+        data
+      };
+    }
+    return {
+      success: false,
+      gateway: 'meta_whatsapp_cloud',
+      status: response.status,
+      templateName,
+      errorCode: data?.error?.code || response.status,
+      error: data?.error?.message || `Meta Cloud API HTTP ${response.status}`,
+      data
+    };
+  } catch (err) {
+    return {
+      success: false,
+      gateway: 'meta_whatsapp_cloud',
+      templateName,
+      error: err?.message || 'Meta Cloud API template network error'
+    };
+  }
+}
+
+/**
+ * Sends a Meta WhatsApp Business Cloud API Rich Formatted Text message
+ * Endpoint: https://graph.facebook.com/{version}/{PHONE_NUMBER_ID}/messages
+ */
+async function sendMetaCloudTextPayload(metaConfig, formattedTo, messageText) {
+  if (!metaConfig?.isConfigured) {
+    return {
+      success: false,
+      to: formattedTo,
+      error: 'Missing WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID in server environment'
+    };
+  }
+
+  const payload = {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: formattedTo,
+    type: 'text',
+    text: {
+      preview_url: false,
+      body: String(messageText || '').slice(0, 4096)
+    }
+  };
+
+  try {
+    const response = await fetch(metaConfig.apiUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${metaConfig.token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json().catch(() => null);
+    if (response.ok && Array.isArray(data?.messages) && data.messages[0]?.id) {
+      return {
+        success: true,
+        gateway: 'meta_whatsapp_cloud',
+        status: response.status,
+        to: formattedTo,
+        messageId: data.messages[0].id,
+        data
+      };
+    }
+    return {
+      success: false,
+      gateway: 'meta_whatsapp_cloud',
+      status: response.status,
+      to: formattedTo,
+      errorCode: data?.error?.code || response.status,
+      error: data?.error?.message || `Meta Cloud API HTTP ${response.status}`,
+      data
+    };
+  } catch (err) {
+    return {
+      success: false,
+      gateway: 'meta_whatsapp_cloud',
+      to: formattedTo,
+      error: err?.message || 'Meta Cloud API text network error'
+    };
+  }
+}
+
+/**
+ * Fallback Interakt Template sender (used only if Meta WhatsApp Cloud API is not yet configured)
  */
 export async function sendSingleTemplatePayload(
   apiUrl,
@@ -284,15 +508,12 @@ export async function sendSingleTemplatePayload(
     return { success: false, templateName, error: 'Invalid 10-digit Indian phone number' };
   }
 
-  const targetUrl =
-    apiUrl && apiUrl.includes('interakt.ai') ? apiUrl : INTERAKT_API_URL;
   const activeAuth = getInteraktAuthHeader(authHeader);
-
   if (!activeAuth) {
     return {
       success: false,
       templateName,
-      error: 'Missing INTERAKT_API_KEY / INTERAKT_AUTH_HEADER in backend environment variables (.env)'
+      error: 'Missing INTERAKT_API_KEY / INTERAKT_AUTH_HEADER in backend environment'
     };
   }
 
@@ -314,7 +535,7 @@ export async function sendSingleTemplatePayload(
   };
 
   try {
-    const response = await fetch(targetUrl, {
+    const response = await fetch(INTERAKT_API_URL, {
       method: 'POST',
       headers: {
         Authorization: activeAuth,
@@ -327,6 +548,7 @@ export async function sendSingleTemplatePayload(
     if ((response.status === 200 || response.status === 201 || response.status === 202) && data?.result !== false) {
       return {
         success: true,
+        gateway: 'interakt',
         status: response.status,
         templateName,
         messageId: data?.id || data?.messageId || null,
@@ -335,6 +557,7 @@ export async function sendSingleTemplatePayload(
     }
     return {
       success: false,
+      gateway: 'interakt',
       status: response.status,
       templateName,
       error: data?.message || `Interakt HTTP ${response.status}`,
@@ -343,66 +566,89 @@ export async function sendSingleTemplatePayload(
   } catch (err) {
     return {
       success: false,
+      gateway: 'interakt',
       templateName,
       error: err?.message || 'Interakt template network error'
     };
   }
 }
 
-export async function dispatchWhatsAppTemplateWithFallback(
-  apiUrl,
-  activeToken,
-  formattedTo,
-  messageText,
-  templateConfig
-) {
-  const candidateTemplates = [];
+function buildTemplateCandidates(templateConfig) {
+  const candidates = [];
+  const seen = new Set();
+  const pushCandidate = (name, language, params, buttonValues) => {
+    if (!name) return;
+    const key = `${name}::${language}::${buttonValues ? 'btn' : 'nobtn'}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push({ name, language, params: Array.isArray(params) ? params : [], buttonValues });
+  };
 
   if (templateConfig && templateConfig.name) {
-    const baseParams = Array.isArray(templateConfig.params) ? templateConfig.params : [];
     const baseLang = templateConfig.language || 'en';
-    candidateTemplates.push({
-      name: templateConfig.name,
-      language: baseLang,
-      params: baseParams,
-      buttonValues: templateConfig.buttonValues
-    });
-    // Also try alternate language code ('en' <-> 'en_US') in case template was created under either locale on Interakt
     const altLang = baseLang === 'en' ? 'en_US' : 'en';
-    candidateTemplates.push({
-      name: templateConfig.name,
-      language: altLang,
-      params: baseParams,
-      buttonValues: templateConfig.buttonValues
-    });
+    pushCandidate(templateConfig.name, baseLang, templateConfig.params, templateConfig.buttonValues);
+    if (templateConfig.buttonValues) {
+      // Also try without button component in case template is a standard Utility template
+      pushCandidate(templateConfig.name, baseLang, templateConfig.params, undefined);
+    }
+    pushCandidate(templateConfig.name, altLang, templateConfig.params, templateConfig.buttonValues);
+    if (templateConfig.buttonValues) {
+      pushCandidate(templateConfig.name, altLang, templateConfig.params, undefined);
+    }
   }
 
   if (templateConfig && Array.isArray(templateConfig.backups)) {
     for (const b of templateConfig.backups) {
       if (b && b.name) {
         const bLang = b.language || 'en';
-        const bParams = Array.isArray(b.params) ? b.params : [];
-        candidateTemplates.push({
-          name: b.name,
-          language: bLang,
-          params: bParams,
-          buttonValues: b.buttonValues
-        });
-        candidateTemplates.push({
-          name: b.name,
-          language: bLang === 'en' ? 'en_US' : 'en',
-          params: bParams,
-          buttonValues: b.buttonValues
-        });
+        const altLang = bLang === 'en' ? 'en_US' : 'en';
+        pushCandidate(b.name, bLang, b.params, b.buttonValues);
+        pushCandidate(b.name, altLang, b.params, b.buttonValues);
       }
     }
   }
+  return candidates;
+}
 
+export async function dispatchWhatsAppTemplateWithFallback(
+  metaConfigOrUrl,
+  activeToken,
+  formattedTo,
+  messageText,
+  templateConfig
+) {
+  const candidates = buildTemplateCandidates(templateConfig);
   const callbackRef = templateConfig?.referenceId || 'safar_india_cabs';
 
-  for (const cand of candidateTemplates) {
+  // Primary: Meta WhatsApp Business Cloud API
+  if (metaConfigOrUrl && typeof metaConfigOrUrl === 'object' && metaConfigOrUrl.isConfigured) {
+    let lastErr = null;
+    for (const cand of candidates) {
+      const res = await sendMetaCloudTemplatePayload(
+        metaConfigOrUrl,
+        formattedTo,
+        cand.name,
+        cand.language,
+        cand.params,
+        cand.buttonValues
+      );
+      if (res.success) {
+        return res;
+      }
+      lastErr = res;
+      // Stop early on invalid/expired access token or permission error (190 / 10)
+      if (res.errorCode === 190 || res.errorCode === 10) {
+        return res;
+      }
+    }
+    return lastErr || { success: false, gateway: 'meta_whatsapp_cloud', reason: 'No Meta template matched' };
+  }
+
+  // Fallback: Interakt API
+  for (const cand of candidates) {
     const res = await sendSingleTemplatePayload(
-      apiUrl,
+      INTERAKT_API_URL,
       activeToken,
       formattedTo,
       cand.name,
@@ -416,29 +662,30 @@ export async function dispatchWhatsAppTemplateWithFallback(
     }
   }
 
-  return { success: false, reason: 'No Interakt template matched yet' };
+  return { success: false, reason: 'No WhatsApp template matched' };
 }
 
 const recentWhatsAppDispatches = new Map();
 
 /**
- * Sends a direct Interakt Text message (`type: "Text"`) to https://api.interakt.ai/v1/public/message/
+ * Sends a direct Text message (Meta WhatsApp Cloud API primary, Interakt fallback)
  */
-async function sendRawTextPayload(apiUrl, authHeader, formattedTo, messageText, callbackData = 'safar_text_msg') {
+async function sendRawTextPayload(metaConfigOrUrl, authHeader, formattedTo, messageText, callbackData = 'safar_text_msg') {
+  if (metaConfigOrUrl && typeof metaConfigOrUrl === 'object' && metaConfigOrUrl.isConfigured) {
+    return sendMetaCloudTextPayload(metaConfigOrUrl, formattedTo, messageText);
+  }
+
   const clean10 = sanitize10Digit(formattedTo);
   if (!clean10 || clean10.length !== 10) {
     return { success: false, to: formattedTo, error: 'Invalid 10-digit Indian phone number' };
   }
 
-  const targetUrl =
-    apiUrl && apiUrl.includes('interakt.ai') ? apiUrl : INTERAKT_API_URL;
   const activeAuth = getInteraktAuthHeader(authHeader);
-
   if (!activeAuth) {
     return {
       success: false,
       to: formattedTo,
-      error: 'Missing INTERAKT_API_KEY / INTERAKT_AUTH_HEADER in backend environment variables (.env)'
+      error: 'Missing WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID in backend environment'
     };
   }
 
@@ -453,7 +700,7 @@ async function sendRawTextPayload(apiUrl, authHeader, formattedTo, messageText, 
   };
 
   try {
-    const response = await fetch(targetUrl, {
+    const response = await fetch(INTERAKT_API_URL, {
       method: 'POST',
       headers: {
         Authorization: activeAuth,
@@ -467,6 +714,7 @@ async function sendRawTextPayload(apiUrl, authHeader, formattedTo, messageText, 
     if ((response.status === 200 || response.status === 201 || response.status === 202) && data?.result !== false) {
       return {
         success: true,
+        gateway: 'interakt',
         status: response.status,
         to: formattedTo,
         messageId: data?.id || data?.messageId || null,
@@ -475,6 +723,7 @@ async function sendRawTextPayload(apiUrl, authHeader, formattedTo, messageText, 
     }
     return {
       success: false,
+      gateway: 'interakt',
       status: response.status,
       to: formattedTo,
       error: data?.message || `HTTP Error Code: ${response.status}`,
@@ -483,6 +732,7 @@ async function sendRawTextPayload(apiUrl, authHeader, formattedTo, messageText, 
   } catch (err) {
     return {
       success: false,
+      gateway: 'interakt',
       to: formattedTo,
       error: err?.message || 'Interakt Network or Exception Error'
     };
@@ -516,9 +766,21 @@ export async function sendWhatsAppCloudMessage(
     };
   }
 
-  const activePhoneId = (customPhoneId && String(customPhoneId).trim()) || DEFAULT_PHONE_NUMBER_ID;
-  const activeAuth = getInteraktAuthHeader(customAccessToken);
-  const apiUrl = INTERAKT_API_URL;
+  const metaConfig = getMetaWhatsAppConfig(customPhoneId, customAccessToken);
+  const interaktAuth = getInteraktAuthHeader(customAccessToken);
+  const useMeta = metaConfig.isConfigured;
+  const activeGateway = useMeta ? 'meta_whatsapp_cloud' : interaktAuth ? 'interakt' : 'unconfigured';
+
+  if (!useMeta && !interaktAuth) {
+    return {
+      success: false,
+      gateway: 'unconfigured',
+      to: formattedTo,
+      error: metaConfig.token && !metaConfig.phoneNumberId
+        ? 'WHATSAPP_ACCESS_TOKEN is set, but WHATSAPP_PHONE_NUMBER_ID is missing in environment variables'
+        : 'WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID are not configured in backend environment variables'
+    };
+  }
 
   recentWhatsAppDispatches.set(dedupeKey, {
     sentAt: now,
@@ -526,8 +788,8 @@ export async function sendWhatsAppCloudMessage(
       success: true,
       status: 200,
       to: formattedTo,
-      phoneNumberId: activePhoneId,
-      gateway: 'interakt',
+      phoneNumberId: metaConfig.phoneNumberId || null,
+      gateway: activeGateway,
       deduplicated: true
     }
   });
@@ -535,22 +797,22 @@ export async function sendWhatsAppCloudMessage(
   let templateResult = { success: false, status: null, templateName: null, messageId: null, data: null, error: null };
   let textResult = { success: false, status: null, messageId: null, data: null, error: null };
 
-  // 1. Dispatch via Interakt Template API first
-  if (templateConfig) {
+  // 1. Dispatch via Official Template API first (works 24/7 even outside customer 24h session window)
+  if (templateConfig && templateConfig.name) {
     templateResult = await dispatchWhatsAppTemplateWithFallback(
-      apiUrl,
-      activeAuth,
+      useMeta ? metaConfig : INTERAKT_API_URL,
+      interaktAuth,
       formattedTo,
       messageText,
       templateConfig
     );
   }
 
-  // 2. Also dispatch / fallback via Interakt Text API
+  // 2. Dispatch Rich Formatted Text message (if template wasn't matched OR inside active 24h window)
   if (!templateResult.success && messageText) {
     textResult = await sendRawTextPayload(
-      apiUrl,
-      activeAuth,
+      useMeta ? metaConfig : INTERAKT_API_URL,
+      interaktAuth,
       formattedTo,
       messageText,
       refId || tplName
@@ -561,17 +823,15 @@ export async function sendWhatsAppCloudMessage(
 
   const finalResult = {
     success: overallSuccess,
-    gateway: 'interakt',
-    apiUrl: INTERAKT_API_URL,
+    gateway: activeGateway,
     whatsappNumber: ADMIN_WHATSAPP_NUMBER,
     status: textResult.status || templateResult.status || (overallSuccess ? 200 : 502),
     to: formattedTo,
-    phoneNumberId: activePhoneId,
+    phoneNumberId: metaConfig.phoneNumberId || null,
     templateDispatched: Boolean(templateResult.success),
     templateName: templateResult.templateName || null,
     textDispatched: Boolean(textResult.success),
     messageId: textResult.messageId || templateResult.messageId || null,
-    data: textResult.data || templateResult.data || null,
     error: overallSuccess ? undefined : textResult.error || templateResult.error
   };
 
@@ -587,8 +847,6 @@ export async function sendWhatsAppCloudMessage(
       to: formattedTo,
       messageText,
       templateConfig,
-      apiUrl,
-      activeToken: activeAuth,
       updatedAt: now,
       lastFlushedAt: now
     });
@@ -598,11 +856,13 @@ export async function sendWhatsAppCloudMessage(
 }
 
 const FAST2SMS_ENDPOINT = 'https://www.fast2sms.com/dev/bulkV2';
-const DEFAULT_KEY =
-  '6B8sTgArm4kSQUaZC9iNhVdFEf3IPlMqoRDeuYjwGHvtnpXW51IKdZWsjBgMr2wl54C0JOYh9nuiVxcz';
-const OTP_SECRET = process.env.OTP_SECRET || 'safar_india_cabs_secure_secret_2026_key';
+const EPHEMERAL_OTP_SECRET = crypto.randomBytes(32).toString('hex');
+const OTP_SECRET = process.env.OTP_SECRET || EPHEMERAL_OTP_SECRET;
 
 async function dispatchFast2Sms(phone, message, apiKey) {
+  if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim()) {
+    return { success: false, reason: 'FAST2SMS_API_KEY not configured on server' };
+  }
   const cleanPhone = sanitize10Digit(phone);
   if (cleanPhone.length !== 10) {
     return { success: false, reason: 'Invalid 10-digit number' };
@@ -658,7 +918,7 @@ export async function dispatchBookingConfirmationNotifications(booking) {
     };
   }
 
-  const apiKey = process.env.FAST2SMS_API_KEY || DEFAULT_KEY;
+  const apiKey = (process.env.FAST2SMS_API_KEY || '').trim();
   const customerPhone = sanitize10Digit(booking.customerPhone);
   const adminPhone = ADMIN_PHONE_NUMBER;
   const cleanId = String(booking.id).replace(/^#/, '').trim();
@@ -711,54 +971,55 @@ export async function dispatchBookingConfirmationNotifications(booking) {
   const adminMessage = `🚨 NEW BOOKING ALERT — SAFAR INDIA CABS 🚨\n\nBooking ID: ${cleanId}\nCustomer: ${customerName}\nPhone: +91${customerPhone}\n\nRoute: ${pickupCity} -> ${dropCity}\nDate/Time: ${travelDateTime}\nCab: ${cabClass}\n\nAdvance Paid: ₹${advanceStr}/-\nBalance Due: ₹${balanceStr}/- (Toll & Parking Extra)`;
 
   const waCustomerMessage = [
-    `🚗 SAFARINDIACABS | BOOKING CONFIRMATION`,
-    `Dear ${customerName},`,
-    `Greetings from SafarIndiaCabs!`,
-    `Your booking has been successfully confirmed. Please find your trip details below:`,
-    `┌──────────────────────────┐`,
-    `TRIP DETAILS`,
-    `├──────────────────────────┤`,
-    `• Booking ID: ${cleanId}`,
-    `• Pickup Location: ${pickupCity}`,
-    `• Drop Location: ${dropCity}`,
-    `• Date & Time: ${travelDateTime}`,
-    `• Cab Category: ${cabClass}`,
-    `└──────────────────────────┘`,
-    `💵 FARE & PAYMENT BREAKUP`,
-    `• Total Fare: ₹${totalFareStr}/-`,
-    `• Advance Paid: ₹${advanceStr}/-`,
-    `• Balance Payable: ₹${balanceStr}/- (Payable to driver · Toll & Parking Extra)`,
+    `✅ *SAFAR INDIA CABS — RIDE CONFIRMED*`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
+    `Dear *${customerName}*,`,
+    `Your cab booking has been successfully confirmed!`,
     ``,
-    `📞 CUSTOMER SUPPORT`,
-    `• Helpline: +91-9570571516`,
-    `• Website: https://safarindiacabs.com`,
+    `📋 *TRIP DETAILS*`,
+    `• *Booking ID:* #${cleanId}`,
+    `• *Pickup:* ${pickupCity}`,
+    ...(booking.pickupAddress ? [`• *Pickup Address:* ${booking.pickupAddress}`] : []),
+    `• *Drop:* ${dropCity}`,
+    `• *Date & Time:* ${travelDateTime}`,
+    `• *Cab Category:* ${cabClass}`,
     ``,
-    `We wish you a pleasant, safe, and comfortable journey! 🚖`
+    `💵 *FARE & PAYMENT SUMMARY*`,
+    `• *Total Fare:* ₹${totalFareStr}/-`,
+    `• *Advance Paid:* ₹${advanceStr}/-`,
+    `• *Balance Payable:* ₹${balanceStr}/-`,
+    `  _(Payable to driver · Toll & Parking Extra)_`,
+    ``,
+    `🚗 Driver & vehicle allotment details will be sent on WhatsApp before pickup.`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
+    `📞 *24×7 Support:* +91 9570571516`,
+    `🌐 https://safarindiacabs.com`,
+    `Wish you a safe & comfortable journey! 🚖`
   ].join('\n');
 
   const waAdminMessage = [
-    `🚨 SAFARINDIACABS | NEW BOOKING ALERT`,
-    `┌──────────────────────────┐`,
-    `TRIP DETAILS`,
-    `├──────────────────────────┤`,
-    `• Booking ID: ${cleanId}`,
-    `• Customer: ${customerName} (+91 ${customerPhone})`,
-    `• Pickup Location: ${pickupCity}`,
-    ...(booking.pickupAddress ? [`• Pickup Address: ${booking.pickupAddress}`] : []),
-    `• Drop Location: ${dropCity}`,
-    `• Date & Time: ${travelDateTime}`,
-    `• Cab Category: ${cabClass}`,
-    `└──────────────────────────┘`,
-    `💵 FARE & PAYMENT BREAKUP`,
-    `• Total Fare: ₹${totalFareStr}/-`,
-    `• Advance Paid: ₹${advanceStr}/-`,
-    `• Balance Payable: ₹${balanceStr}/- (Toll & Parking Extra)`,
+    `🚨 *NEW BOOKING ALERT — SAFAR INDIA CABS*`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
+    `📋 *BOOKING SUMMARY*`,
+    `• *Booking ID:* #${cleanId}`,
+    `• *Customer:* ${customerName}`,
+    `• *Mobile:* +91 ${customerPhone}`,
+    `• *Pickup:* ${pickupCity}`,
+    ...(booking.pickupAddress ? [`• *Pickup Address:* ${booking.pickupAddress}`] : []),
+    `• *Drop:* ${dropCity}`,
+    `• *Date & Time:* ${travelDateTime}`,
+    `• *Cab Category:* ${cabClass}`,
     ``,
-    `⚡ Please assign a driver from the Owner Panel.`
+    `💵 *PAYMENT STATUS*`,
+    `• *Total Fare:* ₹${totalFareStr}/-`,
+    `• *Advance Paid:* ₹${advanceStr}/-`,
+    `• *Balance Due:* ₹${balanceStr}/- _(Toll & Parking Extra)_`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
+    `⚡ *Action Required:* Assign driver & vehicle from Owner Panel.`
   ].join('\n');
 
   const customerTemplateConfig = {
-    name: process.env.INTERAKT_BOOKING_TEMPLATE || 'booking_confirmation',
+    name: process.env.WHATSAPP_BOOKING_TEMPLATE || process.env.INTERAKT_BOOKING_TEMPLATE || 'booking_confirmation',
     language: 'en',
     recipientName: customerName,
     referenceId: cleanId,
@@ -803,7 +1064,7 @@ export async function dispatchBookingConfirmationNotifications(booking) {
         params: [
           customerName,
           cleanId,
-          `BOOKING CONFIRMED - Route: ${pickupCity} to ${dropCity} (${travelDateTime}) | Cab: ${cabClass} | Total: Rs.${totalFareStr}/- | Advance Paid: Rs.${advanceStr}/- | Balance: Rs.${balanceStr}/- (Toll & Parking Extra)`
+          `RIDE CONFIRMED | Route: ${pickupCity} to ${dropCity} (${travelDateTime}) | Cab: ${cabClass} | Total: Rs.${totalFareStr}/- | Advance: Rs.${advanceStr}/- | Balance: Rs.${balanceStr}/- (Toll & Parking Extra)`
         ]
       },
       {
@@ -819,10 +1080,10 @@ export async function dispatchBookingConfirmationNotifications(booking) {
   };
 
   const adminTemplateConfig = {
-    name: 'safar_admin_booking_alert_v1',
-    language: 'en_US',
+    name: process.env.WHATSAPP_ADMIN_BOOKING_TEMPLATE || 'new_booking_alert',
+    language: 'en',
     recipientName: 'Fleet Admin',
-    referenceId: cleanId,
+    referenceId: `ADMIN-${cleanId}`,
     params: [
       cleanId,
       customerName,
@@ -837,12 +1098,28 @@ export async function dispatchBookingConfirmationNotifications(booking) {
     ],
     backups: [
       {
+        name: 'safar_admin_booking_alert_v1',
+        language: 'en_US',
+        params: [
+          cleanId,
+          customerName,
+          `+91 ${customerPhone}`,
+          pickupCity,
+          dropCity,
+          travelDateTime,
+          cabClass,
+          totalFareStr,
+          advanceStr,
+          `${balanceStr} (Toll & Parking Extra)`
+        ]
+      },
+      {
         name: 'safar_ride_update',
         language: 'en_US',
         params: [
           'Fleet Admin',
           cleanId,
-          `NEW BOOKING - Customer: ${customerName} (+91 ${customerPhone}) | Route: ${pickupCity} to ${dropCity} (${travelDateTime}) | Cab: ${cabClass} | Total: Rs.${totalFareStr}/- | Advance: Rs.${advanceStr}/- | Balance: Rs.${balanceStr}/-`
+          `NEW BOOKING ALERT | Customer: ${customerName} (+91 ${customerPhone}) | Route: ${pickupCity} to ${dropCity} (${travelDateTime}) | Cab: ${cabClass} | Total: Rs.${totalFareStr}/- | Advance: Rs.${advanceStr}/- | Balance: Rs.${balanceStr}/-`
         ]
       }
     ]
@@ -988,72 +1265,73 @@ async function handleAssignDriverNotification(req, res, body) {
     const cleanId = String(bookingId || 'SIC').replace(/^#/, '').trim();
     const cleanDriverName = String(driverName || 'Driver Partner').trim().replace(/\s+ji$/i, '');
 
-    const apiKey = process.env.FAST2SMS_API_KEY || DEFAULT_KEY;
+    const apiKey = (process.env.FAST2SMS_API_KEY || '').trim();
 
     const driverMessage = `🚖 SAFAR INDIA CABS — NEW PICKUP DUTY\n\nBooking ID: ${cleanId}\nCustomer: ${customerName}\nPhone: +91${cleanCustomerPhone}\n\nPickup: ${pickup}\nDrop: ${drop}\nDate/Time: ${dateFormatted}\nCab: ${shortVehicle} (${regNo})\n\nCollect Balance at Drop: ₹${balanceFormatted}/-\nPlease contact customer promptly.`;
 
     const customerMessage = `🚗 SAFAR INDIA CABS — DRIVER ASSIGNED\n\nBooking ID: ${cleanId}\nRoute: ${pickup} to ${drop}\nDate/Time: ${dateFormatted}\n\nDriver Name: ${driverName}\nDriver Phone: ${cleanDriverPhone ? `+91${cleanDriverPhone}` : driverPhone}\nVehicle: ${shortVehicle} (${regNo})\n\nDriver will contact you prior to pickup.\nHelpline: +919570571516`;
 
+    const pickupAddressLine = body?.pickupAddress ? String(body.pickupAddress).trim() : '';
+
     const waCustomerMessage = [
-      `👨‍✈️ SAFARINDIACABS | DRIVER ALLOTMENT`,
+      `👨‍✈️ *SAFAR INDIA CABS — DRIVER & VEHICLE ALLOTTED*`,
+      `━━━━━━━━━━━━━━━━━━━━━━`,
+      `Dear *${String(customerName || 'Traveler').trim()}*,`,
+      `Your chauffeur and vehicle have been assigned for your upcoming trip:`,
       ``,
-      `Dear ${String(customerName || 'Traveler').trim()},`,
+      `📋 *TRIP SUMMARY*`,
+      `• *Booking ID:* #${cleanId}`,
+      `• *Route:* ${pickup} → ${drop}`,
+      `• *Pickup Date & Time:* ${dateFormatted}`,
       ``,
-      `Greetings from SafarIndiaCabs!`,
-      `Your driver and vehicle have been assigned for your upcoming trip. Details below:`,
+      `🚘 *DRIVER & VEHICLE DETAILS*`,
+      `• *Driver Name:* ${String(driverName || 'Assigned Driver').trim()}`,
+      `• *Driver Mobile:* +91 ${cleanDriverPhone || driverPhone}`,
+      `• *Vehicle:* ${vehicleCategoryFull}`,
+      `• *Vehicle Number:* *${regNo}*`,
       ``,
-      `┌──────────────────────────┐`,
-      `TRIP SUMMARY`,
-      `├──────────────────────────┤`,
-      `• Booking ID: ${cleanId}`,
-      `• Route: ${pickup} to ${drop}`,
-      `• Pickup Date & Time: ${dateFormatted}`,
-      `└──────────────────────────┘`,
-      ``,
-      `🚗 DRIVER & VEHICLE DETAILS`,
-      `• Driver Name: ${String(driverName || 'Assigned Driver').trim()}`,
-      `• Driver Contact: +91 ${cleanDriverPhone || driverPhone}`,
-      `• Vehicle Category: ${vehicleCategoryFull}`,
-      `• Vehicle Number: ${regNo}`,
-      ``,
-      `Have a safe, comfortable, and pleasant journey! 🚖`
+      `💵 *Balance Payable:* ₹${balanceFormatted}/- _(Toll & Parking Extra)_`,
+      `━━━━━━━━━━━━━━━━━━━━━━`,
+      `📞 *24×7 Helpline:* +91 9570571516`,
+      `Have a safe & comfortable journey! 🚖`
     ].join('\n');
 
     const waDriverMessage = [
-      `🚖 SAFARINDIACABS | DRIVER DUTY ALLOTMENT`,
+      `🚖 *SAFAR INDIA CABS — NEW PICKUP ASSIGNMENT*`,
+      `━━━━━━━━━━━━━━━━━━━━━━`,
+      `Namaste *${cleanDriverName} ji*,`,
+      `Aapko nayi pickup duty allot ki gayi hai:`,
       ``,
-      `Dear ${cleanDriverName} ji,`,
+      `📋 *DUTY DETAILS*`,
+      `• *Booking ID:* #${cleanId}`,
+      `• *Customer Name:* ${String(customerName || 'Customer').trim()}`,
+      `• *Customer Phone:* +91 ${cleanCustomerPhone}`,
+      `• *Pickup Location:* ${pickup}`,
+      ...(pickupAddressLine ? [`• *Pickup Address:* ${pickupAddressLine}`] : []),
+      `• *Drop Location:* ${drop}`,
+      `• *Date & Time:* ${dateFormatted}`,
+      `• *Assigned Vehicle:* ${shortVehicle} (*${regNo}*)`,
       ``,
-      `Your pickup duty has been confirmed by SafarIndiaCabs. Details are given below:`,
+      `💵 *PAYMENT COLLECTION*`,
+      `• *Collect Balance:* *₹${balanceFormatted}/-*`,
+      `  _(Toll & Parking Extra as per actuals)_`,
       ``,
-      `┌──────────────────────────┐`,
-      `TRIP DETAILS`,
-      `├──────────────────────────┤`,
-      `• Booking ID: ${cleanId}`,
-      `• Customer Name: ${String(customerName || 'Customer').trim()}`,
-      `• Customer Mobile: +91 ${cleanCustomerPhone}`,
-      `• Pickup Location: ${pickup}`,
-      `• Drop Location: ${drop}`,
-      `• Date & Time: ${dateFormatted}`,
-      `• Vehicle: ${shortVehicle} (${regNo})`,
-      `└──────────────────────────┘`,
-      ``,
-      `💵 PAYMENT COLLECTION`,
-      `• Collect Balance: ₹${balanceFormatted}/- (Collect from customer)`,
-      ``,
-      `📌 Important Instructions:`,
-      `Call the customer immediately and reach the pickup location before time. Keep the vehicle clean and strictly follow the non-smoking/non-drinking policy.`,
-      ``,
-      `📞 HELP & SUPPORT`,
-      `• Helpline: +91-9570571516`,
-      `• Website: https://safarindiacabs.com`
+      `📌 *Driver Instructions:*`,
+      `• Customer ko turant call karke pickup confirm karein.`,
+      `• Time se 15 min pehle clean AC cab ke sath pahunchein.`,
+      `━━━━━━━━━━━━━━━━━━━━━━`,
+      `📞 *Dispatch Desk:* +91 9570571516`,
+      `🌐 https://safarindiacabs.com`
     ].join('\n');
 
     const customerTemplateConfig = {
-      name: process.env.INTERAKT_DRIVER_CUSTOMER_TEMPLATE || 'driver_allotment_customer',
+      name:
+        process.env.WHATSAPP_DRIVER_CUSTOMER_TEMPLATE ||
+        process.env.INTERAKT_DRIVER_CUSTOMER_TEMPLATE ||
+        'driver_allotment_customer',
       language: 'en',
       recipientName: customerName,
-      referenceId: cleanId,
+      referenceId: `DRV-CUST-${cleanId}`,
       params: [
         customerName,
         cleanId,
@@ -1089,17 +1367,20 @@ async function handleAssignDriverNotification(req, res, body) {
           params: [
             customerName,
             cleanId,
-            `DRIVER ALLOTMENT - Driver: ${driverName} (+91 ${cleanDriverPhone || driverPhone}) | Vehicle: ${vehicleCategoryFull} (${regNo}) | Route: ${pickup} to ${drop} (${dateFormatted})`
+            `DRIVER & VEHICLE ALLOTTED | Driver: ${driverName} (+91 ${cleanDriverPhone || driverPhone}) | Vehicle: ${vehicleCategoryFull} (${regNo}) | Route: ${pickup} to ${drop} (${dateFormatted})`
           ]
         }
       ]
     };
 
     const driverTemplateConfig = {
-      name: process.env.INTERAKT_DRIVER_DUTY_TEMPLATE || 'driver_allotment_driver',
+      name:
+        process.env.WHATSAPP_DRIVER_DUTY_TEMPLATE ||
+        process.env.INTERAKT_DRIVER_DUTY_TEMPLATE ||
+        'new_pickup_assignment',
       language: 'en',
       recipientName: driverName || 'Driver Partner',
-      referenceId: cleanId,
+      referenceId: `DRV-DUTY-${cleanId}`,
       params: [
         driverName || 'Driver Partner',
         cleanId,
@@ -1112,6 +1393,21 @@ async function handleAssignDriverNotification(req, res, body) {
         `₹${balanceFormatted}/-`
       ],
       backups: [
+        {
+          name: 'driver_allotment_driver',
+          language: 'en',
+          params: [
+            driverName || 'Driver Partner',
+            cleanId,
+            customerName,
+            `+91 ${cleanCustomerPhone}`,
+            pickup,
+            drop,
+            dateFormatted,
+            `${shortVehicle} (${regNo})`,
+            `₹${balanceFormatted}/-`
+          ]
+        },
         {
           name: 'safar_driver_pickup_details',
           language: 'en_US',
@@ -1133,7 +1429,7 @@ async function handleAssignDriverNotification(req, res, body) {
           params: [
             driverName || 'Driver Partner',
             cleanId,
-            `DRIVER DUTY ALLOTMENT - Customer: ${customerName} (+91 ${cleanCustomerPhone}) | Pickup: ${pickup} to ${drop} (${dateFormatted}) | Vehicle: ${shortVehicle} (${regNo}) | Collect Balance: ₹${balanceFormatted}/-`
+            `NEW PICKUP ASSIGNMENT | Customer: ${customerName} (+91 ${cleanCustomerPhone}) | Pickup: ${pickup} to ${drop} (${dateFormatted}) | Vehicle: ${shortVehicle} (${regNo}) | Collect Balance: ₹${balanceFormatted}/-`
           ]
         }
       ]
@@ -1330,8 +1626,8 @@ async function handleSendReviewEmail(req, res, body) {
     let needsFormSubmitActivation = false;
     let activationMessage = '';
 
-    // 1. RESEND API Integration
-    const resendApiKey = (process.env.RESEND_API_KEY || body.resendApiKey || '').trim();
+    // 1. RESEND API Integration (Server env var ONLY — never accept API keys from client body)
+    const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
     if (resendApiKey && resendApiKey !== 'your_resend_api_key_here') {
       try {
         const resendFrom =
@@ -1572,11 +1868,20 @@ function generateOtpSignature(phone, otp, expiresAt) {
 }
 
 async function dispatchOtpViaWhatsApp(clean10DigitPhone, otp, customerName = 'Traveler', force = false) {
-  const waMessage =
-    `🔐 *Safar India Cabs Verification*\n\n` +
-    `Your login OTP is: *${otp}*\n` +
-    `Valid for 10 minutes. Do not share this with anyone.\n` +
-    `Helpline: +91 9570571516`;
+  const safeName = String(customerName || 'Traveler').trim();
+  const waMessage = [
+    `🔐 *SAFAR INDIA CABS — LOGIN VERIFICATION*`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
+    `Hello *${safeName}*,`,
+    ``,
+    `Your one-time login OTP is: *${otp}*`,
+    ``,
+    `⏳ Valid for *10 minutes*`,
+    `🛡️ Do not share this code with anyone.`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
+    `📞 *24×7 Helpline:* +91 9570571516`,
+    `🌐 https://safarindiacabs.com`
+  ].join('\n');
 
   return sendWhatsAppCloudMessage(
     clean10DigitPhone,
@@ -1584,27 +1889,27 @@ async function dispatchOtpViaWhatsApp(clean10DigitPhone, otp, customerName = 'Tr
     null,
     null,
     {
-      name: process.env.INTERAKT_OTP_TEMPLATE || 'otp_verification',
+      name: process.env.WHATSAPP_OTP_TEMPLATE || process.env.INTERAKT_OTP_TEMPLATE || 'otp_verification',
       language: 'en',
-      recipientName: customerName || 'Traveler',
-      referenceId: otp,
+      recipientName: safeName,
+      referenceId: `OTP-${otp}`,
       params: [otp],
       buttonValues: { '0': [otp] },
       backups: [
         {
           name: 'otp_verification',
           language: 'en',
-          params: [customerName || 'Traveler', otp]
+          params: [safeName, otp]
         },
         {
           name: 'safar_booking_pin_update',
           language: 'en_US',
-          params: [customerName || 'Traveler', otp]
+          params: [safeName, otp]
         },
         {
           name: 'safar_account_notice',
           language: 'en_US',
-          params: [customerName || 'Traveler', otp, 'instant account login']
+          params: [safeName, otp, 'instant account login']
         }
       ]
     },
@@ -1672,7 +1977,7 @@ async function handleVerifyOtp(req, res, body) {
         .json({ success: false, error: 'Valid 10-digit Indian WhatsApp number required' });
     }
 
-    const apiKey = process.env.FAST2SMS_API_KEY || DEFAULT_KEY;
+    const apiKey = (process.env.FAST2SMS_API_KEY || '').trim();
 
     if (action === 'send') {
       const existing = ACTIVE_OTP_CACHE.get(cleanPhone);
@@ -1883,9 +2188,10 @@ async function handleSendWhatsAppEndpoint(req, res, body) {
             ) {
               queued.lastWebhookFlushedAt = Date.now();
               queued.lastFlushedAt = Date.now();
+              const liveMetaConfig = getMetaWhatsAppConfig();
               const flushRes = await sendRawTextPayload(
-                queued.apiUrl,
-                queued.activeToken,
+                liveMetaConfig.isConfigured ? liveMetaConfig : INTERAKT_API_URL,
+                getInteraktAuthHeader(),
                 senderPhone,
                 queued.messageText
               );
@@ -1915,9 +2221,10 @@ async function handleSendWhatsAppEndpoint(req, res, body) {
           return res.status(200).json({ success: true, throttled: true, to: formattedTo });
         }
         queued.lastFlushedAt = Date.now();
+        const liveMetaConfig = getMetaWhatsAppConfig();
         const flushRes = await sendRawTextPayload(
-          queued.apiUrl,
-          queued.activeToken,
+          liveMetaConfig.isConfigured ? liveMetaConfig : INTERAKT_API_URL,
+          getInteraktAuthHeader(),
           formattedTo,
           queued.messageText
         );
@@ -1953,14 +2260,25 @@ async function handleSendWhatsAppEndpoint(req, res, body) {
 // ============================================================================
 // UNIFIED SERVERLESS ROUTE HANDLER
 // ============================================================================
+function verifyMetaWebhookSignature(req, rawBodyString) {
+  const appSecret = (process.env.WHATSAPP_APP_SECRET || '').trim();
+  if (!appSecret) return { verified: false, enforced: false };
+  const sigHeader = String(
+    req.headers?.['x-hub-signature-256'] || req.headers?.['X-Hub-Signature-256'] || ''
+  ).trim();
+  if (!sigHeader.startsWith('sha256=')) return { verified: false, enforced: true };
+  const receivedHex = sigHeader.slice(7);
+  const expectedHex = crypto.createHmac('sha256', appSecret).update(rawBodyString).digest('hex');
+  const a = Buffer.from(receivedHex, 'utf8');
+  const b = Buffer.from(expectedHex, 'utf8');
+  return {
+    verified: a.length === b.length && crypto.timingSafeEqual(a, b),
+    enforced: true
+  };
+}
+
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
+  applySecurityHeaders(req, res, 'GET, POST, OPTIONS');
 
   if (req.method === 'OPTIONS') {
     res.status(200).end();
@@ -1969,29 +2287,61 @@ export default async function handler(req, res) {
 
   // Support Meta Webhook Verification & Status on GET
   if (req.method === 'GET') {
-    const urlObj = new URL(req.url || '', 'http://localhost');
+    const urlObj = new URL(req.url || '', 'https://safarindiacabs.com');
     const mode = urlObj.searchParams.get('hub.mode');
     const challenge = urlObj.searchParams.get('hub.challenge');
+    const verifyToken = urlObj.searchParams.get('hub.verify_token') || '';
+    const expectedVerifyToken = (process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '').trim();
+
     if (mode === 'subscribe' && challenge) {
+      if (!expectedVerifyToken) {
+        return res.status(403).json({ error: 'Webhook verification token not configured on server' });
+      }
+      const a = Buffer.from(verifyToken);
+      const b = Buffer.from(expectedVerifyToken);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return res.status(403).json({ error: 'Webhook verification token mismatch' });
+      }
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/plain');
       res.end(challenge);
       return;
     }
+
+    if (!isAdminRequest(req)) {
+      return res.status(200).json({
+        success: true,
+        service: 'Safar India Cabs Notification Hub'
+      });
+    }
+
+    const liveMetaConfig = getMetaWhatsAppConfig();
     return res.status(200).json({
       success: true,
       service: 'Safar India Cabs Unified Communications & Notification Hub',
-      phoneNumberId: DEFAULT_PHONE_NUMBER_ID,
-      wabaId: DEFAULT_WABA_ID,
+      gateway: liveMetaConfig.isConfigured
+        ? 'meta_whatsapp_cloud'
+        : getInteraktAuthHeader()
+        ? 'interakt'
+        : 'unconfigured',
+      metaTokenConfigured: Boolean(liveMetaConfig.token),
+      metaPhoneNumberIdConfigured: Boolean(liveMetaConfig.phoneNumberId),
+      adminWhatsAppNumber: ADMIN_WHATSAPP_NUMBER,
       queuedNumbers: pendingWhatsAppQueue.size
     });
   }
 
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method Not Allowed. Use POST.' });
+    return res.status(405).json({ success: false, error: 'Method Not Allowed. Use POST.' });
   }
 
   try {
+    const rawBodyString =
+      typeof req.rawBody === 'string' && req.rawBody.length > 0
+        ? req.rawBody
+        : typeof req.body === 'string'
+        ? req.body
+        : JSON.stringify(req.body || {});
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
     const reqUrl = String(req.url || '');
     const queryEndpoint = String(req.query?.endpoint || body?.endpoint || '').toLowerCase();
@@ -2004,10 +2354,20 @@ export default async function handler(req, res) {
       body.action === 'flush_pending' ||
       Boolean(body.recipientPhone && body.messageText)
     ) {
+      if (body.object === 'whatsapp_business_account') {
+        const sigCheck = verifyMetaWebhookSignature(req, rawBodyString);
+        if (sigCheck.enforced && !sigCheck.verified) {
+          return res.status(401).json({ success: false, error: 'Invalid Meta webhook signature.' });
+        }
+        return await handleSendWhatsAppEndpoint(req, res, body);
+      }
+      if (!requireAdminAuth(req, res, 'send_whatsapp_manual')) return;
+      if (!enforceRateLimit(req, res, 'admin_whatsapp', 30, 60_000)) return;
+      logAdminAction(req, 'send_whatsapp', String(body.recipientPhone || body.action || 'manual'));
       return await handleSendWhatsAppEndpoint(req, res, body);
     }
 
-    // 2. Route to Traccar SMS Gateway (/api/send-sms)
+    // 2. Route to Traccar SMS Gateway (/api/send-sms — Admin Only)
     if (
       reqUrl.includes('/send-sms') ||
       queryEndpoint === 'send-sms' ||
@@ -2015,20 +2375,24 @@ export default async function handler(req, res) {
       body.action === 'update_token' ||
       Boolean((body.to || body.phone) && body.message && !body.booking && !body.id)
     ) {
+      if (!requireAdminAuth(req, res, 'sms_gateway_admin')) return;
+      if (!enforceRateLimit(req, res, 'admin_sms', 30, 60_000)) return;
+      logAdminAction(req, 'sms_gateway_action', String(body.action || body.to || body.phone || 'sms'));
       return await handleSendSmsEndpoint(req, res, body);
     }
 
-    // 3. Route to OTP verification (/api/verify-otp)
+    // 3. Route to OTP verification (/api/verify-otp — Strict Rate Limit)
     if (
       reqUrl.includes('/verify-otp') ||
       queryEndpoint === 'verify-otp' ||
       body.action === 'send' ||
       body.action === 'verify'
     ) {
+      if (!enforceRateLimit(req, res, 'otp_verify', 8, 60_000)) return;
       return await handleVerifyOtp(req, res, body);
     }
 
-    // 4. Route to Driver Assignment (/api/assign-driver, /api/send-driver-sms)
+    // 4. Route to Driver Assignment (/api/assign-driver, /api/send-driver-sms — Admin Only)
     if (
       reqUrl.includes('/assign-driver') ||
       reqUrl.includes('/send-driver-sms') ||
@@ -2036,33 +2400,39 @@ export default async function handler(req, res) {
       queryEndpoint === 'send-driver-sms' ||
       Boolean(body.driverName || body.driverPhone || body.registrationNumber || body.vehicleNo)
     ) {
+      if (!requireAdminAuth(req, res, 'assign_driver_dispatch')) return;
+      if (!enforceRateLimit(req, res, 'assign_driver', 30, 60_000)) return;
+      logAdminAction(req, 'assign_driver', String(body.bookingId || 'booking'), {
+        driverName: body.driverName || ''
+      });
       return await handleAssignDriverNotification(req, res, body);
     }
 
-    // 5. Route to Review Email Alert (/api/send-review-email)
+    // 5. Route to Review Email Alert (/api/send-review-email — Anti-Spam + Rate Limit)
     if (
       reqUrl.includes('/send-review-email') ||
       queryEndpoint === 'send-review-email' ||
       Boolean(body.review || body.reviewMessage)
     ) {
+      if (isHoneypotTriggered(body)) {
+        return res.status(200).json({ success: true, message: 'Review received.' });
+      }
+      if (!enforceRateLimit(req, res, 'review_email', 5, 10 * 60_000)) return;
       return await handleSendReviewEmail(req, res, body);
     }
 
     // 6. Default: Booking Confirmation Notification (/api/send-booking-sms, /api/booking-notifications)
+    if (!enforceRateLimit(req, res, 'booking_notify', 20, 60_000)) return;
     const booking = body?.booking || body;
 
     if (!booking || !booking.id || !booking.customerPhone) {
-      return res.status(400).json({ error: 'Missing booking details or customer phone' });
+      return res.status(400).json({ success: false, error: 'Missing booking details or customer phone' });
     }
 
     const result = await dispatchBookingConfirmationNotifications(booking);
     return res.status(200).json(result);
   } catch (err) {
-    console.error('Error in /api/send-booking-sms unified handler:', err);
-    return res.status(500).json({
-      success: false,
-      error: err?.message || 'Internal server error while sending notifications'
-    });
+    return sendSafeError(res, 500, 'Unable to send notification at this time.', err);
   }
 }
 

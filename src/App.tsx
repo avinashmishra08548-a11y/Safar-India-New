@@ -51,6 +51,16 @@ import {
   QuickServiceGrid,
   QuickWhatsAppConciergeCard
 } from './components/MobileHomeSections';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import {
+  EDITORIAL_EASE,
+  HighwaySpotlightHero,
+  RevealSection,
+  ScrollProgressBar
+} from './components/MotionPrimitives';
+import { CookieConsentBanner } from './components/CookieConsentBanner';
+import { NotFoundView } from './components/NotFoundView';
+import { getAdminAuthHeaders } from './utils/adminAuth';
 
 const PopularRoutesSection = lazy(() =>
   import('./components/PopularRoutesSection').then((m) => ({ default: m.PopularRoutesSection }))
@@ -109,23 +119,60 @@ const AdminMappingConsoleModal = lazy(() =>
 import type { LegalPolicyTab } from './components/LegalPoliciesModal';
 import type { MapModalMode } from './components/InteractiveRouteMapModal';
 
+const KNOWN_SPA_PATHS = new Set([
+  '',
+  '/',
+  '/index.html',
+  '/admin',
+  '/admin-login',
+  '/owner',
+  '/review',
+  '/reviews',
+  '/routes',
+  '/rides',
+  '/my-rides',
+  '/about',
+  '/help',
+  '/contact',
+  '/privacy',
+  '/terms',
+  '/refund'
+]);
+
+function isUnknownAppRoute(pathname: string): boolean {
+  const clean = (pathname || '/').replace(/\/+$/, '').toLowerCase() || '/';
+  if (KNOWN_SPA_PATHS.has(clean)) return false;
+  if (clean.endsWith('.html')) return false;
+  return true;
+}
+
 export default function App() {
-  // Initial App Launch Splash Screen state (shown first when customer opens the app)
-  const [isSplashVisible, setIsSplashVisible] = useState<boolean>(true);
+  const [missingRoutePath, setMissingRoutePath] = useState<string>(() => {
+    try {
+      const p = window.location.pathname || '/';
+      return isUnknownAppRoute(p) ? p : '';
+    } catch {
+      return '';
+    }
+  });
+
+  // Initial App Launch Splash Screen state (snappy 1.35s spring intro, tap to skip)
+  const [isSplashVisible, setIsSplashVisible] = useState<boolean>(() => !missingRoutePath);
   const [isSplashFadingOut, setIsSplashFadingOut] = useState<boolean>(false);
 
   useEffect(() => {
+    if (!isSplashVisible) return;
     const fadeTimer = window.setTimeout(() => {
       setIsSplashFadingOut(true);
-    }, 2300);
+    }, 1350);
     const hideTimer = window.setTimeout(() => {
       setIsSplashVisible(false);
-    }, 2800);
+    }, 1750);
     return () => {
       window.clearTimeout(fadeTimer);
       window.clearTimeout(hideTimer);
     };
-  }, []);
+  }, [isSplashVisible]);
 
   const handleDismissSplashEarly = () => {
     setIsSplashFadingOut(true);
@@ -806,13 +853,16 @@ export default function App() {
         if (saved) currentLocal = JSON.parse(saved);
       } catch {}
 
+      const activePhone = currentUser?.phone ? sanitize10DigitPhone(currentUser.phone) : '';
+
       const [cloudBookings, apiRes] = await Promise.all([
         fetchBookingsFromCloudDatabase().catch(() => [] as BookingRecord[]),
         fetch('/api/bookings', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             action: 'sync_client_bookings',
+            phone: activePhone || undefined,
             bookings: currentLocal.length > 0 ? currentLocal : allBookings,
             force
           })
@@ -831,11 +881,14 @@ export default function App() {
         }
       }
 
-      const fallbackRes = await fetch(force ? '/api/bookings?force=1' : '/api/bookings');
-      if (fallbackRes.ok) {
-        const data = await fallbackRes.json().catch(() => null);
-        if (data && data.success && Array.isArray(data.bookings)) {
-          setAllBookings(prev => mergeBookingsList(prev, [...cloudBookings, ...data.bookings]));
+      if (activePhone.length === 10) {
+        const fallbackUrl = `/api/bookings?phone=${encodeURIComponent(activePhone)}`;
+        const fallbackRes = await fetch(fallbackUrl, { headers: getAdminAuthHeaders() });
+        if (fallbackRes.ok) {
+          const data = await fallbackRes.json().catch(() => null);
+          if (data && data.success && Array.isArray(data.bookings)) {
+            setAllBookings(prev => mergeBookingsList(prev, [...cloudBookings, ...data.bookings]));
+          }
         }
       }
     } catch (e) {
@@ -1096,6 +1149,7 @@ export default function App() {
   };
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-[100dvh] bg-[#F4F6FA] text-slate-900 flex flex-col selection:bg-amber-400 selection:text-slate-950">
       {/* Full-Screen Customer App Launch Poster / Splash Screen */}
       {isSplashVisible && (
@@ -1112,7 +1166,12 @@ export default function App() {
           <div className="pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 w-[380px] h-[260px] rounded-full bg-sky-400/15 blur-3xl" />
 
           {/* Top Official Crest & Ribbon */}
-          <div className="relative z-10 flex flex-col items-center text-center mt-2 sm:mt-4">
+          <motion.div
+            initial={{ opacity: 0, y: -14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, ease: EDITORIAL_EASE }}
+            className="relative z-10 flex flex-col items-center text-center mt-2 sm:mt-4"
+          >
             <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[11px] font-extrabold uppercase tracking-widest mb-3 shadow-sm">
               A1 Cab Services • All India Permit
             </div>
@@ -1131,10 +1190,15 @@ export default function App() {
                 </p>
               </div>
             </div>
-          </div>
+          </motion.div>
 
           {/* Center Poster Artwork Card */}
-          <div className="relative z-10 w-full max-w-md my-auto py-3">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.1, ease: EDITORIAL_EASE }}
+            className="relative z-10 w-full max-w-md my-auto py-3"
+          >
             <div className="relative rounded-3xl overflow-hidden border-2 border-amber-400/60 shadow-[0_20px_60px_rgba(0,0,0,0.65)] bg-[#0A1E3F]">
               <img
                 src="/assets/aistudio/hero-banner-800.webp"
@@ -1171,10 +1235,15 @@ export default function App() {
                 </div>
               </div>
             </div>
-          </div>
+          </motion.div>
 
-          {/* Bottom Callout & Progress Bar */}
-          <div className="relative z-10 w-full max-w-md flex flex-col items-center gap-2.5 mb-1">
+          {/* Bottom Callout & Smooth Sweep Progress Bar */}
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.18, ease: EDITORIAL_EASE }}
+            className="relative z-10 w-full max-w-md flex flex-col items-center gap-2.5 mb-1"
+          >
             <div className="inline-flex items-center gap-2 text-xs font-bold text-amber-300 bg-white/10 px-4 py-2 rounded-full border border-white/15 backdrop-blur-sm">
               <span>One-Way • Round Trip • Airport • Local Rental</span>
               <ArrowRight className="w-3.5 h-3.5 text-amber-400" />
@@ -1182,11 +1251,16 @@ export default function App() {
             <p className="text-[11px] text-slate-300 font-medium">
               24/7 Booking Helpline: <span className="text-white font-bold">+91 9570571516</span>
             </p>
-          </div>
+          </motion.div>
 
-          {/* Animated loading progress bar at the very bottom */}
+          {/* Smooth golden loading progress sweep */}
           <div className="absolute bottom-0 inset-x-0 h-1.5 bg-slate-900 overflow-hidden">
-            <div className="h-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 animate-pulse w-full origin-left" />
+            <motion.div
+              initial={{ scaleX: 0 }}
+              animate={{ scaleX: 1 }}
+              transition={{ duration: 1.3, ease: 'easeInOut' }}
+              className="h-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 w-full origin-left"
+            />
           </div>
         </div>
       )}
@@ -1196,12 +1270,23 @@ export default function App() {
         currentUser={currentUser}
         onOpenLogin={() => setIsAuthModalOpen(true)}
         onLogout={handleLogout}
-        onNavigateTab={handleSwitchTab}
+        onNavigateTab={(tab) => {
+          if (missingRoutePath) {
+            setMissingRoutePath('');
+            try {
+              window.history.replaceState({}, '', '/');
+            } catch {}
+          }
+          handleSwitchTab(tab);
+        }}
         activeNavTab={activeTab}
         onOpenAdminMappingConsole={() => setIsAdminMappingConsoleOpen(true)}
         onOpenDriverPartner={() => setIsDriverPartnerOpen(true)}
         onOpenLegalPolicy={(tab) => setLegalPolicyModalTab(tab)}
       />
+
+      {/* Precision Golden Scroll Progress Indicator */}
+      <ScrollProgressBar />
 
       {/* Smooth Main Content Area (Automatically offset below Fixed Header & above Fixed Bottom Nav) */}
       <main
@@ -1209,6 +1294,19 @@ export default function App() {
         id="app-content"
         className="safar-main-scroll flex-1"
       >
+        {missingRoutePath ? (
+          <NotFoundView
+            missingPath={missingRoutePath}
+            onGoHome={() => {
+              setMissingRoutePath('');
+              try {
+                window.history.replaceState({}, '', '/');
+              } catch {}
+              handleSwitchTab('booking');
+            }}
+          />
+        ) : (
+        <AnimatePresence mode="wait">
         {activeTab === 'rides' ? (
           /* DEDICATED VIEW 1: MY RIDES & GST INVOICES */
           <div
@@ -1329,10 +1427,26 @@ export default function App() {
           </div>
         ) : (
           /* DEDICATED VIEW 5: MOBILE-FIRST HOME & CAB BOOKING DASHBOARD */
-          <div
+          <motion.div
+            key="tab-booking"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.25, ease: EDITORIAL_EASE }}
             id="booking-section-top"
-            className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-5 animate-in fade-in outline-hidden"
+            className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-5 outline-hidden"
           >
+            {/* 0. Animated Highway Mobility Spotlight Banner */}
+            <HighwaySpotlightHero
+              onFocusBooking={() => {
+                document.getElementById('safar-booking-card-anchor')?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'center'
+                });
+              }}
+              onSelectRoute={handlePopularRouteClick}
+            />
+
             {/* 1. User / Quick Account & Partner Strip */}
             <HomeTopContextBar
               currentUser={currentUser}
@@ -1452,66 +1566,76 @@ export default function App() {
             />
 
             {/* 6. 1-Tap Quick WhatsApp Booking & 24x7 Call Desk */}
-            <QuickWhatsAppConciergeCard
-              tripType={tripType}
-              pickupCity={pickupCity}
-              dropCity={effectiveDropCity}
-              pickupDate={pickupDate}
-              pickupTime={pickupTime}
-            />
+            <RevealSection>
+              <QuickWhatsAppConciergeCard
+                tripType={tripType}
+                pickupCity={pickupCity}
+                dropCity={effectiveDropCity}
+                pickupDate={pickupDate}
+                pickupTime={pickupTime}
+              />
+            </RevealSection>
 
             {/* 7. SafarIndiaCabs Brand Visual Banner */}
-            <div className="relative rounded-3xl overflow-hidden border border-slate-200/85 shadow-2xs bg-[#081C44]">
-              <img
-                src="/assets/aistudio/hero-banner-800.webp"
-                srcSet="/assets/aistudio/hero-banner-480.webp 480w, /assets/aistudio/hero-banner-800.webp 800w"
-                sizes="(max-width: 768px) 94vw, 860px"
-                width={800}
-                height={450}
-                referrerPolicy="no-referrer"
-                fetchPriority="high"
-                loading="eager"
-                decoding="async"
-                onError={(e) => {
-                  const img = e.currentTarget;
-                  if (!img.dataset.fallbackApplied) {
-                    img.dataset.fallbackApplied = '1';
-                    img.srcset = '';
-                    img.src = 'https://safarindiacabs.com/assets/aistudio/hero-banner-800.webp';
-                  }
-                }}
-                alt="Safar India Cabs — Your Journey, Our Priority"
-                className="w-full h-auto aspect-[16/9] object-cover block"
-              />
-            </div>
+            <RevealSection delay={0.05}>
+              <div className="safar-card-lift relative rounded-3xl overflow-hidden border border-slate-200/85 shadow-2xs bg-[#081C44]">
+                <img
+                  src="/assets/aistudio/hero-banner-800.webp"
+                  srcSet="/assets/aistudio/hero-banner-480.webp 480w, /assets/aistudio/hero-banner-800.webp 800w"
+                  sizes="(max-width: 768px) 94vw, 860px"
+                  width={800}
+                  height={450}
+                  referrerPolicy="no-referrer"
+                  fetchPriority="high"
+                  loading="eager"
+                  decoding="async"
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    if (!img.dataset.fallbackApplied) {
+                      img.dataset.fallbackApplied = '1';
+                      img.srcset = '';
+                      img.src = 'https://safarindiacabs.com/assets/aistudio/hero-banner-800.webp';
+                    }
+                  }}
+                  alt="Safar India Cabs — Your Journey, Our Priority"
+                  className="w-full h-auto aspect-[16/9] object-cover block"
+                />
+              </div>
+            </RevealSection>
 
             {/* 8. Popular Fixed-Fare Corridors, Assurance Strip & Driver/Vendor Partner Hub */}
-            <HomeRoutesAndPartnerHub
-              onSelectRoute={handlePopularRouteClick}
-              onViewAllRoutes={() => handleSwitchTab('routes', 'routes-section-top')}
-              onOpenDriverPartner={() => setIsDriverPartnerOpen(true)}
-              onOpenRides={() => handleSwitchTab('rides', 'rides-section-top')}
-              onOpenHelp={() => handleSwitchTab('help', 'customer-support-top')}
-            />
-          </div>
+            <RevealSection delay={0.08}>
+              <HomeRoutesAndPartnerHub
+                onSelectRoute={handlePopularRouteClick}
+                onViewAllRoutes={() => handleSwitchTab('routes', 'routes-section-top')}
+                onOpenDriverPartner={() => setIsDriverPartnerOpen(true)}
+                onOpenRides={() => handleSwitchTab('rides', 'rides-section-top')}
+                onOpenHelp={() => handleSwitchTab('help', 'customer-support-top')}
+              />
+            </RevealSection>
+          </motion.div>
+        )}
+        </AnimatePresence>
         )}
       </main>
 
       {/* Floating 24/7 WhatsApp Quick Help Button */}
       <div className="whatsapp-float">
-        <a
+        <motion.a
+          whileHover={{ scale: 1.06, y: -2 }}
+          whileTap={{ scale: 0.94 }}
           href={buildWhatsAppSchemeUrl()}
           onClick={(e) => triggerWhatsAppDeepLink(e)}
-          className="bg-[#10B981] hover:bg-emerald-500 text-white font-bold min-w-[48px] min-h-[48px] w-12 h-12 sm:w-auto sm:h-auto sm:px-4 sm:py-3 rounded-full shadow-xl flex items-center justify-center gap-2 hover:scale-105 transition-all group cursor-pointer"
+          className="bg-[#10B981] hover:bg-emerald-500 text-white font-bold min-w-[48px] min-h-[48px] w-12 h-12 sm:w-auto sm:h-auto sm:px-4 sm:py-3 rounded-full shadow-xl flex items-center justify-center gap-2 transition-colors group cursor-pointer"
           title="Chat on WhatsApp (+91 9570571516)"
           aria-label="Chat on WhatsApp"
         >
           <MessageSquare className="w-5 h-5 text-white stroke-[2.2]" />
           <span className="hidden sm:inline text-xs tracking-tight">Quick WhatsApp Booking</span>
-        </a>
+        </motion.a>
       </div>
 
-      {/* Permanently Fixed Native-Style Bottom Tab Bar */}
+      {/* Permanently Fixed Native-Style Bottom Tab Bar with Spring Indicator */}
       <nav
         aria-label="Bottom tab navigation"
         className="safar-bottom-nav fixed bottom-0 inset-x-0 w-full bg-[#0B0F19]/98 backdrop-blur-md border-t border-slate-800/90 z-[1000] px-2 pt-1 pb-[max(6px,env(safe-area-inset-bottom,6px))] shadow-[0_-6px_24px_rgba(0,0,0,0.2)]"
@@ -1524,27 +1648,46 @@ export default function App() {
             { id: 'about' as NavTabId, label: 'About', icon: Info },
             { id: 'help' as NavTabId, label: 'Help', icon: HelpCircle }
           ].map((tabItem) => {
-            const isActive = activeTab === tabItem.id;
+            const isActive = !missingRoutePath && activeTab === tabItem.id;
             const IconComp = tabItem.icon;
             return (
               <button
                 key={tabItem.id}
                 type="button"
-                onClick={() => handleSwitchTab(tabItem.id)}
+                onClick={() => {
+                  if (missingRoutePath) {
+                    setMissingRoutePath('');
+                    try {
+                      window.history.replaceState({}, '', '/');
+                    } catch {}
+                  }
+                  handleSwitchTab(tabItem.id);
+                }}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative min-h-[54px] flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl text-[11px] leading-tight transition-all duration-150 active:scale-95 whitespace-nowrap cursor-pointer ${
+                className={`relative min-h-[54px] flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl text-[11px] leading-tight transition-colors duration-150 active:scale-95 whitespace-nowrap cursor-pointer ${
                   isActive
-                    ? 'text-amber-400 font-extrabold bg-white/[0.06]'
+                    ? 'text-amber-400 font-extrabold'
                     : 'text-slate-400 hover:text-slate-200 font-semibold'
                 }`}
               >
                 {isActive && (
-                  <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-b-full bg-amber-400" />
+                  <>
+                    <motion.span
+                      layoutId="bottomNavPillBg"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-2xl bg-white/[0.07]"
+                    />
+                    <motion.span
+                      layoutId="bottomNavTopIndicator"
+                      transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                      className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-b-full bg-amber-400"
+                    />
+                  </>
                 )}
-                <div className="relative">
+                <div className="relative z-10">
                   <IconComp
                     className={`w-5 h-5 mb-0.5 shrink-0 transition-transform duration-150 ${
-                      isActive ? 'text-amber-400 stroke-[2.4]' : 'text-slate-400 stroke-[2]'
+                      isActive ? 'text-amber-400 stroke-[2.4] -translate-y-0.5' : 'text-slate-400 stroke-[2]'
                     }`}
                   />
                   {tabItem.badge ? (
@@ -1553,7 +1696,7 @@ export default function App() {
                     </span>
                   ) : null}
                 </div>
-                <span>{tabItem.label}</span>
+                <span className="relative z-10">{tabItem.label}</span>
               </button>
             );
           })}
@@ -1882,6 +2025,9 @@ export default function App() {
         </Suspense>
       )}
 
+      {/* Cookie Consent & Consent-Gated Analytics Banner */}
+      <CookieConsentBanner onOpenPrivacyPolicy={() => setLegalPolicyModalTab('privacy')} />
+
       {/* Auth Floating Notification */}
       {authNotice && (
         <div className="fixed top-20 right-4 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-2xl text-xs font-bold flex items-center gap-2 animate-in fade-in slide-in-from-top-2 border border-slate-700">
@@ -1890,5 +2036,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </MotionConfig>
   );
 }

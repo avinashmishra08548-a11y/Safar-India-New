@@ -388,7 +388,9 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
       const el = document.createElement('div');
       el.className =
         'px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-black shadow-lg border-2 border-white flex items-center gap-1 cursor-grab';
-      el.innerHTML = '<span>● PICKUP</span>';
+      const label = document.createElement('span');
+      label.textContent = '● PICKUP';
+      el.appendChild(label);
       const marker = new maplibregl.Marker({ element: el, draggable: true })
         .setLngLat([localPickupCoords.lng, localPickupCoords.lat])
         .addTo(map);
@@ -406,7 +408,9 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
       const el = document.createElement('div');
       el.className =
         'px-2.5 py-1 rounded-full bg-rose-600 text-white text-[11px] font-black shadow-lg border-2 border-white flex items-center gap-1 cursor-grab';
-      el.innerHTML = '<span>⚑ DROP</span>';
+      const label = document.createElement('span');
+      label.textContent = '⚑ DROP';
+      el.appendChild(label);
       const marker = new maplibregl.Marker({ element: el, draggable: true })
         .setLngLat([localDropCoords.lng, localDropCoords.lat])
         .addTo(map);
@@ -422,11 +426,14 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
     // Live Driver Cab Marker (when in live_tracking mode)
     if (activeMode === 'live_tracking' && telemetryData?.telemetry) {
       const { lng, lat, speedKmh } = telemetryData.telemetry;
+      const safeSpeed = Number.isFinite(Number(speedKmh)) ? Math.round(Number(speedKmh)) : 0;
       if (!driverMarkerRef.current) {
         const cabEl = document.createElement('div');
         cabEl.className =
-          'px-3 py-1.5 rounded-full bg-amber-400 text-slate-950 text-xs font-black shadow-2xl border-2 border-slate-950 flex items-center gap-1.5 animate-pulse';
-        cabEl.innerHTML = `<span>🚕 LIVE CAB (${speedKmh} km/h)</span>`;
+          'px-3 py-1.5 rounded-full bg-amber-400 text-slate-950 text-xs font-black shadow-2xl border-2 border-slate-950 flex items-center gap-1.5';
+        const span = document.createElement('span');
+        span.textContent = `LIVE CAB (${safeSpeed} km/h)`;
+        cabEl.appendChild(span);
         driverMarkerRef.current = new maplibregl.Marker({ element: cabEl })
           .setLngLat([lng, lat])
           .addTo(map);
@@ -434,7 +441,7 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
         driverMarkerRef.current.setLngLat([lng, lat]);
         const el = driverMarkerRef.current.getElement();
         if (el) {
-          el.innerHTML = `<span>🚕 LIVE CAB (${speedKmh} km/h)</span>`;
+          el.textContent = `LIVE CAB (${safeSpeed} km/h)`;
         }
       }
     } else if (driverMarkerRef.current) {

@@ -21,6 +21,23 @@ import {
   sanitizePublicFareBreakdown
 } from '../lib/pricing/index.js';
 import { getActivePricingConfigSync } from '../lib/pricing/configStore.js';
+import {
+  applySecurityHeaders,
+  claimFirstRunAdminPasscode,
+  enforceRateLimit,
+  getAdminAuditLogs,
+  getAdminAuthStatus,
+  isAdminRequest,
+  issueAdminToken,
+  logAdminAction,
+  requireAdminAuth,
+  sanitizePhone,
+  sanitizeText,
+  sendSafeError,
+  verifyAdminPasscode
+} from '../lib/apiSecurity.js';
+
+const EPHEMERAL_BOOKING_SIGNING_SECRET = crypto.randomBytes(32).toString('hex');
 
 // Fleet pricing table synchronized with /lib/pricing/constants.js & src/data/cabsFleet.ts
 export const SERVER_CABS_FLEET = Object.fromEntries(
@@ -981,11 +998,11 @@ export function resolveNormalizedRazorpayCredentials(env = process.env, clientPu
     keySource = 'client_VITE_RAZORPAY_KEY_ID (fallback)';
   }
 
-  // Deterministic HMAC signing secret for order/direct verification tokens
+  // Strong HMAC signing secret for order/direct verification tokens (never static fallback)
   const signingSecret =
     keySecret ||
     cleanEnvVar(env?.OTP_SECRET) ||
-    (keyId ? `safar_token_secret_${keyId}` : 'safar_default_token_secret');
+    EPHEMERAL_BOOKING_SIGNING_SECRET;
 
   const keyPrefix = keyId ? keyId.slice(0, 9) : 'MISSING';
   const keyMaskedPreview =
@@ -2883,16 +2900,14 @@ function buildServerBookingInvoicePdfBuffer(booking) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version'
-  );
+  applySecurityHeaders(req, res, 'GET, POST, PATCH, OPTIONS');
 
   if (req.method === 'OPTIONS') {
     res.status(200).end();
+    return;
+  }
+
+  if (!enforceRateLimit(req, res, 'bookings', 60, 60_000)) {
     return;
   }
 
@@ -2907,9 +2922,25 @@ export default async function handler(req, res) {
       query = { ...urlParams, ...query };
     } catch {}
 
+    if (query.action === 'admin_status') {
+      return res.status(200).json({
+        success: true,
+        ...getAdminAuthStatus(),
+        authenticated: isAdminRequest(req)
+      });
+    }
+
+    if (query.action === 'admin_audit_logs') {
+      if (!requireAdminAuth(req, res, 'view_admin_audit_logs')) return;
+      return res.status(200).json({
+        success: true,
+        logs: getAdminAuditLogs(query.limit)
+      });
+    }
+
     if (query.action === 'invoice_pdf') {
       try {
-        const rawId = String(query.id || query.bookingId || 'SIC2601').trim();
+        const rawId = sanitizeText(query.id || query.bookingId || 'SIC2601', 40);
         const existing = storedBookings.find(
           (b) => b && String(b.id).toUpperCase() === rawId.toUpperCase()
         );
@@ -2957,22 +2988,22 @@ export default async function handler(req, res) {
         const invoiceBooking = {
           ...(existing || {}),
           id: rawId,
-          customerName: query.customerName || existing?.customerName || 'Verified Passenger',
-          customerPhone: query.customerPhone || existing?.customerPhone || '9570571516',
-          customerEmail: query.customerEmail || existing?.customerEmail || '',
-          customerGst: query.customerGst || existing?.customerGst || '',
-          gstCompanyName: query.gstCompanyName || existing?.gstCompanyName || '',
-          tripType: query.tripType || existing?.tripType || 'oneway',
+          customerName: sanitizeText(query.customerName || existing?.customerName || 'Verified Passenger', 80),
+          customerPhone: sanitizePhone(query.customerPhone || existing?.customerPhone || '9570571516'),
+          customerEmail: sanitizeText(query.customerEmail || existing?.customerEmail || '', 120),
+          customerGst: sanitizeText(query.customerGst || existing?.customerGst || '', 30),
+          gstCompanyName: sanitizeText(query.gstCompanyName || existing?.gstCompanyName || '', 120),
+          tripType: sanitizeText(query.tripType || existing?.tripType || 'oneway', 40),
           tripDays,
-          pickupCity: query.pickupCity || existing?.pickupCity || 'Delhi NCR',
-          dropCity: query.dropCity || existing?.dropCity || 'Destination',
-          pickupAddress: query.pickupAddress || existing?.pickupAddress || '',
-          dropAddress: query.dropAddress || existing?.dropAddress || '',
-          landmark: query.landmark || existing?.landmark || '',
+          pickupCity: sanitizeText(query.pickupCity || existing?.pickupCity || 'Delhi NCR', 120),
+          dropCity: sanitizeText(query.dropCity || existing?.dropCity || 'Destination', 120),
+          pickupAddress: sanitizeText(query.pickupAddress || existing?.pickupAddress || '', 200),
+          dropAddress: sanitizeText(query.dropAddress || existing?.dropAddress || '', 200),
+          landmark: sanitizeText(query.landmark || existing?.landmark || '', 120),
           pickupDate:
-            query.pickupDate || existing?.pickupDate || new Date().toISOString().slice(0, 10),
-          pickupTime: query.pickupTime || existing?.pickupTime || '08:00 AM',
-          cabName: query.cabName || existing?.cabName || 'Sedan AC (Dzire / Etios)',
+            sanitizeText(query.pickupDate || existing?.pickupDate || new Date().toISOString().slice(0, 10), 30),
+          pickupTime: sanitizeText(query.pickupTime || existing?.pickupTime || '08:00 AM', 30),
+          cabName: sanitizeText(query.cabName || existing?.cabName || 'Sedan AC (Dzire / Etios)', 80),
           distanceKm: Number(query.distanceKm || existing?.distanceKm || 230),
           baseFare,
           driverAllowance,
@@ -2989,13 +3020,13 @@ export default async function handler(req, res) {
           totalFare,
           advancePaid,
           balanceDue,
-          status: query.status || existing?.status || 'confirmed',
-          paymentMethod: query.paymentMethod || existing?.paymentMethod || 'Razorpay Verified',
-          transactionId: query.transactionId || existing?.transactionId || rawId,
-          driverName: query.driverName || existing?.driverName || '',
-          driverPhone: query.driverPhone || existing?.driverPhone || '',
-          driverVehicleModel: query.driverVehicleModel || existing?.driverVehicleModel || '',
-          driverVehicleNo: query.driverVehicleNo || existing?.driverVehicleNo || '',
+          status: sanitizeText(query.status || existing?.status || 'confirmed', 30),
+          paymentMethod: sanitizeText(query.paymentMethod || existing?.paymentMethod || 'Razorpay Verified', 60),
+          transactionId: sanitizeText(query.transactionId || existing?.transactionId || rawId, 80),
+          driverName: sanitizeText(query.driverName || existing?.driverName || '', 80),
+          driverPhone: sanitizePhone(query.driverPhone || existing?.driverPhone || ''),
+          driverVehicleModel: sanitizeText(query.driverVehicleModel || existing?.driverVehicleModel || '', 80),
+          driverVehicleNo: sanitizeText(query.driverVehicleNo || existing?.driverVehicleNo || '', 30),
           createdAt: query.createdAt || existing?.createdAt || new Date().toISOString()
         };
 
@@ -3007,19 +3038,41 @@ export default async function handler(req, res) {
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `${disposition}; filename="${fileName}"`);
         res.setHeader('Content-Length', String(pdfBuffer.length));
-        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('Cache-Control', 'private, max-age=300');
         return res.status(200).end(pdfBuffer);
       } catch (pdfErr) {
-        console.error('[/api/bookings?action=invoice_pdf] Error generating PDF:', pdfErr);
-        return res.status(500).json({ error: 'Failed to generate invoice PDF' });
+        return sendSafeError(res, 500, 'Failed to generate invoice PDF.', pdfErr);
       }
     }
 
-    const forceSync = query.force === '1' || query.force === 'true';
+    const isAdmin = isAdminRequest(req);
+    const filterPhone = sanitizePhone(query.phone || query.customerPhone || '').slice(-10);
+    const filterBookingId = sanitizeText(query.bookingId || query.id || '', 40).toUpperCase();
+
+    // Stop IDOR: only authenticated admins can enumerate all bookings
+    if (!isAdmin && filterPhone.length !== 10 && !filterBookingId) {
+      return res.status(401).json({
+        success: false,
+        error: 'Authentication or booking lookup filter (phone or bookingId) is required.'
+      });
+    }
+
+    const forceSync = isAdmin && (query.force === '1' || query.force === 'true');
     await syncBookingsFromRazorpayGateway(forceSync);
-    const cleanList = storedBookings.filter(
+    let cleanList = storedBookings.filter(
       (b) => b && !b.id.includes('DEMO') && !b.id.includes('TEST')
     );
+
+    if (!isAdmin) {
+      cleanList = cleanList.filter((b) => {
+        const bPhone = sanitizePhone(b.customerPhone || '').slice(-10);
+        const bId = String(b.id || '').toUpperCase();
+        if (filterBookingId && bId === filterBookingId) return true;
+        if (filterPhone.length === 10 && bPhone === filterPhone) return true;
+        return false;
+      });
+    }
+
     return res.status(200).json({
       success: true,
       count: cleanList.length,
@@ -3028,11 +3081,12 @@ export default async function handler(req, res) {
   }
 
   if (req.method === 'PATCH') {
+    if (!requireAdminAuth(req, res, 'patch_booking')) return;
     try {
       const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
-      const targetId = String(body.id || body.bookingId || '').trim().toUpperCase();
+      const targetId = sanitizeText(body.id || body.bookingId || '', 40).toUpperCase();
       if (!targetId) {
-        return res.status(400).json({ error: 'Missing booking id' });
+        return res.status(400).json({ success: false, error: 'Missing booking id' });
       }
       let updatedBooking = null;
       storedBookings = storedBookings.map((b) => {
@@ -3050,13 +3104,14 @@ export default async function handler(req, res) {
       if (!updatedBooking && body.customerPhone) {
         updatedBooking = upsertStoredBooking({ ...body, id: targetId });
       }
+      logAdminAction(req, 'patch_booking', targetId, { status: updatedBooking?.status });
       return res.status(200).json({
         success: true,
         booking: updatedBooking,
         bookings: storedBookings
       });
     } catch (err) {
-      return res.status(500).json({ error: err?.message || 'Failed to patch booking' });
+      return sendSafeError(res, 500, 'Failed to update booking.', err);
     }
   }
 
@@ -3065,30 +3120,85 @@ export default async function handler(req, res) {
       const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
       const { action, booking, bookings, bookingId, status, driverInfo } = body;
 
+      if (action === 'admin_setup') {
+        if (!enforceRateLimit(req, res, 'admin_auth', 10, 15 * 60_000)) return;
+        const result = claimFirstRunAdminPasscode(body.passcode, body.label || 'Owner');
+        if (!result.ok) {
+          return res.status(400).json({ success: false, error: result.error });
+        }
+        const session = issueAdminToken(body.label || 'Owner');
+        logAdminAction(req, 'admin_first_run_setup', 'owner_console');
+        return res.status(200).json({
+          success: true,
+          token: session.token,
+          expiresAt: session.expiresAt,
+          mode: 'claimed'
+        });
+      }
+
+      if (action === 'admin_login') {
+        if (!enforceRateLimit(req, res, 'admin_auth', 10, 15 * 60_000)) return;
+        const authStatus = getAdminAuthStatus();
+        if (!authStatus.configured) {
+          return res.status(412).json({
+            success: false,
+            error: 'Admin passcode not yet configured. Complete first-run setup.',
+            setupRequired: true
+          });
+        }
+        if (!verifyAdminPasscode(body.passcode)) {
+          return res.status(401).json({
+            success: false,
+            error: 'Invalid admin passcode.'
+          });
+        }
+        const session = issueAdminToken(body.label || 'Admin');
+        logAdminAction(req, 'admin_login', 'owner_console');
+        return res.status(200).json({
+          success: true,
+          token: session.token,
+          expiresAt: session.expiresAt,
+          mode: authStatus.mode
+        });
+      }
+
       if (action === 'next_booking_id') {
         const nextId = generateServerSequentialBookingId();
         return res.status(200).json({ success: true, bookingId: nextId, counter: serverSic26Counter });
       }
 
       if (action === 'clear_demo') {
+        if (!requireAdminAuth(req, res, 'clear_demo_bookings')) return;
         storedBookings = storedBookings.filter(
           (b) => b.transactionId && !b.id.includes('DEMO') && !b.id.includes('TEST')
         );
+        logAdminAction(req, 'clear_demo_bookings', 'bookings_store', { remaining: storedBookings.length });
         return res.status(200).json({ success: true, count: storedBookings.length, bookings: storedBookings });
       }
 
       if (action === 'sync_client_bookings') {
-        await syncBookingsFromRazorpayGateway(Boolean(body.force));
+        const isAdmin = isAdminRequest(req);
+        const filterPhone = sanitizePhone(body.phone || body.customerPhone || '').slice(-10);
+
+        if (isAdmin) {
+          await syncBookingsFromRazorpayGateway(Boolean(body.force));
+        }
         if (Array.isArray(bookings)) {
-          for (const clientBooking of bookings) {
-            if (clientBooking && clientBooking.id) {
+          for (const clientBooking of bookings.slice(0, 50)) {
+            if (clientBooking && clientBooking.id && clientBooking.customerPhone) {
               upsertStoredBooking(clientBooking);
             }
           }
         }
-        const cleanList = storedBookings.filter(
+        let cleanList = storedBookings.filter(
           (b) => b && !b.id.includes('DEMO') && !b.id.includes('TEST')
         );
+        if (!isAdmin) {
+          cleanList =
+            filterPhone.length === 10
+              ? cleanList.filter((b) => sanitizePhone(b.customerPhone || '').slice(-10) === filterPhone)
+              : [];
+        }
         return res.status(200).json({
           success: true,
           count: cleanList.length,
@@ -3097,6 +3207,7 @@ export default async function handler(req, res) {
       }
 
       if (action === 'update_status' && bookingId) {
+        if (!requireAdminAuth(req, res, 'update_booking_status')) return;
         if (booking && booking.id === bookingId) {
           upsertStoredBooking(booking);
         }
@@ -3109,10 +3220,14 @@ export default async function handler(req, res) {
             return {
               ...b,
               status: status || b.status,
-              driverName: driverInfo?.name || b.driverName,
-              driverPhone: driverInfo?.phone || b.driverPhone,
-              driverVehicleModel: driverInfo?.vehicleModel || b.driverVehicleModel,
-              driverVehicleNo: driverInfo?.carPlate || b.driverVehicleNo,
+              driverName: driverInfo?.name ? sanitizeText(driverInfo.name, 80) : b.driverName,
+              driverPhone: driverInfo?.phone ? sanitizePhone(driverInfo.phone) : b.driverPhone,
+              driverVehicleModel: driverInfo?.vehicleModel
+                ? sanitizeText(driverInfo.vehicleModel, 80)
+                : b.driverVehicleModel,
+              driverVehicleNo: driverInfo?.carPlate
+                ? sanitizeText(driverInfo.carPlate, 30)
+                : b.driverVehicleNo,
               driverAssignedAt: driverInfo ? new Date().toISOString() : b.driverAssignedAt
             };
           }
@@ -3123,25 +3238,37 @@ export default async function handler(req, res) {
           await patchDriverInfoToRazorpayPayment(targetTransactionId, status, driverInfo);
         }
 
+        logAdminAction(req, 'update_booking_status', String(bookingId), {
+          status: status || 'updated',
+          driverAssigned: Boolean(driverInfo?.name)
+        });
+
         return res.status(200).json({ success: true, bookings: storedBookings });
       }
 
       if (booking && booking.id) {
         const saved = upsertStoredBooking(booking);
-        return res.status(200).json({ success: true, booking: saved, bookings: storedBookings });
+        return res.status(200).json({
+          success: true,
+          booking: saved,
+          ...(isAdminRequest(req) ? { bookings: storedBookings } : {})
+        });
       }
 
       if (body && body.id && body.customerPhone) {
         const saved = upsertStoredBooking(body);
-        return res.status(200).json({ success: true, booking: saved, bookings: storedBookings });
+        return res.status(200).json({
+          success: true,
+          booking: saved,
+          ...(isAdminRequest(req) ? { bookings: storedBookings } : {})
+        });
       }
 
-      return res.status(400).json({ error: 'Missing booking details' });
+      return res.status(400).json({ success: false, error: 'Missing booking details' });
     } catch (err) {
-      console.error('Error in /api/bookings:', err);
-      return res.status(500).json({ error: err?.message || 'Server error' });
+      return sendSafeError(res, 500, 'Unable to process booking request.', err);
     }
   }
 
-  return res.status(405).json({ error: 'Method Not Allowed' });
+  return res.status(405).json({ success: false, error: 'Method Not Allowed' });
 }

@@ -16,6 +16,12 @@
 
 import crypto from 'crypto';
 import {
+  applySecurityHeaders,
+  enforceRateLimit,
+  requireAdminAuth,
+  sendSafeError
+} from '../lib/apiSecurity.js';
+import {
   appendPaymentAuditLog,
   cleanEnvVar,
   computeServerTripFare,
@@ -1226,16 +1232,14 @@ export async function handleVerifyPayment(req, res, body) {
 // UNIFIED SERVERLESS ROUTE HANDLER
 // ============================================================================
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, X-Razorpay-Signature'
-  );
+  applySecurityHeaders(req, res, 'GET, POST, OPTIONS');
 
   if (req.method === 'OPTIONS') {
     res.status(200).end();
+    return;
+  }
+
+  if (!enforceRateLimit(req, res, 'payment_gateway', 40, 60_000)) {
     return;
   }
 
@@ -1243,9 +1247,10 @@ export default async function handler(req, res) {
     req.headers?.['x-razorpay-signature'] || req.headers?.['X-Razorpay-Signature'] || '';
 
   // ===========================================================================
-  // GET: Fetch Sanitized Admin Payment Audit Logs & Gateway Diagnostics
+  // GET: Fetch Sanitized Admin Payment Audit Logs & Gateway Diagnostics (Admin Only)
   // ===========================================================================
   if (req.method === 'GET') {
+    if (!requireAdminAuth(req, res, 'view_payment_audit_logs')) return;
     try {
       let query = req.query || {};
       try {
@@ -1341,7 +1346,11 @@ export default async function handler(req, res) {
 
   try {
     const rawBodyString =
-      typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+      typeof req.rawBody === 'string' && req.rawBody.length > 0
+        ? req.rawBody
+        : typeof req.body === 'string'
+        ? req.body
+        : JSON.stringify(req.body || {});
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
     const reqUrl = String(req.url || '');
     const queryEndpoint = String(req.query?.endpoint || body?.endpoint || '').toLowerCase();
@@ -1370,15 +1379,31 @@ export default async function handler(req, res) {
     }
 
     // =========================================================================
-    // 1. RAZORPAY OFFICIAL WEBHOOK HANDLER (x-razorpay-signature)
+    // 1. RAZORPAY OFFICIAL WEBHOOK HANDLER (x-razorpay-signature — FAIL CLOSED)
     // =========================================================================
-    if (webhookSignature || body.event?.startsWith('payment.') || body.event?.startsWith('order.') || body.event?.startsWith('qr_code.')) {
+    if (
+      webhookSignature ||
+      queryEndpoint === 'webhook' ||
+      reqUrl.includes('/razorpay-webhook') ||
+      body.event?.startsWith('payment.') ||
+      body.event?.startsWith('order.') ||
+      body.event?.startsWith('qr_code.')
+    ) {
       const webhookSecret = cleanEnvVar(process.env.RAZORPAY_WEBHOOK_SECRET || '');
-      const isWebhookValid = webhookSecret
-        ? verifyWebhookSignatureTimingSafe(rawBodyString, webhookSignature, webhookSecret)
-        : false;
+      if (!webhookSecret) {
+        return res.status(503).json({
+          success: false,
+          error: 'Razorpay webhook secret is not configured on server.'
+        });
+      }
 
-      if (webhookSecret && !isWebhookValid) {
+      const isWebhookValid = verifyWebhookSignatureTimingSafe(
+        rawBodyString,
+        webhookSignature,
+        webhookSecret
+      );
+
+      if (!isWebhookValid) {
         appendPaymentAuditLog({
           bookingId:
             body?.payload?.payment?.entity?.notes?.booking_id ||
@@ -1392,7 +1417,7 @@ export default async function handler(req, res) {
           gatewayResponse: `Event: ${body?.event || 'unknown'}`,
           webhookVerificationStatus: 'failed'
         });
-        return res.status(400).json({
+        return res.status(401).json({
           success: false,
           error: 'Invalid Razorpay webhook signature.'
         });

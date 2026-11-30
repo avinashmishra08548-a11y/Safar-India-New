@@ -184,3 +184,70 @@ main.safar-main-scroll {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.6);
 }
+
+/* 7. Premium GPU-Accelerated Motion Polish (Compositor-Only transform & opacity) */
+@keyframes safarMarqueeScroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.safar-marquee-track {
+  animation: safarMarqueeScroll 34s linear infinite;
+  will-change: transform;
+}
+
+.safar-marquee-track:hover {
+  animation-play-state: paused;
+}
+
+.safar-sheen-btn {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.safar-sheen-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 25%,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 75%
+  );
+  transform: translateX(-120%);
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.safar-sheen-btn:hover::after {
+  transform: translateX(120%);
+}
+
+.safar-card-lift {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.24s ease;
+}
+
+.safar-card-lift:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 14px 32px -12px rgba(15, 23, 42, 0.14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .safar-marquee-track {
+    animation: none !important;
+  }
+  .safar-card-lift:hover {
+    transform: none !important;
+  }
+  .safar-sheen-btn::after {
+    display: none !important;
+  }
+}

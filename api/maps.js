@@ -27,6 +27,14 @@ import {
   recordManualQuoteRequest,
   listManualQuoteRequests
 } from '../lib/pricing/configStore.js';
+import {
+  applySecurityHeaders,
+  isHoneypotTriggered,
+  logAdminAction,
+  requireAdminAuth,
+  sanitizePhone,
+  sanitizeText
+} from '../lib/apiSecurity.js';
 
 const GOOGLE_ROUTES_API_URL = 'https://routes.googleapis.com/directions/v2:computeRoutes';
 const GOOGLE_PLACES_AUTOCOMPLETE_URL = 'https://places.googleapis.com/v1/places:autocomplete';
@@ -350,9 +358,7 @@ function findBenchmarkRouteMatch(pickupStr, dropStr) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  applySecurityHeaders(req, res, 'GET, POST, OPTIONS');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -1666,14 +1672,16 @@ export default async function handler(req, res) {
   if (action === 'pricing-config') {
     apiMetrics.byAction.pricingConfig += 1;
     if (req.method === 'POST' && body.config) {
+      if (!requireAdminAuth(req, res, 'publish_pricing_config')) return;
       const result = await publishNewPricingConfig(body.config, {
-        actor: body.actor || body.config.updatedBy || 'Admin Control Panel',
-        notes: body.notes || 'Admin Control Panel update',
+        actor: sanitizeText(body.actor || body.config.updatedBy || 'Admin Control Panel', 80),
+        notes: sanitizeText(body.notes || 'Admin Control Panel update', 240),
         forceSaveFlaggedOverrides: Boolean(body.forceSaveFlaggedOverrides)
       });
       if (!result.success) {
         return res.status(400).json(result);
       }
+      logAdminAction(req, 'publish_pricing_config', result.config.versionLabel || 'pricing');
       return res.status(200).json({
         success: true,
         message: `Published ${result.config.versionLabel} on server.`,
@@ -1690,6 +1698,7 @@ export default async function handler(req, res) {
   }
 
   if (action === 'pricing-versions') {
+    if (!requireAdminAuth(req, res, 'view_pricing_versions')) return;
     const history = await listPricingVersionsAndAudit();
     return res.status(200).json({
       success: true,
@@ -1698,17 +1707,19 @@ export default async function handler(req, res) {
   }
 
   if (action === 'pricing-rollback') {
+    if (!requireAdminAuth(req, res, 'rollback_pricing_config')) return;
     const targetVersion = body.version ?? query.version;
     if (!targetVersion) {
       return res.status(400).json({ success: false, message: 'Missing version parameter for rollback.' });
     }
     const result = await rollbackPricingConfigVersion(
       targetVersion,
-      body.actor || 'Admin Control Panel'
+      sanitizeText(body.actor || 'Admin Control Panel', 80)
     );
     if (!result.success) {
       return res.status(404).json(result);
     }
+    logAdminAction(req, 'rollback_pricing_config', `v${targetVersion}`);
     return res.status(200).json({
       success: true,
       message: `Rolled back to version v${targetVersion} cleanly.`,
@@ -1730,27 +1741,42 @@ export default async function handler(req, res) {
   if (action === 'manual-quote') {
     apiMetrics.byAction.manualQuote += 1;
     if (req.method === 'POST') {
-      if (!body.customerPhone || !body.pickupCity || !body.dropCity) {
+      if (isHoneypotTriggered(body)) {
+        return res.status(200).json({ success: true, message: 'Request received.' });
+      }
+      const cleanPhone = sanitizePhone(body.customerPhone || '').slice(-10);
+      const cleanPickup = sanitizeText(body.pickupCity || '', 120);
+      const cleanDrop = sanitizeText(body.dropCity || '', 120);
+      if (cleanPhone.length !== 10 || !cleanPickup || !cleanDrop) {
         return res.status(400).json({
           success: false,
-          message: 'Please provide pickup city, drop city, and 10-digit phone number.'
+          message: 'Please provide pickup city, drop city, and a valid 10-digit phone number.'
         });
       }
-      const entry = await recordManualQuoteRequest(body);
+      const entry = await recordManualQuoteRequest({
+        ...body,
+        customerPhone: cleanPhone,
+        pickupCity: cleanPickup,
+        dropCity: cleanDrop,
+        customerName: sanitizeText(body.customerName || 'Traveler', 80),
+        notes: sanitizeText(body.notes || '', 300)
+      });
       return res.status(200).json({
         success: true,
         request: entry,
         message: 'Manual quotation request saved. Dispatch team will send exact verified fare shortly.'
       });
     }
+    if (!requireAdminAuth(req, res, 'list_manual_quotes')) return;
     const list = await listManualQuoteRequests();
     return res.status(200).json({ success: true, requests: list });
   }
 
   // ---------------------------------------------------------------------------
-  // ACTION 7: API USAGE MONITORING DASHBOARD & ERROR LOGS
+  // ACTION 7: API USAGE MONITORING DASHBOARD & ERROR LOGS (Admin Only)
   // ---------------------------------------------------------------------------
   if (action === 'monitoring') {
+    if (!requireAdminAuth(req, res, 'view_api_monitoring')) return;
     const cacheHitRate =
       apiMetrics.totalRequests > 0
         ? Number(((apiMetrics.cacheHits / apiMetrics.totalRequests) * 100).toFixed(1))

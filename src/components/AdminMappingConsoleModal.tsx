@@ -53,6 +53,16 @@ import {
   updateBookingDriverAndStatusInCloud,
   fetchPaymentAuditLogsFromCloud
 } from '../lib/bookingDatabase';
+import {
+  AdminAuditLogEntry,
+  checkAdminAuthStatus,
+  clearAdminToken,
+  fetchAdminAuditLogs,
+  getAdminAuthHeaders,
+  isAdminAuthenticated,
+  loginAdmin,
+  setupFirstRunAdmin
+} from '../utils/adminAuth';
 
 interface AdminMappingConsoleModalProps {
   isOpen: boolean;
@@ -92,6 +102,17 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
   const [saveError, setSaveError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isSyncingBookings, setIsSyncingBookings] = useState(false);
+
+  // Server-Verified Admin Authentication & Audit Log State (Token kept in JS memory only)
+  const [isAuthChecking, setIsAuthChecking] = useState(true);
+  const [isAdminAuthed, setIsAdminAuthed] = useState<boolean>(() => isAdminAuthenticated());
+  const [authMode, setAuthMode] = useState<'env' | 'claimed' | 'setup_required'>('setup_required');
+  const [adminPasscodeInput, setAdminPasscodeInput] = useState('');
+  const [adminPasscodeConfirm, setAdminPasscodeConfirm] = useState('');
+  const [adminAuthError, setAdminAuthError] = useState('');
+  const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
+  const [showAuditDrawer, setShowAuditDrawer] = useState(false);
+  const [serverAuditLogs, setServerAuditLogs] = useState<AdminAuditLogEntry[]>([]);
 
   // Module 12 Fare Control Center & Profit Simulator State
   const [pricingSubSection, setPricingSubSection] = useState<
@@ -327,7 +348,9 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
 
     try {
       const [gatewayRes, cloudLogs] = await Promise.all([
-        fetch(`/api/payment-gateway${probe ? '?probe=1' : ''}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`/api/payment-gateway${probe ? '?probe=1' : ''}`, {
+          headers: getAdminAuthHeaders()
+        }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
         fetchPaymentAuditLogsFromCloud(searchOverride !== undefined ? searchOverride : paymentLogSearch)
       ]);
       if (gatewayRes?.diagnostics) {
@@ -342,6 +365,21 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
 
   useEffect(() => {
     if (!isOpen) return;
+    setIsAuthChecking(true);
+    setAdminAuthError('');
+    checkAdminAuthStatus()
+      .then((status) => {
+        setAuthMode(status.mode);
+        setIsAdminAuthed(status.authenticated);
+      })
+      .catch(() => {
+        setIsAdminAuthed(isAdminAuthenticated());
+      })
+      .finally(() => setIsAuthChecking(false));
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !isAdminAuthed) return;
     syncAdminPricingFromServer().then((cfg) => setPricingConfig(cfg));
     fetchPricingVersions()
       .then(({ versions, auditLogs }) => {
@@ -351,6 +389,9 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
       .catch(() => {});
     fetchManualQuoteRequests()
       .then((tickets) => setManualQuoteTickets(tickets))
+      .catch(() => {});
+    fetchAdminAuditLogs(40)
+      .then((logs) => setServerAuditLogs(logs))
       .catch(() => {});
     loadMonitoring();
     loadBenchmark();
@@ -532,7 +573,7 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
     try {
       const [cloudResults, res] = await Promise.all([
         searchBookingInFirestore(''),
-        fetch('/api/bookings?force=1').catch(() => null)
+        fetch('/api/bookings?force=1', { headers: getAdminAuthHeaders() }).catch(() => null)
       ]);
       for (const b of cloudResults) {
         onUpsertBooking?.(b);
@@ -997,6 +1038,150 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
 
   if (!isOpen) return null;
 
+  const handleAdminAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminAuthError('');
+    const cleanPass = adminPasscodeInput.trim();
+    if (cleanPass.length < 8) {
+      setAdminAuthError('Please enter at least 8 characters.');
+      return;
+    }
+    if (authMode === 'setup_required' && cleanPass !== adminPasscodeConfirm.trim()) {
+      setAdminAuthError('Passcodes do not match.');
+      return;
+    }
+    setIsAuthSubmitting(true);
+    try {
+      const result =
+        authMode === 'setup_required'
+          ? await setupFirstRunAdmin(cleanPass, 'Owner')
+          : await loginAdmin(cleanPass, 'Owner');
+      if (!result.ok) {
+        setAdminAuthError(result.error || 'Authentication failed.');
+      } else {
+        setAdminPasscodeInput('');
+        setAdminPasscodeConfirm('');
+        setIsAdminAuthed(true);
+      }
+    } catch {
+      setAdminAuthError('Unable to reach server authentication endpoint.');
+    } finally {
+      setIsAuthSubmitting(false);
+    }
+  };
+
+  const handleAdminSignOut = () => {
+    clearAdminToken();
+    setIsAdminAuthed(false);
+    setShowAuditDrawer(false);
+    setAdminPasscodeInput('');
+  };
+
+  if (!isAdminAuthed) {
+    return (
+      <div
+        className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[1000005] flex items-center justify-center p-4"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full overflow-hidden shadow-2xl">
+          <div className="bg-[#0B0F19] text-white px-6 py-5 flex items-center justify-between border-b border-slate-800">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center">
+                <Shield className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black tracking-tight">Owner Console Sign-In</h3>
+                <p className="text-xs text-slate-400">
+                  {authMode === 'setup_required'
+                    ? 'First-run admin passcode setup'
+                    : 'Server-verified session required'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-8 h-8 rounded-full bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white flex items-center justify-center transition cursor-pointer"
+              aria-label="Close admin sign in"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleAdminAuthSubmit} className="p-6 space-y-4">
+            {isAuthChecking ? (
+              <div className="py-6 text-center text-sm text-slate-500 font-semibold">
+                Verifying server security status...
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {authMode === 'setup_required'
+                    ? 'Create a strong owner passcode (8+ characters) to lock this server instance. For permanent production deployments, set ADMIN_PASSCODE in your environment variables.'
+                    : 'Enter your owner passcode to unlock live bookings, driver allotment, payment audit logs, and fare controls.'}
+                </p>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    {authMode === 'setup_required' ? 'Create Owner Passcode' : 'Owner Passcode'}
+                  </label>
+                  <input
+                    type="password"
+                    value={adminPasscodeInput}
+                    onChange={(e) => setAdminPasscodeInput(e.target.value)}
+                    placeholder="Enter secure passcode (8+ chars)"
+                    autoComplete="current-password"
+                    required
+                    minLength={8}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                  />
+                </div>
+
+                {authMode === 'setup_required' && (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Confirm Passcode
+                    </label>
+                    <input
+                      type="password"
+                      value={adminPasscodeConfirm}
+                      onChange={(e) => setAdminPasscodeConfirm(e.target.value)}
+                      placeholder="Re-enter passcode"
+                      autoComplete="new-password"
+                      required
+                      minLength={8}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                    />
+                  </div>
+                )}
+
+                {adminAuthError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">
+                    {adminAuthError}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isAuthSubmitting}
+                  className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-amber-400 font-black text-sm transition cursor-pointer"
+                >
+                  {isAuthSubmitting
+                    ? 'Verifying...'
+                    : authMode === 'setup_required'
+                    ? 'Set Passcode & Unlock Console'
+                    : 'Unlock Owner Console'}
+                </button>
+              </>
+            )}
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   const computedBillTaxable =
     Number(billForm.baseFare || 0) +
     Number(billForm.driverAllowance || 0) +
@@ -1030,14 +1215,64 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-9 h-9 rounded-full bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white flex items-center justify-center transition cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setShowAuditDrawer((v) => !v);
+                fetchAdminAuditLogs(40).then(setServerAuditLogs).catch(() => {});
+              }}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <History className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Audit Log ({serverAuditLogs.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleAdminSignOut}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white text-xs font-bold transition cursor-pointer"
+            >
+              Lock
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-9 h-9 rounded-full bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white flex items-center justify-center transition cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
+
+        {showAuditDrawer && (
+          <div className="bg-slate-900 text-slate-100 px-5 py-3 border-b border-slate-800 max-h-48 overflow-y-auto shrink-0">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-extrabold text-amber-400 uppercase tracking-wider">
+                Server-Verified Admin Action Audit Log
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAuditDrawer(false)}
+                className="text-xs text-slate-400 hover:text-white cursor-pointer"
+              >
+                Hide
+              </button>
+            </div>
+            {serverAuditLogs.length === 0 ? (
+              <p className="text-xs text-slate-400">No admin actions logged yet in this session.</p>
+            ) : (
+              <div className="space-y-1 text-[11px] font-mono">
+                {serverAuditLogs.slice(0, 12).map((entry) => (
+                  <div key={entry.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-800/70 px-2.5 py-1 rounded-lg">
+                    <span className="text-amber-300 font-bold">{entry.action}</span>
+                    <span className="text-slate-300">{entry.target}</span>
+                    <span className="text-slate-400">{new Date(entry.timestamp).toLocaleTimeString('en-IN')}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Navigation Tabs */}
         <div className="bg-slate-100 px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center gap-2 shrink-0">

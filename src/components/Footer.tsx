@@ -448,21 +448,6 @@ export const Footer: React.FC<FooterProps> = ({
                 </button>
               </>
             )}
-            <span>·</span>
-            <button
-              type="button"
-              onClick={() => {
-                if (onOpenAdminPanel) {
-                  onOpenAdminPanel();
-                } else {
-                  window.location.href = '/admin';
-                }
-              }}
-              className="text-slate-700 hover:text-amber-700 font-extrabold flex items-center gap-1 transition cursor-pointer"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
-              <span>Admin Panel &amp; Booking Search</span>
-            </button>
           </div>
         </div>
       </div>

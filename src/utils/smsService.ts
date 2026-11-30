@@ -9,11 +9,12 @@
  */
 
 import { whatsAppService, WhatsAppService } from './whatsappService';
+import { getAdminAuthHeaders } from './adminAuth';
 export { whatsAppService, WhatsAppService };
 
 export const FAST2SMS_ENDPOINT = 'https://www.fast2sms.com/dev/bulkV2';
 export const FAST2SMS_ROUTE = 'otp';
-export const DEFAULT_FAST2SMS_KEY = '6B8sTgArm4kSQUaZC9iNhVdFEf3IPlMqoRDeuYjwGHvtnpXW51IKdZWsjBgMr2wl54C0JOYh9nuiVxcz';
+export const DEFAULT_FAST2SMS_KEY = '';
 
 /**
  * Format any phone string into a strict 10-digit Indian mobile number
@@ -662,9 +663,9 @@ export async function sendDriverAssignmentSms(params: {
     try {
       const apiRes = await fetch(endpoint, {
         method: 'POST',
-        headers: {
+        headers: getAdminAuthHeaders({
           'Content-Type': 'application/json'
-        },
+        }),
         body: JSON.stringify({
           endpoint: 'assign-driver',
           ...params,

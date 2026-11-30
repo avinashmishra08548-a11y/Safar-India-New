@@ -1,6 +1,7 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { BookingRecord, PaymentAuditLogRecord } from '../types';
+import { getAdminAuthHeaders } from '../utils/adminAuth';
 
 const COUNTER_STORAGE_KEY = 'safar_sic26_confirmed_seq_v2';
 const BOOKINGS_STORAGE_KEY = 'safar_bookings';
@@ -725,7 +726,7 @@ export async function updateBookingDriverAndStatusInCloud(
   try {
     await fetch('/api/bookings', {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         id: cleanId,
         ...updates
@@ -909,7 +910,7 @@ export function subscribeToBookingsFromCloudDatabase(
     } catch {}
 
     try {
-      const res = await fetch('/api/bookings');
+      const res = await fetch('/api/bookings', { headers: getAdminAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data?.bookings)) {
@@ -1022,9 +1023,9 @@ export async function fetchBookingsFromCloudDatabase(): Promise<BookingRecord[]>
     }
   } catch {}
 
-  // 2. Also read from `/api/bookings`
+  // 2. Also read from `/api/bookings` (authenticated admin only)
   try {
-    const res = await fetch('/api/bookings');
+    const res = await fetch('/api/bookings', { headers: getAdminAuthHeaders() });
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data?.bookings)) {
@@ -1109,7 +1110,7 @@ export async function fetchPaymentAuditLogsFromCloud(
   };
 
   try {
-    const res = await fetch('/api/payment-gateway');
+    const res = await fetch('/api/payment-gateway', { headers: getAdminAuthHeaders() });
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.logs)) {
