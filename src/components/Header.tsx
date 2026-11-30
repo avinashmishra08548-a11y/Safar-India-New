@@ -12,9 +12,7 @@ import {
   Info,
   HelpCircle,
   Mail,
-  Users,
   CheckCircle2,
-  Download,
   LogOut,
   ChevronRight
 } from 'lucide-react';
@@ -34,7 +32,7 @@ interface HeaderProps {
   activeNavTab: NavTabId;
   onOpenAdmin?: () => void;
   onOpenAdminMappingConsole?: () => void;
-  onOpenDriverPartner: () => void;
+  onOpenDriverPartner?: () => void;
   onOpenLegalPolicy?: (tab: 'privacy' | 'terms' | 'refund' | 'contact' | 'delete-account') => void;
 }
 
@@ -75,9 +73,6 @@ export const Header: React.FC<HeaderProps> = ({
   onLogout,
   onNavigateTab,
   activeNavTab,
-  onOpenAdmin,
-  onOpenAdminMappingConsole,
-  onOpenDriverPartner,
   onOpenLegalPolicy
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -94,11 +89,6 @@ export const Header: React.FC<HeaderProps> = ({
 
   const handleNavClick = (tab: NavTabId) => {
     onNavigateTab(tab);
-    setMobileMenuOpen(false);
-  };
-
-  const handlePartnerClick = () => {
-    onOpenDriverPartner();
     setMobileMenuOpen(false);
   };
 
@@ -151,31 +141,31 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="safar-dark-header fixed top-0 inset-x-0 w-full z-[1000] bg-[#0B0F19] text-white border-b border-slate-800 shadow-md">
-        {/* Top Row: Hamburger Menu + Brand Logo + Desktop Nav + Login / User Action */}
-        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between gap-3 h-[64px] sm:h-[68px]">
-            {/* Zone 1: 3-Line Menu Button + Brand Lockup */}
-            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+      <header className="safar-dark-header fixed top-0 inset-x-0 w-full z-[1000] bg-white/95 backdrop-blur-md text-slate-900 border-b border-sky-200/80 shadow-[0_2px_12px_rgba(14,116,144,0.06)]">
+        {/* Compact Sleek Top Row: Menu + Brand Logo + Desktop Nav + Helpline & Login */}
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between gap-2.5 h-[54px] sm:h-[58px]">
+            {/* Zone 1: Menu Button + Compact Brand Lockup */}
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen((prev) => !prev)}
-                className={`min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl border flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer ${
+                className={`min-w-[38px] min-h-[38px] w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer ${
                   mobileMenuOpen
-                    ? 'bg-amber-400 text-slate-950 border-amber-400 shadow-sm'
-                    : 'bg-slate-800/90 hover:bg-slate-800 text-white border-slate-700'
+                    ? 'bg-sky-700 text-white border-sky-700 shadow-xs'
+                    : 'bg-sky-50/90 hover:bg-sky-100 text-slate-800 border-sky-200/90'
                 }`}
                 aria-label="Open navigation menu"
                 aria-expanded={mobileMenuOpen}
-                title="Menu (All Sections & Owner Panel)"
+                title="Menu"
               >
-                {mobileMenuOpen ? <X className="w-5 h-5 stroke-[2.5]" /> : <Menu className="w-5 h-5" />}
+                {mobileMenuOpen ? <X className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" /> : <Menu className="w-4 h-4 sm:w-5 sm:h-5" />}
               </button>
 
               <button
                 type="button"
                 onClick={() => handleNavClick('booking')}
-                className="flex items-center gap-2.5 text-left transition-transform active:scale-98 whitespace-nowrap shrink-0 cursor-pointer py-1"
+                className="flex items-center gap-2 text-left transition-transform active:scale-98 whitespace-nowrap shrink-0 cursor-pointer py-0.5"
               >
                 <img
                   src="/assets/aistudio/logo-96.webp"
@@ -187,27 +177,27 @@ export const Header: React.FC<HeaderProps> = ({
                     }
                   }}
                   alt="Safarindiacabs Logo"
-                  width={40}
-                  height={40}
+                  width={36}
+                  height={36}
                   decoding="async"
                   referrerPolicy="no-referrer"
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-contain bg-white p-0.5 shrink-0"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain bg-white border border-sky-200/80 p-0.5 shrink-0 shadow-2xs"
                 />
                 <div>
-                  <span className="font-black tracking-tight text-base sm:text-xl leading-none block">
-                    <span className="text-white">Safar</span>
-                    <span className="text-amber-400">india</span>
-                    <span className="text-white">cabs</span>
+                  <span className="font-black tracking-tight text-[15px] sm:text-lg leading-none block">
+                    <span className="text-slate-900">Safar</span>
+                    <span className="text-amber-600">india</span>
+                    <span className="text-sky-700">cabs</span>
                   </span>
-                  <span className="text-[10px] font-semibold text-slate-300 tracking-wider uppercase block mt-0.5">
-                    Intercity &amp; Outstation Cabs
+                  <span className="text-[9px] sm:text-[10px] font-bold text-sky-800/75 tracking-wider uppercase block mt-0.5">
+                    Intercity &amp; Outstation
                   </span>
                 </div>
               </button>
             </div>
 
             {/* Zone 2: Desktop Navigation Links with Smooth Spring Active Indicator */}
-            <nav className="hidden lg:flex items-center gap-1.5 text-xs font-bold" aria-label="Main navigation">
+            <nav className="hidden lg:flex items-center gap-1 text-xs font-bold" aria-label="Main navigation">
               {navItems.map((item) => {
                 const isActive = activeNavTab === item.id;
                 const IconComp = item.icon;
@@ -217,47 +207,39 @@ export const Header: React.FC<HeaderProps> = ({
                     type="button"
                     onClick={() => handleNavClick(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`relative min-h-[42px] px-4 py-2 rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+                    className={`relative min-h-[38px] px-3.5 py-1.5 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                       isActive
-                        ? 'text-slate-950 font-black'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                        ? 'text-white font-extrabold'
+                        : 'text-slate-700 hover:text-sky-900 hover:bg-sky-50/90'
                     }`}
                   >
                     {isActive && (
                       <motion.span
                         layoutId="desktopNavPill"
                         transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                        className="absolute inset-0 rounded-xl bg-amber-400 shadow-sm ring-2 ring-amber-400/30"
+                        className="absolute inset-0 rounded-xl bg-sky-700 shadow-xs"
                       />
                     )}
                     <IconComp
-                      className={`relative z-10 w-4 h-4 ${
-                        isActive ? 'text-slate-950 stroke-[2.3]' : 'text-amber-400'
+                      className={`relative z-10 w-3.5 h-3.5 ${
+                        isActive ? 'text-amber-300 stroke-[2.3]' : 'text-sky-700'
                       }`}
                     />
                     <span className="relative z-10">{item.label}</span>
                   </button>
                 );
               })}
-
-              <button
-                type="button"
-                onClick={handlePartnerClick}
-                className="min-h-[42px] px-3.5 py-2 rounded-xl text-slate-300 hover:text-amber-400 hover:bg-slate-800/80 transition-colors whitespace-nowrap cursor-pointer"
-              >
-                Driver Partner
-              </button>
             </nav>
 
             {/* Zone 3: Quick Helpline + Login/Account */}
-            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <a
                 href={SAFAR_CONTACT_INFO.telHref}
                 aria-label="Call 24/7 Helpline"
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] px-2.5 sm:px-3.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-white transition"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl bg-sky-50/90 hover:bg-sky-100 border border-sky-200/90 text-xs font-bold text-sky-950 transition"
                 title="Call 24/7 Helpline (+91 9570571516)"
               >
-                <Phone className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0" />
+                <Phone className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-sky-700 shrink-0" />
                 <span className="hidden sm:inline font-mono tabular-nums">95705 71516</span>
               </a>
 
@@ -266,16 +248,16 @@ export const Header: React.FC<HeaderProps> = ({
                   <button
                     type="button"
                     onClick={() => handleNavClick('rides')}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 text-xs font-black text-slate-950 bg-amber-400 hover:bg-amber-300 px-3.5 py-2.5 rounded-xl transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                    className="min-h-[38px] h-9 sm:h-10 inline-flex items-center justify-center gap-1.5 text-xs font-extrabold text-slate-950 bg-amber-400 hover:bg-amber-300 px-3 sm:px-3.5 rounded-xl transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
                     title={`Logged in as ${currentUser.name} (+91 ${currentUser.phone})`}
                   >
-                    <User className="w-4 h-4 text-slate-950 shrink-0" />
-                    <span className="max-w-[78px] truncate">{currentUser.name.split(' ')[0]}</span>
+                    <User className="w-3.5 h-3.5 text-slate-950 shrink-0" />
+                    <span className="max-w-[74px] truncate">{currentUser.name.split(' ')[0]}</span>
                   </button>
                   <button
                     type="button"
                     onClick={onLogout}
-                    className="hidden sm:inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-slate-800 hover:bg-rose-950/80 border border-slate-700 hover:border-rose-500/40 text-slate-300 hover:text-rose-300 p-2.5 transition active:scale-95 cursor-pointer"
+                    className="hidden sm:inline-flex min-h-[38px] h-9 sm:h-10 w-9 sm:w-10 items-center justify-center rounded-xl bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 text-slate-600 hover:text-rose-600 transition active:scale-95 cursor-pointer"
                     aria-label="Logout"
                     title="Logout"
                   >
@@ -286,9 +268,9 @@ export const Header: React.FC<HeaderProps> = ({
                 <button
                   type="button"
                   onClick={onOpenLogin}
-                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 text-xs font-black text-slate-950 bg-amber-400 hover:bg-amber-300 px-3.5 sm:px-4 py-2.5 rounded-xl transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                  className="min-h-[38px] h-9 sm:h-10 inline-flex items-center justify-center gap-1.5 text-xs font-extrabold text-slate-950 bg-amber-400 hover:bg-amber-300 px-3 sm:px-3.5 rounded-xl transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
                 >
-                  <User className="w-4 h-4 text-slate-950 shrink-0" />
+                  <User className="w-3.5 h-3.5 text-slate-950 shrink-0" />
                   <span>Login</span>
                 </button>
               )}
@@ -296,28 +278,28 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Desktop Contextual Title Strip (Hidden on mobile to keep fixed chrome compact) */}
-        <div className="hidden lg:flex items-center h-[38px] bg-gradient-to-r from-[#0F172A] via-[#131C31] to-[#0F172A] border-t border-slate-800/90 px-6 lg:px-8">
-          <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
-            <div className="min-w-0 flex items-center gap-3">
-              <span className="text-xs font-bold text-amber-400 whitespace-nowrap">
+        {/* Sleek Desktop Contextual Strip (32px height, Soft Sky & Cream) */}
+        <div className="hidden lg:flex items-center h-[32px] bg-gradient-to-r from-sky-50/90 via-[#FDFBF7] to-sky-50/90 border-t border-sky-200/70 px-6 lg:px-8">
+          <div className="max-w-7xl mx-auto w-full flex items-center justify-between gap-4">
+            <div className="min-w-0 flex items-center gap-2.5">
+              <span className="text-[11px] font-extrabold text-sky-800 whitespace-nowrap">
                 {currentTabMeta.badge}
               </span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <h1 className="text-sm font-bold text-white tracking-tight truncate">
+              <span aria-hidden="true" className="text-sky-300">·</span>
+              <h1 className="text-xs font-bold text-slate-800 tracking-tight truncate">
                 {currentTabMeta.title}
               </h1>
             </div>
 
             <div className="flex items-center gap-3 shrink-0">
-              <span className="text-xs text-slate-300 font-medium hidden xl:inline">
+              <span className="text-[11px] text-slate-600 font-medium hidden xl:inline">
                 {currentTabMeta.subtitle}
               </span>
               {activeNavTab !== 'booking' && (
                 <button
                   type="button"
                   onClick={() => handleNavClick('booking')}
-                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-amber-400/15 hover:bg-amber-400 text-amber-300 hover:text-slate-950 border border-amber-400/30 font-extrabold text-xs transition shrink-0 cursor-pointer"
+                  className="px-2.5 py-0.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-bold text-[11px] transition shrink-0 cursor-pointer"
                 >
                   Book Cab →
                 </button>
@@ -327,10 +309,10 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </header>
 
-      {/* Bounded 3-Line Sidebar Drawer (Fixed Height, No Infinite Overflow Past Bottom) */}
+      {/* Bounded 3-Line Sidebar Drawer (Warm Cream & Soft Sky-Blue Light Theme) */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-[2000] bg-slate-950/75 backdrop-blur-xs flex justify-start animate-in fade-in duration-150"
+          className="fixed inset-0 z-[2000] bg-slate-900/45 backdrop-blur-xs flex justify-start animate-in fade-in duration-150"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setMobileMenuOpen(false);
@@ -339,10 +321,10 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <aside
             aria-label="Sidebar navigation drawer"
-            className="w-[88vw] max-w-[360px] h-[100dvh] max-h-[100dvh] bg-[#0B0F19] text-white border-r border-slate-800 shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-left duration-200"
+            className="w-[86vw] max-w-[348px] h-[100dvh] max-h-[100dvh] bg-[#FDFBF7] text-slate-900 border-r border-sky-200/90 shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-left duration-200"
           >
             {/* 1. Fixed Drawer Top Header */}
-            <div className="shrink-0 px-4 pt-4 pb-3 border-b border-slate-800 bg-[#080C14] flex items-center justify-between gap-3">
+            <div className="shrink-0 px-4 pt-4 pb-3 border-b border-sky-200/80 bg-gradient-to-r from-white via-[#FDFBF7] to-sky-50/90 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <img
                   src="/assets/aistudio/logo-96.webp"
@@ -357,16 +339,16 @@ export const Header: React.FC<HeaderProps> = ({
                   width={36}
                   height={36}
                   referrerPolicy="no-referrer"
-                  className="w-9 h-9 rounded-xl object-contain bg-white p-0.5 shrink-0"
+                  className="w-9 h-9 rounded-xl object-contain bg-white border border-sky-200 p-0.5 shrink-0"
                 />
                 <div>
                   <div className="font-black text-base leading-none">
-                    <span className="text-white">Safar</span>
-                    <span className="text-amber-400">india</span>
-                    <span className="text-white">cabs</span>
+                    <span className="text-slate-900">Safar</span>
+                    <span className="text-amber-600">india</span>
+                    <span className="text-sky-700">cabs</span>
                   </div>
-                  <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">
-                    Official Mobile Menu
+                  <div className="text-[10px] font-bold text-sky-800/75 uppercase tracking-wider mt-0.5">
+                    Customer Menu
                   </div>
                 </div>
               </div>
@@ -375,28 +357,28 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close menu"
-                className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl bg-slate-800/90 hover:bg-rose-500/20 border border-slate-700 hover:border-rose-500/40 text-slate-200 hover:text-rose-300 flex items-center justify-center transition cursor-pointer"
+                className="min-w-[40px] min-h-[40px] w-10 h-10 rounded-xl bg-white hover:bg-rose-50 border border-sky-200 hover:border-rose-300 text-slate-700 hover:text-rose-600 flex items-center justify-center transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* 2. Bounded Scrollable Drawer Body (Scrolls Only Up to Last Item) */}
+            {/* 2. Bounded Scrollable Drawer Body */}
             <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 space-y-5">
               {/* Customer Account Strip */}
               <div>
                 {currentUser ? (
-                  <div className="p-3.5 bg-slate-900 border border-slate-800 rounded-2xl flex items-center justify-between gap-2">
+                  <div className="p-3.5 bg-white border border-sky-200/80 rounded-2xl flex items-center justify-between gap-2 shadow-2xs">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-amber-400 text-slate-950 font-black flex items-center justify-center text-sm shrink-0">
+                      <div className="w-10 h-10 rounded-xl bg-sky-100 text-sky-800 border border-sky-200 font-black flex items-center justify-center text-sm shrink-0">
                         {currentUser.name.charAt(0).toUpperCase()}
                       </div>
                       <div className="min-w-0">
-                        <div className="text-xs font-extrabold text-white flex items-center gap-1.5 truncate">
+                        <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5 truncate">
                           <span className="truncate">{currentUser.name}</span>
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                         </div>
-                        <div className="text-[11px] font-mono text-slate-300">+91 {currentUser.phone}</div>
+                        <div className="text-[11px] font-mono text-slate-600">+91 {currentUser.phone}</div>
                       </div>
                     </div>
                     <button
@@ -405,7 +387,7 @@ export const Header: React.FC<HeaderProps> = ({
                         setMobileMenuOpen(false);
                         onLogout();
                       }}
-                      className="min-h-[40px] px-3.5 py-2 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 font-bold text-xs rounded-xl transition cursor-pointer shrink-0"
+                      className="min-h-[38px] px-3 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold text-xs rounded-xl transition cursor-pointer shrink-0"
                     >
                       Logout
                     </button>
@@ -417,7 +399,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setMobileMenuOpen(false);
                       onOpenLogin();
                     }}
-                    className="w-full min-h-[48px] py-3 px-4 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs rounded-2xl flex items-center justify-center gap-2 shadow-sm cursor-pointer transition active:scale-98"
+                    className="w-full min-h-[46px] py-2.5 px-4 bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs rounded-2xl flex items-center justify-center gap-2 shadow-xs cursor-pointer transition active:scale-98"
                   >
                     <User className="w-4 h-4 text-slate-950 shrink-0" />
                     <span>Customer Mobile OTP Login</span>
@@ -425,10 +407,10 @@ export const Header: React.FC<HeaderProps> = ({
                 )}
               </div>
 
-              {/* All Main Sections with Active State Highlight */}
+              {/* All Main Customer Sections */}
               <div className="space-y-2">
-                <div className="px-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                  Dedicated App Sections
+                <div className="px-1 text-[10px] font-extrabold uppercase tracking-wider text-sky-800/75">
+                  Customer Navigation
                 </div>
                 <nav className="space-y-2" aria-label="Drawer sections">
                   {navItems.map((item) => {
@@ -439,25 +421,25 @@ export const Header: React.FC<HeaderProps> = ({
                         key={item.id}
                         type="button"
                         onClick={() => handleNavClick(item.id)}
-                        className={`w-full min-h-[56px] p-3 rounded-2xl text-left transition flex items-center justify-between gap-3 cursor-pointer border ${
+                        className={`w-full min-h-[54px] p-3 rounded-2xl text-left transition flex items-center justify-between gap-3 cursor-pointer border ${
                           isActive
-                            ? 'bg-amber-400 text-slate-950 border-amber-400 shadow-sm'
-                            : 'bg-slate-900/90 hover:bg-slate-900 text-white border-slate-800'
+                            ? 'bg-sky-700 text-white border-sky-700 shadow-sm'
+                            : 'bg-white hover:bg-sky-50/70 text-slate-900 border-sky-100'
                         }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <div
-                            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                              isActive ? 'bg-slate-950 text-amber-400' : 'bg-slate-800 text-amber-400'
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                              isActive ? 'bg-amber-400 text-slate-950' : 'bg-sky-50 text-sky-700 border border-sky-100'
                             }`}
                           >
                             <IconComp className="w-4 h-4" />
                           </div>
                           <div className="min-w-0">
-                            <div className="text-xs font-black truncate">{item.mobileLabel}</div>
+                            <div className="text-xs font-extrabold truncate">{item.mobileLabel}</div>
                             <div
                               className={`text-[11px] truncate mt-0.5 ${
-                                isActive ? 'text-slate-800 font-semibold' : 'text-slate-400'
+                                isActive ? 'text-sky-100 font-medium' : 'text-slate-500'
                               }`}
                             >
                               {item.subText}
@@ -465,59 +447,37 @@ export const Header: React.FC<HeaderProps> = ({
                           </div>
                         </div>
                         {isActive ? (
-                          <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-full bg-slate-950 text-amber-400 shrink-0">
+                          <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 shrink-0">
                             Active
                           </span>
                         ) : (
-                          <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
                         )}
                       </button>
                     );
                   })}
-
-                  {/* Driver Partner Option */}
-                  <button
-                    type="button"
-                    onClick={handlePartnerClick}
-                    className="w-full min-h-[56px] p-3 rounded-2xl text-left bg-slate-900/90 hover:bg-slate-900 text-white border border-slate-800 transition flex items-center justify-between gap-3 cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-amber-400/15 text-amber-400 flex items-center justify-center shrink-0">
-                        <Users className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-black text-amber-400 truncate">
-                          Join as Driver / Vendor Partner
-                        </div>
-                        <div className="text-[11px] text-slate-400 truncate mt-0.5">
-                          Attach Commercial Sedan, Ertiga or Innova
-                        </div>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
-                  </button>
                 </nav>
               </div>
 
-              {/* Direct Help, Email & Social Media Inside 3-Line Menu */}
-              <div className="pt-3 border-t border-slate-800 space-y-2.5">
-                <div className="px-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+              {/* Direct Help, Email & Social Media */}
+              <div className="pt-3 border-t border-sky-200/70 space-y-2.5">
+                <div className="px-1 text-[10px] font-extrabold uppercase tracking-wider text-sky-800/75">
                   24/7 Helpline &amp; Official Socials
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <a
                     href={SAFAR_CONTACT_INFO.telHref}
-                    className="min-h-[44px] py-2.5 px-3 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2"
+                    className="min-h-[42px] py-2 px-3 bg-white hover:bg-sky-50 border border-sky-200 text-slate-900 font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-2xs"
                   >
-                    <Phone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <Phone className="w-3.5 h-3.5 text-sky-700 shrink-0" />
                     <span>Call Helpline</span>
                   </a>
 
                   <a
                     href={whatsappHref}
                     onClick={(e) => triggerWhatsAppDeepLink(e, SAFAR_CONTACT_INFO.whatsappRaw)}
-                    className="min-h-[44px] py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                    className="min-h-[42px] py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
                   >
                     <MessageSquare className="w-3.5 h-3.5 fill-current shrink-0" />
                     <span>WhatsApp</span>
@@ -525,9 +485,9 @@ export const Header: React.FC<HeaderProps> = ({
 
                   <a
                     href={SAFAR_CONTACT_INFO.mailtoHref}
-                    className="col-span-2 min-h-[44px] py-2.5 px-3 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 truncate"
+                    className="col-span-2 min-h-[42px] py-2 px-3 bg-white hover:bg-sky-50 border border-sky-200 text-slate-800 font-bold text-xs rounded-xl flex items-center justify-center gap-2 truncate shadow-2xs"
                   >
-                    <Mail className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <Mail className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                     <span className="truncate">{SAFAR_CONTACT_INFO.email}</span>
                   </a>
                 </div>
@@ -537,7 +497,7 @@ export const Header: React.FC<HeaderProps> = ({
                     href={SAFAR_CONTACT_INFO.instagramUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="min-h-[42px] py-2 px-3 bg-slate-900 hover:bg-slate-800 border border-pink-500/30 text-pink-300 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5"
+                    className="min-h-[40px] py-2 px-3 bg-pink-50/70 hover:bg-pink-100 border border-pink-200 text-pink-700 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5"
                   >
                     <span>Instagram</span>
                   </a>
@@ -545,7 +505,7 @@ export const Header: React.FC<HeaderProps> = ({
                     href={SAFAR_CONTACT_INFO.facebookUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="min-h-[42px] py-2 px-3 bg-slate-900 hover:bg-slate-800 border border-blue-500/30 text-blue-300 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5"
+                    className="min-h-[40px] py-2 px-3 bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5"
                   >
                     <span>Facebook</span>
                   </a>
@@ -554,8 +514,8 @@ export const Header: React.FC<HeaderProps> = ({
 
               {/* Legal Policies & Play Store Data Safety Links */}
               {onOpenLegalPolicy && (
-                <div className="pt-3 border-t border-slate-800 space-y-2">
-                  <div className="px-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                <div className="pt-3 border-t border-sky-200/70 space-y-2">
+                  <div className="px-1 text-[10px] font-extrabold uppercase tracking-wider text-sky-800/75">
                     Legal Policies &amp; Data Safety
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -565,7 +525,7 @@ export const Header: React.FC<HeaderProps> = ({
                         setMobileMenuOpen(false);
                         onOpenLegalPolicy('privacy');
                       }}
-                      className="min-h-[42px] py-2 px-3 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs rounded-xl text-center cursor-pointer"
+                      className="min-h-[40px] py-2 px-3 bg-white hover:bg-sky-50 border border-sky-200/80 text-slate-700 font-bold text-xs rounded-xl text-center cursor-pointer"
                     >
                       Privacy Policy
                     </button>
@@ -575,7 +535,7 @@ export const Header: React.FC<HeaderProps> = ({
                         setMobileMenuOpen(false);
                         onOpenLegalPolicy('terms');
                       }}
-                      className="min-h-[42px] py-2 px-3 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs rounded-xl text-center cursor-pointer"
+                      className="min-h-[40px] py-2 px-3 bg-white hover:bg-sky-50 border border-sky-200/80 text-slate-700 font-bold text-xs rounded-xl text-center cursor-pointer"
                     >
                       Terms &amp; Conditions
                     </button>
@@ -585,7 +545,7 @@ export const Header: React.FC<HeaderProps> = ({
                         setMobileMenuOpen(false);
                         onOpenLegalPolicy('refund');
                       }}
-                      className="min-h-[42px] py-2 px-3 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs rounded-xl text-center cursor-pointer"
+                      className="min-h-[40px] py-2 px-3 bg-white hover:bg-sky-50 border border-sky-200/80 text-slate-700 font-bold text-xs rounded-xl text-center cursor-pointer"
                     >
                       Refund Policy
                     </button>
@@ -595,7 +555,7 @@ export const Header: React.FC<HeaderProps> = ({
                         setMobileMenuOpen(false);
                         onOpenLegalPolicy('contact');
                       }}
-                      className="min-h-[42px] py-2 px-3 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs rounded-xl text-center cursor-pointer"
+                      className="min-h-[40px] py-2 px-3 bg-white hover:bg-sky-50 border border-sky-200/80 text-slate-700 font-bold text-xs rounded-xl text-center cursor-pointer"
                     >
                       Contact &amp; Address
                     </button>
@@ -605,7 +565,7 @@ export const Header: React.FC<HeaderProps> = ({
                         setMobileMenuOpen(false);
                         onOpenLegalPolicy('delete-account');
                       }}
-                      className="col-span-2 min-h-[42px] py-2 px-3 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-bold text-xs rounded-xl text-center cursor-pointer"
+                      className="col-span-2 min-h-[40px] py-2 px-3 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold text-xs rounded-xl text-center cursor-pointer"
                     >
                       Delete Account / Personal Data
                     </button>
@@ -619,25 +579,25 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
 
               {/* Bottom Centered Logout Action Row */}
-              <div className="pt-3 border-t border-slate-800 flex items-center justify-center">
+              <div className="pt-3 border-t border-sky-200/70 flex items-center justify-center">
                 <button
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
                     onLogout();
                   }}
-                  className="w-full min-h-[46px] py-2.5 px-4 text-xs text-rose-200 hover:text-white font-black bg-rose-500/20 hover:bg-rose-600 rounded-xl border border-rose-500/40 flex items-center justify-center gap-2 cursor-pointer transition shadow-xs"
+                  className="w-full min-h-[44px] py-2 px-4 text-xs text-rose-700 hover:text-white font-extrabold bg-rose-50 hover:bg-rose-600 rounded-xl border border-rose-200 flex items-center justify-center gap-2 cursor-pointer transition shadow-2xs"
                 >
-                  <LogOut className="w-4 h-4 text-rose-300 shrink-0" />
+                  <LogOut className="w-4 h-4 shrink-0" />
                   <span>{currentUser ? `Logout (+91 ${currentUser.phone})` : 'Logout / Clear Session'}</span>
                 </button>
               </div>
             </div>
 
-            {/* 3. Anchored Drawer Bottom Footer (Prevents Infinite Scroll Past Last Option) */}
-            <div className="shrink-0 px-4 py-3 border-t border-slate-800 bg-[#070A12] flex items-center justify-between text-[11px] text-slate-400">
-              <span className="font-bold text-slate-300">Safarindiacabs v1.1.0 (10)</span>
-              <span className="font-mono text-amber-400">+91-9570571516</span>
+            {/* 3. Anchored Drawer Bottom Footer */}
+            <div className="shrink-0 px-4 py-3 border-t border-sky-200/80 bg-sky-50/80 flex items-center justify-between text-[11px] text-slate-600">
+              <span className="font-bold text-slate-800">Safarindiacabs v1.1.0</span>
+              <span className="font-mono font-bold text-sky-800">+91-9570571516</span>
             </div>
           </aside>
         </div>

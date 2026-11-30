@@ -31,10 +31,8 @@ export const Footer: React.FC<FooterProps> = ({
   activeNavTab = 'booking',
   activeSectionId,
   onNavigateTab,
-  onOpenDriverPartner,
   onOpenReviews,
   onOpenLegalPolicy,
-  onOpenAdminPanel,
   onSelectRoute
 }) => {
   const popularRoutes = [
@@ -78,7 +76,7 @@ export const Footer: React.FC<FooterProps> = ({
   return (
     <footer
       id="footer-contact-section"
-      className="bg-slate-100/90 border-t border-slate-200 pt-12 pb-32 sm:pb-12 text-xs text-slate-600"
+      className="bg-gradient-to-b from-[#F5F2EB] to-sky-50/70 border-t border-sky-200/70 pt-12 pb-32 sm:pb-12 text-xs text-slate-600"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
         {/* Top Interactive Section Switcher Strip (Highlights Active Section) */}
@@ -317,20 +315,10 @@ export const Footer: React.FC<FooterProps> = ({
                 <button
                   type="button"
                   onClick={onOpenReviews}
-                  className="w-full py-2.5 px-3 bg-amber-400 hover:bg-amber-500 border border-amber-500/80 rounded-xl text-slate-950 font-black text-xs text-center transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
+                  className="w-full py-2.5 px-3 bg-amber-400 hover:bg-amber-300 border border-amber-400 rounded-xl text-slate-950 font-black text-xs text-center transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
                 >
                   <Star className="w-4 h-4 fill-slate-950 text-slate-950 shrink-0" />
                   <span>Customer Reviews &amp; Write Review</span>
-                </button>
-              )}
-
-              {onOpenDriverPartner && (
-                <button
-                  type="button"
-                  onClick={onOpenDriverPartner}
-                  className="w-full py-2.5 px-3 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl text-slate-800 hover:text-amber-700 font-bold text-xs text-center transition block shadow-2xs cursor-pointer"
-                >
-                  Join as Driver / Vendor Partner
                 </button>
               )}
             </div>

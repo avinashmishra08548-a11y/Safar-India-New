@@ -66,6 +66,9 @@ interface BookingModalProps {
   airportMode: 'pickup' | 'drop';
   airportTerminal: string;
   currentUser: CustomerUser | null;
+  includeTolls?: boolean;
+  setIncludeTolls?: (val: boolean) => void;
+  estimatedTollInr?: number;
   parkingExtra?: boolean;
   setParkingExtra?: (val: boolean) => void;
   promoCode?: string;
@@ -118,6 +121,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   airportMode,
   airportTerminal,
   currentUser,
+  includeTolls: externalIncludeTolls,
+  setIncludeTolls: setExternalIncludeTolls,
+  estimatedTollInr: externalEstimatedTollInr,
   parkingExtra: externalParkingExtra,
   setParkingExtra: setExternalParkingExtra,
   promoCode: externalPromoCode,
@@ -146,8 +152,18 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [gstNumber, setGstNumber] = useState(currentUser?.gstNumber || '');
   const [gstCompanyName, setGstCompanyName] = useState(currentUser?.companyName || '');
 
-  // SafarIndiaCabs Fare Mode: Toll Tax, State Tax & Parking Extra (As Per Actuals) pre-filled & locked
-  const [includeTollsState, setIncludeTollsState] = useState<boolean>(false);
+  // Customer-selectable Highway Toll Tax option (Google Routes API v2)
+  const routeEstimatedTollInr =
+    tripType === 'local'
+      ? 0
+      : Math.max(0, Math.round(Number(externalEstimatedTollInr ?? fareDetails.estimatedTollInr ?? 0)));
+  const [includeTollsState, setIncludeTollsState] = useState<boolean>(
+    Boolean(externalIncludeTolls ?? (fareDetails.highwayToll > 0))
+  );
+  const handleToggleIncludeTolls = (nextVal: boolean) => {
+    setIncludeTollsState(nextVal);
+    setExternalIncludeTolls?.(nextVal);
+  };
   const [extraKmState] = useState<number>(fareDetails.extraKm || 0);
   const [returnDateState, setReturnDateState] = useState<string>(returnDate || pickupDate);
   const [returnTimeState, setReturnTimeState] = useState<string>(returnTime || '06:00 PM');
@@ -211,7 +227,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       if (currentUser?.email) setCustomerEmail(currentUser.email);
       setPickupAddress(pickupCity || '');
       setDropAddress(dropCity || '');
-      setIncludeTollsState(false);
+      setIncludeTollsState(Boolean(externalIncludeTolls ?? (fareDetails.highwayToll > 0)));
       setReturnDateState(returnDate || pickupDate);
       setReturnTimeState(returnTime || '06:00 PM');
       setErrorMessage('');
@@ -221,7 +237,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       hasReservedSessionIdRef.current = false;
       setSessionBookingId(peekNextSequentialBookingId());
     }
-  }, [isOpen, currentUser, pickupCity, dropCity, tripType, fareDetails.tollsAndTaxes, returnDate, pickupDate, returnTime]);
+  }, [isOpen, currentUser, pickupCity, dropCity, tripType, externalIncludeTolls, fareDetails.highwayToll, returnDate, pickupDate, returnTime]);
 
   // Automatically check if user name, welcome message, or external promo matches Dr. Vijay Kumar or FIRST300
   useEffect(() => {
@@ -308,6 +324,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     returnTime: tripType === 'roundtrip' || tripType === 'multiday' ? returnTimeState : undefined,
     localPackageId,
     includeTolls: includeTollsState,
+    estimatedTollInr: routeEstimatedTollInr,
     addonCarrier,
     addonPet,
     addonAssuredModel,
@@ -376,7 +393,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         baseFare: activeFare.baseFare + activeFare.addonsTotal,
         driverAllowance: activeFare.driverAllowance,
         tollsAndTaxes: activeFare.tollsAndTaxes,
-        highwayToll: 0,
+        highwayToll: activeFare.highwayToll || 0,
         statePermitTax: activeFare.statePermitTax,
         hillStationCharge: activeFare.hillStationCharge || 0,
         nightCharge: activeFare.nightCharges || 0,
@@ -402,7 +419,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         notes:
           [
             specialNotes.trim(),
-            'TOLL & PARKING EXTRA AS PER ACTUALS',
+            includeTollsState
+              ? activeFare.highwayToll > 0
+                ? `HIGHWAY TOLL INCLUDED (₹${activeFare.highwayToll}) · PARKING EXTRA AS PER ACTUALS`
+                : 'HIGHWAY TOLL INCLUDED (₹0) · PARKING EXTRA AS PER ACTUALS'
+              : 'TOLL & PARKING EXTRA AS PER ACTUALS',
             activeFare.promoDiscount > 0 ? `Promo Applied: FIRST300 (-₹${activeFare.promoDiscount})` : '',
             extraKmState > 0 ? `Extra Slider KM Included: +${extraKmState} KM` : '',
             addonCarrier ? 'Add-on: Roof Carrier' : '',
@@ -669,6 +690,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         routeGeometry,
         localPackageId,
         includeTolls: includeTollsState,
+        estimatedTollInr: routeEstimatedTollInr,
         addonCarrier,
         addonPet,
         addonAssuredModel,
@@ -805,6 +827,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       routeGeometry,
       localPackageId,
       includeTolls: includeTollsState,
+      estimatedTollInr: routeEstimatedTollInr,
       addonCarrier,
       addonPet,
       addonAssuredModel,
@@ -1045,9 +1068,19 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               {tripType !== 'local' && (
                 <>
                   <div className="flex justify-between text-slate-600">
-                    <span>Highway Toll:</span>
-                    <span className="font-mono font-bold text-amber-800">
-                      Extra (As per actuals)
+                    <span>Highway Toll (Google Routes):</span>
+                    <span
+                      className={`font-mono font-bold ${
+                        includeTollsState ? 'text-emerald-700' : 'text-amber-800'
+                      }`}
+                    >
+                      {includeTollsState
+                        ? routeEstimatedTollInr > 0
+                          ? `${formatINR(routeEstimatedTollInr)} (Included)`
+                          : 'Included / ₹0'
+                        : routeEstimatedTollInr > 0
+                        ? `Extra (~${formatINR(routeEstimatedTollInr)} est.)`
+                        : 'Included / ₹0'}
                     </span>
                   </div>
                   <div className="flex justify-between text-slate-600">
@@ -1152,16 +1185,53 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             )}
           </div>
 
-          {/* Pre-filled Toll, State Tax & Parking Extra Notice */}
+          {/* Customer Option: Include Highway Toll Tax OR Pay Toll & Parking Extra as per Actuals */}
           {tripType !== 'local' && (
-            <div className="pt-2.5 border-t border-slate-200/80 flex items-center justify-between gap-2 text-[11px]">
-              <div className="w-full px-3.5 py-2 rounded-xl text-[11px] font-extrabold bg-emerald-50 text-emerald-950 border border-emerald-200 flex items-center justify-between gap-2 select-none">
-                <span className="flex items-center gap-1.5">
-                  <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>TOLL &amp; PARKING EXTRA</span>
+            <div className="pt-2.5 border-t border-slate-200/80">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={includeTollsState}
+                onClick={() => handleToggleIncludeTolls(!includeTollsState)}
+                className={`w-full px-3.5 py-2.5 rounded-xl text-[11px] border flex items-center justify-between gap-3 transition cursor-pointer text-left ${
+                  includeTollsState
+                    ? 'bg-emerald-50 text-emerald-950 border-emerald-200'
+                    : 'bg-sky-50/80 text-slate-900 border-sky-200 hover:border-sky-300'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`w-9 h-5 rounded-full p-0.5 flex items-center transition-colors shrink-0 ${
+                      includeTollsState ? 'bg-emerald-600 justify-end' : 'bg-slate-300 justify-start'
+                    }`}
+                  >
+                    <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-extrabold">
+                      {includeTollsState
+                        ? 'Highway Toll Included in Total Fare'
+                        : 'Include Highway Toll Tax in Total Fare?'}
+                    </div>
+                    <div className="text-[10px] font-semibold text-slate-600">
+                      {includeTollsState
+                        ? 'Estimated highway toll added · Parking extra as per actuals'
+                        : 'Off: Toll & Parking extra as per actuals during trip'}
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className={`font-mono font-black px-2 py-1 rounded-lg whitespace-nowrap shrink-0 ${
+                    includeTollsState
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-white text-sky-900 border border-sky-200'
+                  }`}
+                >
+                  {routeEstimatedTollInr > 0
+                    ? `${includeTollsState ? '' : '+'}${formatINR(routeEstimatedTollInr)}`
+                    : 'Included / ₹0'}
                 </span>
-                <span className="text-emerald-800 font-bold whitespace-nowrap">As Per Actuals</span>
-              </div>
+              </button>
             </div>
           )}
         </div>

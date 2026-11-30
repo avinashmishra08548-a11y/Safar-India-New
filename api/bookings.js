@@ -1453,6 +1453,7 @@ export function computeServerTripFare({
   tripDays: explicitTripDays,
   localPackageId = '8h_80k',
   includeTolls = false,
+  estimatedTollInr = 0,
   addonCarrier = false,
   addonPet = false,
   addonAssuredModel = false,
@@ -1654,9 +1655,24 @@ export function computeServerTripFare({
   );
   const expresswayName = regionalCorridorName || tollInfo.expresswayName || 'National Highway Corridor';
 
+  // Optional Highway Toll Tax (from Google Routes API v2) when customer selects "Include Toll Tax"
+  // Existing State Tax / Border Permit rules remain untouched.
+  const safeEstimatedTollInr =
+    tripType === 'local'
+      ? 0
+      : Math.min(25000, Math.max(0, Math.round(Number(estimatedTollInr || 0))));
+  const appliedHighwayToll = Boolean(includeTolls) && tripType !== 'local' ? safeEstimatedTollInr : 0;
+  if (appliedHighwayToll > 0) {
+    totalFareBeforePromo += appliedHighwayToll;
+    totalFare += appliedHighwayToll;
+  }
+
   const advanceFare = Math.round(totalFare * 0.2);
   const balanceDue = Math.max(0, totalFare - advanceFare);
-  const originalMarketFare = Math.max(totalFareBeforePromo + 150, intel.originalFare || totalFareBeforePromo + 185);
+  const originalMarketFare = Math.max(
+    totalFareBeforePromo + 150,
+    (intel.originalFare || totalFareBeforePromo + 185) + appliedHighwayToll
+  );
   const savingsAmount = Math.max(0, originalMarketFare - totalFare);
   const savingsPercent = Math.max(4, Math.round((savingsAmount / Math.max(1, originalMarketFare)) * 100));
 
@@ -1678,12 +1694,13 @@ export function computeServerTripFare({
     extraStopsCharge: intel.extraStopsCharge,
     positioningCharge: intel.positioningCharge,
     emptyReturnCost: intel.emptyReturnCost,
-    highwayToll: 0, // Always Toll Extra As Per Actuals
+    highwayToll: appliedHighwayToll,
+    estimatedTollInr: safeEstimatedTollInr,
     statePermitTax: intel.statePermitTax,
     stateRoutePath: intel.stateRoutePath,
     statePermitBreakdown: intel.statePermitBreakdown,
-    estimatedTollsAndTaxes: intel.statePermitTax,
-    tollsAndTaxes: intel.statePermitTax,
+    estimatedTollsAndTaxes: (intel.statePermitTax || 0) + safeEstimatedTollInr,
+    tollsAndTaxes: (intel.statePermitTax || 0) + appliedHighwayToll,
     hillStationCharge: intel.hillStationCharge,
     isHillRoute: intel.isHillAreaRoute,
     isDifficultMountainRoute: intel.isDifficultMountainRoute,

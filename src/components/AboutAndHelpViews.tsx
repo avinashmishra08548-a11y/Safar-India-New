@@ -40,14 +40,13 @@ export const SAFAR_CONTACT_INFO = {
 interface AboutSectionViewProps {
   onNavigateToBooking: () => void;
   onNavigateToRoutes: () => void;
-  onOpenDriverPartner: () => void;
+  onOpenDriverPartner?: () => void;
   focusedSectionId?: string;
 }
 
 export const AboutSectionView: React.FC<AboutSectionViewProps> = ({
   onNavigateToBooking,
   onNavigateToRoutes,
-  onOpenDriverPartner,
   focusedSectionId
 }) => {
   const companyStats = [
@@ -130,25 +129,25 @@ export const AboutSectionView: React.FC<AboutSectionViewProps> = ({
       id="about-company-top"
       className="scroll-mt-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-10 sm:space-y-14 animate-in fade-in"
     >
-      {/* Hero Banner Card */}
-      <div className="relative rounded-3xl overflow-hidden bg-slate-900 text-white border border-slate-800 p-6 sm:p-10 shadow-xl">
+      {/* Soft Sky & Cream Hero Banner Card */}
+      <div className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-sky-50 via-[#FDFBF7] to-amber-50/70 text-slate-900 border border-sky-200/90 p-6 sm:p-10 shadow-sm">
         <div className="max-w-3xl space-y-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-300 text-xs font-extrabold">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-100/90 border border-sky-200 text-sky-900 text-xs font-extrabold">
+            <Sparkles className="w-3.5 h-3.5 text-amber-600" />
             <span>About Safar India Cabs · India’s Trusted Intercity Taxi Network</span>
           </div>
-          <h1 className="text-2xl sm:text-4xl font-black tracking-tight leading-tight">
+          <h1 className="text-2xl sm:text-4xl font-black tracking-tight leading-tight text-slate-950">
             Safe, Affordable &amp; Transparent Outstation Cabs Across{' '}
-            <span className="text-amber-400">150+ Cities in India</span>
+            <span className="text-sky-700">150+ Cities in India</span>
           </h1>
-          <p className="text-slate-300 text-xs sm:text-sm leading-relaxed">
+          <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">
             Safar India Cabs is built with one simple promise: making outstation One-Way, Round-Trip, Local Hourly Rental, and Airport Transfer bookings completely stress-free, honest, and affordable for every Indian traveler and family.
           </p>
           <div className="pt-2 flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={onNavigateToBooking}
-              className="px-5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs sm:text-sm flex items-center gap-2 transition active:scale-95 cursor-pointer shadow-md"
+              className="px-5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm flex items-center gap-2 transition active:scale-95 cursor-pointer shadow-sm"
             >
               <Car className="w-4 h-4 text-slate-950" />
               <span>Book a Cab Now</span>
@@ -157,9 +156,9 @@ export const AboutSectionView: React.FC<AboutSectionViewProps> = ({
             <button
               type="button"
               onClick={onNavigateToRoutes}
-              className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 font-bold text-xs sm:text-sm flex items-center gap-2 transition active:scale-95 cursor-pointer"
+              className="px-4 py-3 rounded-2xl bg-white hover:bg-sky-50 text-slate-900 border border-sky-200 font-bold text-xs sm:text-sm flex items-center gap-2 transition active:scale-95 cursor-pointer shadow-2xs"
             >
-              <Navigation className="w-4 h-4 text-amber-400" />
+              <Navigation className="w-4 h-4 text-sky-700" />
               <span>View Popular Routes</span>
             </button>
           </div>
@@ -320,25 +319,26 @@ export const AboutSectionView: React.FC<AboutSectionViewProps> = ({
       <CabBazarAdvantages />
       <CustomerReviews />
 
-      {/* Driver Partner Banner */}
-      <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      {/* Customer Booking CTA Banner */}
+      <div className="bg-gradient-to-r from-sky-50 via-[#FDFBF7] to-amber-50/75 text-slate-900 border border-sky-200/90 rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-2xs">
         <div className="space-y-1">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-amber-400">
-            Partner With Safar India Cabs
+          <div className="text-xs font-extrabold uppercase tracking-wider text-sky-700">
+            Ready for Your Next Journey?
           </div>
-          <h3 className="text-lg sm:text-xl font-black">
-            Own a Commercial Sedan, Ertiga or Innova?
+          <h3 className="text-lg sm:text-xl font-black text-slate-950">
+            Book Clean AC Sedans, Ertiga SUVs &amp; Innova Crysta in Seconds
           </h3>
-          <p className="text-xs text-slate-300 max-w-xl">
-            Attach your taxi with Safar India Cabs and get regular intercity one-way &amp; round-trip bookings across India.
+          <p className="text-xs text-slate-600 max-w-xl">
+            Lock your confirmed cab with just 20% advance, transparent toll &amp; state tax breakdown, and instant GST tax invoice.
           </p>
         </div>
         <button
           type="button"
-          onClick={onOpenDriverPartner}
-          className="px-5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs sm:text-sm shrink-0 transition active:scale-95 cursor-pointer"
+          onClick={onNavigateToBooking}
+          className="px-5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm shrink-0 transition active:scale-95 cursor-pointer shadow-xs flex items-center gap-2"
         >
-          Join as Driver Partner
+          <Car className="w-4 h-4" />
+          <span>Book Your Cab Now</span>
         </button>
       </div>
     </div>
@@ -390,17 +390,17 @@ export const HelpSupportView: React.FC<HelpSupportViewProps> = ({
       id="customer-support-top"
       className="scroll-mt-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-10 animate-in fade-in"
     >
-      {/* Header Banner */}
-      <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 text-white rounded-3xl p-6 sm:p-9 border border-slate-800 shadow-xl">
+      {/* Soft Sky & Cream Header Banner */}
+      <div className="bg-gradient-to-br from-sky-50 via-[#FDFBF7] to-emerald-50/55 text-slate-900 rounded-3xl p-6 sm:p-9 border border-sky-200/90 shadow-sm">
         <div className="max-w-3xl space-y-3">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-extrabold">
-            <Clock className="w-3.5 h-3.5 text-emerald-400" />
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold">
+            <Clock className="w-3.5 h-3.5 text-emerald-600" />
             <span>24×7 Live Dispatch &amp; Customer Support Desk</span>
           </div>
-          <h1 className="text-2xl sm:text-4xl font-black tracking-tight">
+          <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-slate-950">
             How Can We Help You Today?
           </h1>
-          <p className="text-slate-300 text-xs sm:text-sm leading-relaxed">
+          <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">
             Reach our 24/7 customer support team directly via Call, WhatsApp, Email, Instagram, or Facebook for instant booking assistance, driver tracking, or billing queries.
           </p>
         </div>

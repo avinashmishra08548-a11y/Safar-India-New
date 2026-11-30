@@ -46,6 +46,7 @@ interface CabSelectorProps {
   localPackageId: string;
   includeTolls: boolean;
   setIncludeTolls: (val: boolean) => void;
+  estimatedTollInr?: number;
   parkingExtra?: boolean;
   setParkingExtra?: (val: boolean) => void;
   promoCode?: string;
@@ -83,6 +84,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
   localPackageId,
   includeTolls,
   setIncludeTolls,
+  estimatedTollInr = 0,
   parkingExtra: externalParkingExtra,
   setParkingExtra: setExternalParkingExtra,
   promoCode: externalPromoCode,
@@ -104,11 +106,12 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
     []
   );
 
-  // Pre-filled by default (non-toggleable): TOLL TAX, STATE TAX & PARKING EXTRA (AS PER ACTUALS)
+  const safeEstimatedTollInr =
+    tripType === 'local' ? 0 : Math.max(0, Math.round(Number(estimatedTollInr || 0)));
+
   useEffect(() => {
-    setIncludeTolls(false);
     setExternalParkingExtra?.(true);
-  }, []);
+  }, [setExternalParkingExtra]);
 
   const [localPromoInput, setLocalPromoInput] = useState(externalPromoCode || '');
   const [localPromoApplied, setLocalPromoApplied] = useState(Boolean(externalIsPromoApplied));
@@ -181,6 +184,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
         returnTime,
         localPackageId,
         includeTolls,
+        estimatedTollInr: safeEstimatedTollInr,
         promoDiscount: promoDiscountValue,
         routeGeometry,
         routeVerified: !requiresManualQuote
@@ -195,6 +199,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       stops,
       waitingMinutes,
       includeTolls,
+      safeEstimatedTollInr,
       pickupDate,
       pickupTime,
       returnDate,
@@ -208,7 +213,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
   const computedFleetFares = useMemo(
     () =>
       dynamicFleet.map((cab) => {
-        const fareWithoutToll = computeTripFare({
+        const fare = computeTripFare({
           tripType,
           cabId: cab.id,
           distanceKm,
@@ -223,12 +228,13 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
           returnDate,
           returnTime,
           localPackageId,
-          includeTolls: false,
+          includeTolls,
+          estimatedTollInr: safeEstimatedTollInr,
           promoDiscount: promoDiscountValue,
           routeGeometry,
           routeVerified: !requiresManualQuote
         });
-        return { cab, fareWithoutToll };
+        return { cab, activeFare: fare };
       }),
     [
       dynamicFleet,
@@ -240,6 +246,8 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       dropCity,
       stops,
       waitingMinutes,
+      includeTolls,
+      safeEstimatedTollInr,
       pickupDate,
       pickupTime,
       returnDate,
@@ -378,12 +386,48 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
           )}
 
           {tripType !== 'local' && (
-            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-2.5 flex items-center gap-2 shadow-2xs select-none">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span className="text-xs font-extrabold text-emerald-950 tracking-wide">
-                TOLL &amp; PARKING EXTRA (AS PER ACTUALS)
-              </span>
-            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={includeTolls}
+              onClick={() => setIncludeTolls(!includeTolls)}
+              className={`rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 border transition cursor-pointer shadow-2xs text-left ${
+                includeTolls
+                  ? 'bg-sky-50 border-sky-300 text-sky-950'
+                  : 'bg-[#FDFBF7] border-amber-200/90 text-slate-900 hover:border-sky-300'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-9 h-5 rounded-full p-0.5 flex items-center transition-colors shrink-0 ${
+                    includeTolls ? 'bg-sky-600 justify-end' : 'bg-slate-300 justify-start'
+                  }`}
+                >
+                  <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold tracking-tight flex items-center gap-1.5">
+                    <span>Include Toll Tax</span>
+                    <span
+                      className={`text-[10px] font-mono font-black px-1.5 py-0.5 rounded-md ${
+                        includeTolls
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-sky-100/80 text-sky-900'
+                      }`}
+                    >
+                      {safeEstimatedTollInr > 0
+                        ? `₹${safeEstimatedTollInr.toLocaleString('en-IN')}`
+                        : 'Included / ₹0'}
+                    </span>
+                  </div>
+                  <div className="text-[10px] font-semibold text-slate-600">
+                    {includeTolls
+                      ? 'Total fare includes highway toll · Parking extra'
+                      : 'Toll & Parking extra as per actuals'}
+                  </div>
+                </div>
+              </div>
+            </button>
           )}
         </div>
       </div>
@@ -437,7 +481,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
           <button
             type="button"
             onClick={() => handleApplyPromoCode()}
-            className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-amber-400 text-white hover:text-slate-950 font-black text-xs transition cursor-pointer shrink-0"
+            className="px-4 py-2 rounded-xl bg-sky-700 hover:bg-amber-400 text-white hover:text-slate-950 font-black text-xs transition cursor-pointer shrink-0"
           >
             Apply
           </button>
@@ -518,9 +562,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       ) : (
         /* Spacious Cab Cards Grid */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
-        {computedFleetFares.map(({ cab, fareWithoutToll }) => {
-          const activeFare = fareWithoutToll;
-
+        {computedFleetFares.map(({ cab, activeFare }) => {
           return (
             <div
               key={cab.id}
@@ -650,9 +692,19 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                   {tripType !== 'local' && (
                     <>
                       <div className="flex justify-between text-slate-600">
-                        <span>Highway Toll:</span>
-                        <span className="font-mono font-bold text-amber-800">
-                          Extra (As per actuals)
+                        <span>Highway Toll (Google Routes):</span>
+                        <span
+                          className={`font-mono font-bold ${
+                            includeTolls ? 'text-emerald-700' : 'text-amber-800'
+                          }`}
+                        >
+                          {includeTolls
+                            ? safeEstimatedTollInr > 0
+                              ? `₹${safeEstimatedTollInr.toLocaleString('en-IN')} (Included)`
+                              : 'Included / ₹0'
+                            : safeEstimatedTollInr > 0
+                            ? `Extra (~₹${safeEstimatedTollInr.toLocaleString('en-IN')})`
+                            : 'Included / ₹0'}
                         </span>
                       </div>
                       <div className="flex justify-between text-slate-600">
@@ -710,17 +762,37 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                   </div>
                 </div>
 
-                {/* Clean Fare Selector with Parking Extra If Applicable (Default Selected) */}
+                {/* Interactive Toll Inclusion Option per Card */}
                 {tripType !== 'local' ? (
-                  <div className="w-full px-3.5 py-2.5 rounded-xl border bg-emerald-50/90 border-emerald-200 text-emerald-950 flex items-center justify-between gap-2 select-none">
+                  <button
+                    type="button"
+                    onClick={() => setIncludeTolls(!includeTolls)}
+                    className={`w-full px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 transition cursor-pointer ${
+                      includeTolls
+                        ? 'bg-emerald-50/90 border-emerald-200 text-emerald-950'
+                        : 'bg-sky-50/70 border-sky-200/80 text-slate-800 hover:border-sky-300'
+                    }`}
+                  >
                     <span className="flex items-center gap-1.5 text-[11px] font-extrabold tracking-wide">
-                      <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-                      <span>TOLL &amp; PARKING EXTRA</span>
+                      <CheckCircle2
+                        className={`w-4 h-4 shrink-0 ${
+                          includeTolls ? 'text-emerald-600' : 'text-sky-600'
+                        }`}
+                      />
+                      <span>
+                        {includeTolls ? 'TOLL INCLUDED · PARKING EXTRA' : 'TOLL & PARKING EXTRA'}
+                      </span>
                     </span>
-                    <span className="text-[10px] font-bold text-emerald-800 whitespace-nowrap">
-                      As Per Actuals
+                    <span className="text-[10px] font-bold whitespace-nowrap">
+                      {includeTolls
+                        ? safeEstimatedTollInr > 0
+                          ? `₹${safeEstimatedTollInr.toLocaleString('en-IN')}`
+                          : 'Included / ₹0'
+                        : safeEstimatedTollInr > 0
+                        ? `+₹${safeEstimatedTollInr.toLocaleString('en-IN')} to include`
+                        : 'As Per Actuals'}
                     </span>
-                  </div>
+                  </button>
                 ) : (
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
                     <div>
@@ -735,7 +807,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
               </div>
 
               {/* Clean Footer & CTA */}
-              <div className="p-6 pt-4 border-t border-slate-100 bg-slate-50/50">
+              <div className="p-6 pt-4 border-t border-sky-100/80 bg-[#FDFBF7]">
                 <div className="flex items-end justify-between mb-4">
                   <div>
                     <div className="flex items-center gap-2">
@@ -750,6 +822,13 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                     <div className="text-2xl font-black text-slate-900 font-mono tabular-nums tracking-tight">
                       ₹{activeFare.totalFare.toLocaleString('en-IN')}
                     </div>
+                    {tripType !== 'local' && (
+                      <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                        {includeTolls
+                          ? 'Total including toll tax (Parking extra)'
+                          : 'Excl. Toll & Parking (As per actuals)'}
+                      </div>
+                    )}
                   </div>
 
                   <div className="text-right">
@@ -766,7 +845,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                   className={`w-full py-3.5 px-4 rounded-xl font-black text-xs uppercase tracking-wider transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
                     cab.popular
                       ? 'bg-amber-400 hover:bg-amber-500 text-slate-950 shadow-sm'
-                      : 'bg-slate-900 hover:bg-amber-400 text-white hover:text-slate-950'
+                      : 'bg-sky-700 hover:bg-amber-400 text-white hover:text-slate-950 shadow-sm'
                   }`}
                 >
                   <span>Book {cab.name}</span>

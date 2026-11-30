@@ -33,6 +33,7 @@ export interface FareCalculationResult {
   driverAllowance: number;
   nightCharges: number;
   highwayToll: number;
+  estimatedTollInr?: number;
   statePermitTax: number;
   stateRoutePath: string[];
   statePermitBreakdown: StatePermitBreakdownItem[];
@@ -3000,6 +3001,7 @@ export function computeTripFare(params: {
   days?: number;
   localPackageId?: string;
   includeTolls?: boolean;
+  estimatedTollInr?: number;
   addonCarrier?: boolean;
   addonPet?: boolean;
   addonAssuredModel?: boolean;
@@ -3024,6 +3026,8 @@ export function computeTripFare(params: {
     returnTime = '',
     days: explicitDays,
     localPackageId = '8h_80k',
+    includeTolls = false,
+    estimatedTollInr = 0,
     addonCarrier = false,
     addonPet = false,
     addonAssuredModel = false,
@@ -3311,9 +3315,21 @@ export function computeTripFare(params: {
   const sliderExtraFare = Math.round(cleanExtraKm * extraKmRateUsed);
   const extraHourRate = Number(vehicleCfg?.waitingChargePerHour || 120);
 
+  // Customer-selected Highway Toll Tax (from Google Routes API v2) — State Tax / Permit logic untouched
+  const resolvedEstimatedTollInr =
+    tripType === 'local' ? 0 : Math.max(0, Math.round(Number(estimatedTollInr || 0)));
+  const isTollIncludedByCustomer = Boolean(includeTolls) && tripType !== 'local';
+  const appliedHighwayToll = isTollIncludedByCustomer ? resolvedEstimatedTollInr : 0;
+
+  if (appliedHighwayToll > 0) {
+    totalFareBeforePromo += appliedHighwayToll;
+    totalFare += appliedHighwayToll;
+  }
+
   const originalMarketFare = Math.max(
     totalFareBeforePromo + 150,
-    intel.competitorBenchmark?.competitorFare || intel.originalFare || totalFareBeforePromo + 185
+    (intel.competitorBenchmark?.competitorFare || intel.originalFare || totalFareBeforePromo + 185) +
+      appliedHighwayToll
   );
   const savingsAmount = Math.max(0, originalMarketFare - totalFare);
   const savingsPercent = Math.max(4, Math.round((savingsAmount / Math.max(1, originalMarketFare)) * 100));
@@ -3350,12 +3366,13 @@ export function computeTripFare(params: {
     baseFare,
     driverAllowance,
     nightCharges,
-    highwayToll: 0, // Always Toll Extra As Per Actuals
+    highwayToll: appliedHighwayToll,
+    estimatedTollInr: resolvedEstimatedTollInr,
     statePermitTax: intel.statePermitTax || 0,
     stateRoutePath: (intel.stateRoutePath as string[]) || [originState],
     statePermitBreakdown: (intel.statePermitBreakdown as StatePermitBreakdownItem[]) || [],
-    estimatedTollsAndTaxes: intel.statePermitTax || 0,
-    tollsAndTaxes: intel.statePermitTax || 0,
+    estimatedTollsAndTaxes: (intel.statePermitTax || 0) + resolvedEstimatedTollInr,
+    tollsAndTaxes: (intel.statePermitTax || 0) + appliedHighwayToll,
     hillStationCharge: intel.hillStationCharge || 0,
     isHillRoute: Boolean(intel.isHillAreaRoute || isHillRoute),
     pickupIsHill,
@@ -3438,8 +3455,12 @@ export function computeTripFare(params: {
     pricingVersion: intel.pricingVersion || 1,
     pricingVersionLabel: intel.pricingVersionLabel || 'v1.0-intelligent-engine',
     cancellationPolicy: intel.cancellationPolicy || 'Free cancellation up to 6 hours before pickup',
-    tollsExtraActuals: true,
-    tollPolicyText: 'TOLL & PARKING EXTRA (As Per Actuals)'
+    tollsExtraActuals: !isTollIncludedByCustomer,
+    tollPolicyText: isTollIncludedByCustomer
+      ? appliedHighwayToll > 0
+        ? 'Highway Toll Included · Parking Extra'
+        : 'Included / ₹0 Toll · Parking Extra'
+      : 'TOLL & PARKING EXTRA (As Per Actuals)'
   };
   return sanitizePublicFareBreakdown(publicFarePayload as FareCalculationResult & { internalCostAndProfit?: unknown }) as FareCalculationResult;
 }
@@ -3466,6 +3487,7 @@ export function calculateTripFare(
         returnTime?: string;
         localPackageId?: string;
         includeTolls?: boolean;
+        estimatedTollInr?: number;
         addonCarrier?: boolean;
         addonPet?: boolean;
         addonAssuredModel?: boolean;

@@ -331,6 +331,7 @@ export interface CreateOrderRequestPayload {
   routeGeometry?: Array<[number, number]>;
   localPackageId?: string;
   includeTolls: boolean;
+  estimatedTollInr?: number;
   addonCarrier?: boolean;
   addonPet?: boolean;
   addonAssuredModel?: boolean;
@@ -434,6 +435,7 @@ export interface RazorpayCheckoutOptions {
   routeGeometry?: Array<[number, number]>;
   localPackageId?: string;
   includeTolls?: boolean;
+  estimatedTollInr?: number;
   addonCarrier?: boolean;
   addonPet?: boolean;
   addonAssuredModel?: boolean;
@@ -880,7 +882,8 @@ export async function launchRazorpayStandardCheckout(
     const pickupDateRaw =
       checkoutParams.pickupDateRaw || new Date().toISOString().split('T')[0];
     const pickupTimeRaw = checkoutParams.pickupTimeRaw || '08:00 AM';
-    const includeTolls = false;
+    const includeTolls = Boolean(checkoutParams.includeTolls);
+    const estimatedTollInr = Math.max(0, Math.round(Number(checkoutParams.estimatedTollInr || 0)));
     const totalFareRupees =
       checkoutParams.totalFareRupees ??
       (checkoutParams.paymentMode === 'full'
@@ -911,6 +914,7 @@ export async function launchRazorpayStandardCheckout(
         routeGeometry: checkoutParams.routeGeometry,
         localPackageId: checkoutParams.localPackageId || '8h_80k',
         includeTolls,
+        estimatedTollInr,
         addonCarrier: Boolean(checkoutParams.addonCarrier),
         addonPet: Boolean(checkoutParams.addonPet),
         addonAssuredModel: Boolean(checkoutParams.addonAssuredModel),

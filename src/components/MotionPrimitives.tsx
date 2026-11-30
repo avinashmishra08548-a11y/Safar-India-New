@@ -27,7 +27,7 @@ export const ScrollProgressBar: React.FC = () => {
     <motion.div
       aria-hidden="true"
       style={{ scaleX }}
-      className="fixed top-[calc(64px+env(safe-area-inset-top,0px))] sm:top-[calc(68px+env(safe-area-inset-top,0px))] lg:top-[calc(106px+env(safe-area-inset-top,0px))] inset-x-0 h-[2.5px] bg-amber-400 origin-left z-[1001] pointer-events-none"
+      className="fixed top-[calc(54px+env(safe-area-inset-top,0px))] sm:top-[calc(58px+env(safe-area-inset-top,0px))] lg:top-[calc(90px+env(safe-area-inset-top,0px))] inset-x-0 h-[2.5px] bg-gradient-to-r from-sky-500 via-amber-400 to-amber-500 origin-left z-[1001] pointer-events-none"
     />
   );
 };
@@ -73,7 +73,7 @@ export const HighwaySpotlightHero: React.FC<HighwaySpotlightHeroProps> = ({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, ease: EDITORIAL_EASE }}
       aria-label="Safar India Cabs Intercity Chauffeur Service"
-      className="relative overflow-hidden rounded-3xl bg-[#0B1120] text-white border border-stone-800/40 shadow-lg"
+      className="relative overflow-hidden rounded-3xl bg-[#0F2942] text-white border border-sky-200/70 shadow-md"
     >
       {/* Authentic Full-Bleed Indian Highway Photography */}
       <div className="absolute inset-0">
@@ -87,19 +87,19 @@ export const HighwaySpotlightHero: React.FC<HighwaySpotlightHeroProps> = ({
           decoding="async"
           className="w-full h-full object-cover object-[72%_center] sm:object-center"
         />
-        {/* Measured editorial contrast scrims: legible left copy, open scenic highway right */}
+        {/* Balanced ocean-sky scrims: clear left copy, bright scenic highway right */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#09111E]/95 via-[#09111E]/75 to-[#09111E]/25"
+          className="absolute inset-0 bg-gradient-to-r from-[#0C243D]/90 via-[#0F2D4A]/68 to-[#0F2D4A]/20"
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#09111E]/90 via-transparent to-[#09111E]/25"
+          className="absolute inset-0 bg-gradient-to-t from-[#0C243D]/85 via-transparent to-[#0C243D]/18"
         />
       </div>
 
       {/* Main Editorial Content */}
-      <div className="relative z-10 px-5 pt-6 pb-5 sm:px-8 sm:pt-9 sm:pb-7 lg:px-10 lg:pt-11 lg:pb-8">
+      <div className="relative z-10 px-4 pt-5 pb-4 sm:px-8 sm:pt-8 sm:pb-6 lg:px-10 lg:pt-10 lg:pb-7">
         <div className="max-w-2xl space-y-3.5 sm:space-y-4">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] sm:text-xs font-semibold text-amber-300 tracking-wide">
             <span className="inline-flex items-center gap-1.5">
@@ -164,24 +164,24 @@ export const HighwaySpotlightHero: React.FC<HighwaySpotlightHeroProps> = ({
         </div>
       </div>
 
-      {/* Subtle Interactive Corridor Bar */}
-      <div className="relative z-10 border-t border-white/12 bg-[#070D17]/80 backdrop-blur-xs py-2.5 overflow-hidden">
+      {/* Airy Warm Cream & Soft Sky Interactive Corridor Ticker */}
+      <div className="relative z-10 border-t border-sky-200/80 bg-[#FDFBF7]/95 backdrop-blur-sm py-2.5 overflow-hidden">
         <div className="safar-marquee-track flex items-center gap-5 w-max px-4">
           {[...tickerRoutes, ...tickerRoutes].map((route, idx) => (
             <button
               key={`${route.from}-${route.to}-${idx}`}
               type="button"
               onClick={() => onSelectRoute(route)}
-              className="inline-flex items-center gap-2 text-xs text-stone-200 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-2 text-xs text-slate-800 hover:text-sky-800 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <MapPin className="w-3.5 h-3.5 text-sky-600 shrink-0" />
               <span className="font-semibold">
                 {route.from} → {route.to}
               </span>
-              <span className="font-mono text-amber-300 font-bold tabular-nums">
+              <span className="font-mono text-amber-700 font-extrabold tabular-nums">
                 {formatINR(route.startingPrice)}
               </span>
-              <span aria-hidden="true" className="text-white/25 pl-2">|</span>
+              <span aria-hidden="true" className="text-sky-300 pl-2">|</span>
             </button>
           ))}
         </div>

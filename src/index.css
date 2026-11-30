@@ -33,7 +33,7 @@ body {
   touch-action: manipulation;
   margin: 0 !important;
   padding: 0 !important;
-  background-color: #F8F7F4;
+  background-color: #FAF8F4;
   color: #0F172A;
 }
 
@@ -54,7 +54,7 @@ body {
   scrollbar-width: none;
 }
 
-/* 1. Permanently Fixed Dark Top Header (Never scrolls away on mobile or Android WebView) */
+/* 1. Permanently Fixed Compact Light Top Header (Never scrolls away on mobile or Android WebView) */
 header.safar-dark-header {
   position: fixed !important;
   top: 0 !important;
@@ -62,7 +62,7 @@ header.safar-dark-header {
   right: 0 !important;
   width: 100%;
   z-index: 1000;
-  background-color: #0b0f19;
+  background-color: #ffffff;
   padding-top: env(safe-area-inset-top, 0px);
 }
 
@@ -76,25 +76,25 @@ nav.safar-bottom-nav {
   z-index: 1000;
 }
 
-/* 3. Smooth Main Content Container with exact offsets for Fixed Header & Fixed Bottom Nav */
+/* 3. Smooth Main Content Container with exact offsets for Compact Fixed Header & Fixed Bottom Nav */
 main.safar-main-scroll {
   flex: 1 1 auto;
   width: 100%;
   overflow-x: clip;
   -webkit-overflow-scrolling: touch;
-  padding-top: calc(64px + env(safe-area-inset-top, 0px));
-  padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+  padding-top: calc(54px + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
 }
 
 @media (min-width: 640px) {
   main.safar-main-scroll {
-    padding-top: calc(68px + env(safe-area-inset-top, 0px));
+    padding-top: calc(58px + env(safe-area-inset-top, 0px));
   }
 }
 
 @media (min-width: 1024px) {
   main.safar-main-scroll {
-    padding-top: calc(106px + env(safe-area-inset-top, 0px));
+    padding-top: calc(90px + env(safe-area-inset-top, 0px));
   }
 }
 

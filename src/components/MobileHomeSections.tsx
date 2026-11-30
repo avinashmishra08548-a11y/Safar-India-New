@@ -16,8 +16,7 @@ import {
   Repeat,
   ShieldCheck,
   Star,
-  User,
-  Users
+  User
 } from 'lucide-react';
 import { BookingRecord, CabVehicle, CustomerUser, TripType } from '../types';
 import { buildDynamicFleetList } from '../data/cabsFleet';
@@ -44,7 +43,7 @@ interface HomeTopContextBarProps {
   onOpenLogin: () => void;
   onOpenProfile: () => void;
   onOpenRides: () => void;
-  onOpenDriverPartner: () => void;
+  onOpenDriverPartner?: () => void;
 }
 
 export const HomeTopContextBar: React.FC<HomeTopContextBarProps> = ({
@@ -52,21 +51,20 @@ export const HomeTopContextBar: React.FC<HomeTopContextBarProps> = ({
   activeTripsCount,
   onOpenLogin,
   onOpenProfile,
-  onOpenRides,
-  onOpenDriverPartner
+  onOpenRides
 }) => {
   return (
-    <div className="bg-white border border-stone-200/90 rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+    <div className="bg-gradient-to-r from-white via-[#FDFBF7] to-sky-50/75 border border-sky-200/80 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 shadow-2xs">
       <button
         type="button"
         onClick={currentUser ? onOpenProfile : onOpenLogin}
         className="flex items-center gap-3 min-w-0 text-left cursor-pointer group"
       >
-        <div className="w-10 h-10 rounded-xl bg-slate-900 text-amber-400 font-bold text-sm flex items-center justify-center shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-sky-100 text-sky-800 border border-sky-200 font-bold text-sm flex items-center justify-center shrink-0">
           {currentUser ? currentUser.name.charAt(0).toUpperCase() : <User className="w-4 h-4" />}
         </div>
         <div className="min-w-0">
-          <div className="text-sm font-bold text-slate-900 truncate group-hover:text-amber-700 transition-colors">
+          <div className="text-sm font-bold text-slate-900 truncate group-hover:text-sky-800 transition-colors">
             {currentUser ? `Welcome back, ${currentUser.name.split(' ')[0]}` : 'Sign in with mobile OTP'}
           </div>
           <div className="text-xs text-slate-500 truncate flex items-center gap-1.5">
@@ -88,18 +86,18 @@ export const HomeTopContextBar: React.FC<HomeTopContextBarProps> = ({
           <button
             type="button"
             onClick={onOpenRides}
-            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 font-bold text-xs transition cursor-pointer whitespace-nowrap"
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 font-bold text-xs transition cursor-pointer whitespace-nowrap"
           >
             {activeTripsCount} Active {activeTripsCount === 1 ? 'Ride' : 'Rides'}
           </button>
         ) : (
           <button
             type="button"
-            onClick={onOpenDriverPartner}
-            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-800 font-bold text-xs transition cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+            onClick={onOpenRides}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200/90 text-sky-900 font-bold text-xs transition cursor-pointer whitespace-nowrap flex items-center gap-1.5"
           >
-            <Users className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-            <span>Attach Cab</span>
+            <Calendar className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+            <span>My Rides</span>
           </button>
         )}
       </div>
@@ -132,20 +130,20 @@ export const ActiveRideDutyBanner: React.FC<ActiveRideDutyBannerProps> = ({
   return (
     <section
       aria-label="Active ride and duty details"
-      className="bg-[#0B1324] text-white rounded-3xl p-4 sm:p-5 shadow-md border border-slate-800 space-y-4"
+      className="bg-gradient-to-br from-sky-50 via-[#FDFBF7] to-amber-50/55 text-slate-900 rounded-3xl p-4 sm:p-5 shadow-sm border border-sky-200/90 space-y-4"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-xs text-amber-400 font-semibold">
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+          <div className="flex items-center gap-2 text-xs text-sky-800 font-bold">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span>{statusLabel}</span>
-            <span aria-hidden="true" className="text-slate-500">·</span>
-            <span className="font-mono text-slate-300">{booking.id}</span>
+            <span aria-hidden="true" className="text-sky-300">·</span>
+            <span className="font-mono text-slate-600">{booking.id}</span>
           </div>
-          <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight mt-1 truncate">
+          <h2 className="text-base sm:text-lg font-extrabold text-slate-950 tracking-tight mt-1 truncate">
             {booking.pickupCity.split(',')[0]} → {booking.dropCity.split(',')[0]}
           </h2>
-          <p className="text-xs text-slate-300 mt-0.5 flex flex-wrap items-center gap-1.5">
+          <p className="text-xs text-slate-600 mt-0.5 flex flex-wrap items-center gap-1.5">
             <span>{booking.pickupDate}</span>
             <span aria-hidden="true">·</span>
             <span>{booking.pickupTime}</span>
@@ -155,27 +153,27 @@ export const ActiveRideDutyBanner: React.FC<ActiveRideDutyBannerProps> = ({
         </div>
 
         <div className="text-right shrink-0">
-          <div className="text-[11px] text-slate-400 font-medium">Total Fare</div>
-          <div className="text-base sm:text-lg font-extrabold text-amber-400 font-mono tabular-nums">
+          <div className="text-[11px] text-slate-500 font-semibold">Total Fare</div>
+          <div className="text-base sm:text-lg font-extrabold text-sky-900 font-mono tabular-nums">
             {formatINR(booking.totalFare)}
           </div>
-          <div className="text-[11px] text-slate-300 font-mono tabular-nums">
+          <div className="text-[11px] text-slate-600 font-mono tabular-nums">
             Due {formatINR(booking.balanceDue)}
           </div>
         </div>
       </div>
 
       {/* Assigned Driver / Duty Strip */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3">
+      <div className="bg-white border border-sky-200/80 rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[11px] text-slate-400 font-medium">Assigned Chauffeur &amp; Vehicle</div>
+          <div className="text-[11px] text-slate-500 font-semibold">Assigned Chauffeur &amp; Vehicle</div>
           {booking.driverName ? (
-            <div className="text-xs sm:text-sm font-bold text-white truncate mt-0.5">
+            <div className="text-xs sm:text-sm font-bold text-slate-900 truncate mt-0.5">
               {booking.driverName}
               {booking.driverVehicleNo ? ` · ${booking.driverVehicleNo}` : ''}
             </div>
           ) : (
-            <div className="text-xs font-semibold text-amber-300 mt-0.5">
+            <div className="text-xs font-semibold text-amber-800 mt-0.5">
               Chauffeur details will be shared on WhatsApp 2–4 hrs before pickup
             </div>
           )}
@@ -194,7 +192,7 @@ export const ActiveRideDutyBanner: React.FC<ActiveRideDutyBannerProps> = ({
         <button
           type="button"
           onClick={() => onTrackLive(booking)}
-          className="min-h-[44px] px-3 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+          className="min-h-[42px] px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
         >
           <Navigation className="w-3.5 h-3.5 shrink-0" />
           <span>Track Trip</span>
@@ -202,15 +200,15 @@ export const ActiveRideDutyBanner: React.FC<ActiveRideDutyBannerProps> = ({
         <button
           type="button"
           onClick={() => onViewReceipt(booking)}
-          className="min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+          className="min-h-[42px] px-3 py-2 rounded-xl bg-white hover:bg-sky-50 border border-sky-200 text-slate-800 font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
         >
-          <FileText className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <FileText className="w-3.5 h-3.5 text-sky-700 shrink-0" />
           <span>Receipt</span>
         </button>
         <button
           type="button"
           onClick={onViewAllRides}
-          className="min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1 transition cursor-pointer"
+          className="min-h-[42px] px-3 py-2 rounded-xl bg-white hover:bg-sky-50 border border-sky-200 text-slate-800 font-semibold text-xs flex items-center justify-center gap-1 transition cursor-pointer"
         >
           <span>All Rides</span>
           <ChevronRight className="w-3.5 h-3.5 shrink-0" />
@@ -257,20 +255,20 @@ export const QuickServiceGrid: React.FC<QuickServiceGridProps> = ({ tripType, on
             onClick={() => onSelectMode(svc.id)}
             className={`relative min-h-[68px] p-3.5 rounded-2xl text-left transition-colors cursor-pointer border flex items-center gap-3 overflow-hidden ${
               isActive
-                ? 'text-white border-slate-900 shadow-md'
-                : 'bg-white text-slate-900 border-stone-200/90 hover:border-amber-400'
+                ? 'text-white border-sky-700 shadow-sm'
+                : 'bg-white text-slate-900 border-sky-100 hover:border-sky-300'
             }`}
           >
             {isActive && (
               <motion.span
                 layoutId="quickServiceActiveBg"
                 transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                className="absolute inset-0 bg-slate-900 rounded-2xl"
+                className="absolute inset-0 bg-sky-700 rounded-2xl"
               />
             )}
             <div
               className={`relative z-10 w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-transform duration-300 ${
-                isActive ? 'bg-amber-400 text-slate-950 scale-105' : 'bg-amber-50 text-amber-700'
+                isActive ? 'bg-amber-400 text-slate-950 scale-105' : 'bg-sky-50 text-sky-700'
               }`}
             >
               <IconComp className="w-5 h-5" />
@@ -279,7 +277,7 @@ export const QuickServiceGrid: React.FC<QuickServiceGridProps> = ({ tripType, on
               <div className="text-xs sm:text-sm font-extrabold leading-tight truncate">{svc.title}</div>
               <div
                 className={`text-[11px] mt-0.5 truncate ${
-                  isActive ? 'text-slate-300' : 'text-slate-500'
+                  isActive ? 'text-sky-100' : 'text-slate-500'
                 }`}
               >
                 {svc.subtitle}
@@ -302,6 +300,8 @@ interface HomeFleetPreviewStripProps {
   pickupTime: string;
   returnDate: string;
   localPackageId: string;
+  includeTolls?: boolean;
+  estimatedTollInr?: number;
   routeRequiresManualQuote: boolean;
   onSelectCab: (cab: CabVehicle, fare: FareCalculationResult) => void;
   onExploreAllCabs: () => void;
@@ -317,6 +317,8 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
   pickupTime,
   returnDate,
   localPackageId,
+  includeTolls = false,
+  estimatedTollInr = 0,
   routeRequiresManualQuote,
   onSelectCab,
   onExploreAllCabs
@@ -353,7 +355,8 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
         pickupTime,
         returnDate: tripType === 'roundtrip' || tripType === 'multiday' ? returnDate : undefined,
         localPackageId,
-        includeTolls: false,
+        includeTolls,
+        estimatedTollInr,
         routeVerified: !routeRequiresManualQuote
       });
       return { cab, fare };
@@ -369,6 +372,8 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
     pickupTime,
     returnDate,
     localPackageId,
+    includeTolls,
+    estimatedTollInr,
     routeRequiresManualQuote
   ]);
 
@@ -385,7 +390,7 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
             Our Verified Commercial Fleet
           </h2>
           <p className="text-xs sm:text-sm text-slate-600 truncate mt-1">
-            {routeCaption} · Yellow-plate AITP cabs · Toll &amp; parking as per actuals
+            {routeCaption} · Yellow-plate AITP cabs · {includeTolls ? 'Toll tax included in total' : 'Toll & parking extra at actuals'}
           </p>
         </div>
         <button
@@ -454,7 +459,7 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
                 onClick={() =>
                   routeRequiresManualQuote ? onExploreAllCabs() : onSelectCab(cab, fare)
                 }
-                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-amber-400 text-amber-400 hover:text-slate-950 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-sky-700 hover:bg-amber-400 text-white hover:text-slate-950 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
               >
                 Select Cab →
               </button>
@@ -831,17 +836,17 @@ export const QuickWhatsAppConciergeCard: React.FC<QuickWhatsAppConciergeCardProp
   return (
     <section
       aria-label="24/7 Dispatch Desk and WhatsApp Booking"
-      className="bg-[#0B1120] text-white rounded-3xl p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+      className="bg-gradient-to-br from-sky-50 via-[#FDFBF7] to-amber-50/70 text-slate-900 border border-sky-200/90 rounded-3xl p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5 shadow-2xs"
     >
       <div className="space-y-1.5 min-w-0">
-        <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
-          <Phone className="w-3.5 h-3.5 shrink-0" />
+        <div className="text-xs font-bold text-sky-800 flex items-center gap-1.5">
+          <Phone className="w-3.5 h-3.5 text-sky-700 shrink-0" />
           <span>24×7 Human Dispatch Desk · Burari, North Delhi</span>
         </div>
-        <h2 className="font-display text-xl sm:text-2xl font-semibold text-white tracking-tight">
+        <h2 className="font-display text-xl sm:text-2xl font-semibold text-slate-950 tracking-tight">
           Planning a custom family tour, wedding fleet, or urgent airport pickup?
         </h2>
-        <p className="text-xs sm:text-sm text-stone-300 leading-relaxed max-w-2xl">
+        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-2xl">
           Message our operations desk directly on WhatsApp or call us anytime for multi-day Char Dham / hill itineraries, Tempo Travellers, or instant dispatch.
         </p>
       </div>
@@ -850,16 +855,16 @@ export const QuickWhatsAppConciergeCard: React.FC<QuickWhatsAppConciergeCardProp
         <a
           href={whatsappUrl}
           onClick={(e) => triggerWhatsAppDeepLink(e, prefilledMessage)}
-          className="min-h-[48px] px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap"
+          className="min-h-[46px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap shadow-xs"
         >
           <MessageSquare className="w-4 h-4 shrink-0" />
           <span>WhatsApp Desk</span>
         </a>
         <a
           href={SAFAR_CONTACT_INFO.telHref}
-          className="min-h-[48px] px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition whitespace-nowrap"
+          className="min-h-[46px] px-5 py-2.5 rounded-xl bg-white hover:bg-sky-50 border border-sky-200 text-slate-900 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition whitespace-nowrap shadow-2xs"
         >
-          <Phone className="w-4 h-4 text-amber-300 shrink-0" />
+          <Phone className="w-4 h-4 text-sky-700 shrink-0" />
           <span className="font-mono tabular-nums">{SAFAR_CONTACT_INFO.phoneDisplay}</span>
         </a>
       </div>
@@ -870,7 +875,7 @@ export const QuickWhatsAppConciergeCard: React.FC<QuickWhatsAppConciergeCardProp
 interface HomeRoutesAndPartnerHubProps {
   onSelectRoute: (route: PopularRouteDeal) => void;
   onViewAllRoutes: () => void;
-  onOpenDriverPartner: () => void;
+  onOpenDriverPartner?: () => void;
   onOpenRides: () => void;
   onOpenHelp: () => void;
 }
@@ -878,7 +883,6 @@ interface HomeRoutesAndPartnerHubProps {
 export const HomeRoutesAndPartnerHub: React.FC<HomeRoutesAndPartnerHubProps> = ({
   onSelectRoute,
   onViewAllRoutes,
-  onOpenDriverPartner,
   onOpenRides,
   onOpenHelp
 }) => {
@@ -949,37 +953,37 @@ export const HomeRoutesAndPartnerHub: React.FC<HomeRoutesAndPartnerHubProps> = (
         </div>
       </section>
 
-      {/* Vendor / Driver Partner & Customer Portal Cards */}
+      {/* Customer Quick Portals (All Routes & My Rides / GST Invoices) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <button
           type="button"
-          onClick={onOpenDriverPartner}
-          className="bg-white border border-stone-200/90 hover:border-amber-400 rounded-2xl p-4 sm:p-5 text-left flex items-center justify-between gap-3 transition cursor-pointer"
+          onClick={onViewAllRoutes}
+          className="bg-white border border-sky-200/80 hover:border-sky-400 rounded-2xl p-4 sm:p-5 text-left flex items-center justify-between gap-3 transition cursor-pointer shadow-2xs"
         >
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
-              <Users className="w-5 h-5" />
+            <div className="w-11 h-11 rounded-xl bg-sky-50 border border-sky-100 text-sky-700 flex items-center justify-center shrink-0">
+              <MapPin className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <div className="text-sm font-extrabold text-slate-950 truncate">
-                Attach Commercial Cab (Driver / Vendor)
+                Explore 150+ Fixed-Fare Routes
               </div>
               <div className="text-xs text-slate-500 mt-0.5 truncate">
-                Daily verified intercity duties across North &amp; East India
+                Compare one-way &amp; round-trip highway fares across India
               </div>
             </div>
           </div>
-          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+          <ChevronRight className="w-4 h-4 text-sky-600 shrink-0" />
         </button>
 
         <button
           type="button"
           onClick={onOpenRides}
-          className="bg-white border border-stone-200/90 hover:border-amber-400 rounded-2xl p-4 sm:p-5 text-left flex items-center justify-between gap-3 transition cursor-pointer"
+          className="bg-white border border-sky-200/80 hover:border-amber-400 rounded-2xl p-4 sm:p-5 text-left flex items-center justify-between gap-3 transition cursor-pointer shadow-2xs"
         >
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-stone-100 text-slate-800 flex items-center justify-center shrink-0">
-              <Calendar className="w-5 h-5 text-amber-700" />
+            <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Calendar className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <div className="text-sm font-extrabold text-slate-950 truncate">
@@ -998,7 +1002,7 @@ export const HomeRoutesAndPartnerHub: React.FC<HomeRoutesAndPartnerHubProps> = (
       <button
         type="button"
         onClick={onOpenHelp}
-        className="w-full bg-stone-100/90 hover:bg-stone-200/70 border border-stone-200/90 rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3 text-left transition cursor-pointer"
+        className="w-full bg-sky-50/75 hover:bg-sky-100/70 border border-sky-200/80 rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3 text-left transition cursor-pointer"
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
@@ -1006,7 +1010,7 @@ export const HomeRoutesAndPartnerHub: React.FC<HomeRoutesAndPartnerHubProps> = (
             All India Tourist Permit Cabs · GST Registered · 24×7 Support, Cancellation &amp; Refund Policies
           </span>
         </div>
-        <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+        <ChevronRight className="w-4 h-4 text-sky-700 shrink-0" />
       </button>
     </div>
   );

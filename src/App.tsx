@@ -78,9 +78,6 @@ const CustomerReviews = lazy(() =>
 const FaqSection = lazy(() =>
   import('./components/FaqSection').then((m) => ({ default: m.FaqSection }))
 );
-const DriverPartnerSection = lazy(() =>
-  import('./components/DriverPartnerSection').then((m) => ({ default: m.DriverPartnerSection }))
-);
 const BookingModal = lazy(() =>
   import('./components/BookingModal').then((m) => ({ default: m.BookingModal }))
 );
@@ -470,8 +467,9 @@ export default function App() {
 
   const effectiveDropCity = dropCity;
 
-  // Distance, Geometry, Encoded Polyline, Alternatives & Live Traffic Duration via Google Routes API v2
+  // Distance, Estimated Highway Toll (INR), Geometry, Encoded Polyline, Alternatives & Live Traffic Duration via Google Routes API v2
   const [distanceKm, setDistanceKm] = useState(230);
+  const [estimatedTollInr, setEstimatedTollInr] = useState<number>(0);
   const [travelDuration, setTravelDuration] = useState('');
   const [isExactGoogleDistance, setIsExactGoogleDistance] = useState(false);
   const [routeRequiresManualQuote, setRouteRequiresManualQuote] = useState(false);
@@ -527,6 +525,7 @@ export default function App() {
         const d = localPackageId === '4h_40k' ? 40 : localPackageId === '12h_120k' ? 120 : 80;
         if (!isCancelled) {
           setDistanceKm(d);
+          setEstimatedTollInr(0);
           setRoundTripLegs([]);
           setTravelDuration(localPackageId === '4h_40k' ? '4 hrs' : localPackageId === '12h_120k' ? '12 hrs' : '8 hrs');
           setIsExactGoogleDistance(false);
@@ -558,6 +557,7 @@ export default function App() {
         if (uniqueWaypoints.length >= 2) {
           const circuitPoints = [...uniqueWaypoints, uniqueWaypoints[0]];
           let totalCircuitKm = 0;
+          let totalCircuitTollInr = 0;
           let totalMinutes = 0;
           let manualQuoteNeeded = false;
           let failMsg = '';
@@ -575,6 +575,7 @@ export default function App() {
               break;
             }
             totalCircuitKm += legRes.distanceKm;
+            totalCircuitTollInr += Math.max(0, Math.round(Number(legRes.estimatedTollInr || 0)));
             totalMinutes += legRes.durationMinutes;
             computedLegs.push({
               from: fromLoc.split(',')[0].trim(),
@@ -588,6 +589,7 @@ export default function App() {
               setRouteRequiresManualQuote(true);
               setRouteErrorMessage(failMsg);
               setDistanceKm(0);
+              setEstimatedTollInr(0);
               setRoundTripLegs([]);
               setIsExactGoogleDistance(false);
             } else {
@@ -595,6 +597,7 @@ export default function App() {
               setRouteRequiresManualQuote(false);
               setRouteErrorMessage('');
               setDistanceKm(Math.max(40, totalCircuitKm / 2));
+              setEstimatedTollInr(totalCircuitTollInr);
               setRoundTripLegs(computedLegs);
               const hrs = Math.max(2, Math.round(totalMinutes / 60));
               setTravelDuration(
@@ -612,6 +615,7 @@ export default function App() {
       // One-Way, Multi-Day, Custom, or Airport trip (supports multi-stop waypoints)
       if (cleanPickup.length < 3 || cleanDrop.length < 3) {
         if (!isCancelled) {
+          setEstimatedTollInr(0);
           setRouteRequiresManualQuote(false);
           setRouteErrorMessage('');
         }
@@ -636,6 +640,7 @@ export default function App() {
             res.errorMessage || 'Unable to verify driving route automatically. Please request a manual quotation.'
           );
           setDistanceKm(0);
+          setEstimatedTollInr(0);
           setRoundTripLegs([]);
           setTravelDuration('Manual Quote Required');
           setIsExactGoogleDistance(false);
@@ -646,6 +651,7 @@ export default function App() {
           setRouteRequiresManualQuote(false);
           setRouteErrorMessage('');
           setDistanceKm(res.distanceKm);
+          setEstimatedTollInr(Math.max(0, Math.round(Number(res.estimatedTollInr || 0))));
           setRoundTripLegs([]);
           setTravelDuration(res.durationText);
           setIsExactGoogleDistance(res.source === 'google_routes_exact');
@@ -677,6 +683,7 @@ export default function App() {
   const handleSelectAlternativeRoute = (alt: RouteAlternative) => {
     setSelectedRouteId(alt.routeId);
     setDistanceKm(alt.distanceKm);
+    setEstimatedTollInr(Math.max(0, Math.round(Number(alt.estimatedTollInr || 0))));
     setTravelDuration(alt.durationText);
     setRouteSummary(alt.summary);
     setRouteEncodedPolyline(alt.encodedPolyline || '');
@@ -1161,20 +1168,20 @@ export default function App() {
 
   const appTree = (
     <MotionConfig reducedMotion="user">
-    <div className="min-h-[100dvh] bg-[#F4F6FA] text-slate-900 flex flex-col selection:bg-amber-400 selection:text-slate-950">
-      {/* Full-Screen Customer App Launch Poster / Splash Screen */}
+    <div className="min-h-[100dvh] bg-[#FAF8F4] text-slate-900 flex flex-col selection:bg-amber-400 selection:text-slate-950">
+      {/* Full-Screen Customer App Launch Poster / Splash Screen (Warm Cream & Soft Sky Theme) */}
       {isSplashVisible && (
         <div
           onClick={handleDismissSplashEarly}
           role="dialog"
           aria-label="SafarIndiaCabs Welcome Splash Screen"
-          className={`fixed inset-0 z-[9999] flex flex-col items-center justify-between bg-gradient-to-b from-[#06152E] via-[#0B254E] to-[#040D1F] text-white select-none overflow-hidden px-5 py-8 sm:py-10 transition-all duration-500 ease-out cursor-pointer ${
+          className={`fixed inset-0 z-[9999] flex flex-col items-center justify-between bg-gradient-to-b from-sky-50 via-[#FDFBF7] to-amber-50/80 text-slate-900 select-none overflow-hidden px-5 py-8 sm:py-10 transition-all duration-500 ease-out cursor-pointer ${
             isSplashFadingOut ? 'opacity-0 scale-[1.02] pointer-events-none' : 'opacity-100 scale-100'
           }`}
         >
-          {/* Ambient radial glow */}
-          <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[420px] h-[420px] rounded-full bg-amber-400/15 blur-3xl" />
-          <div className="pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 w-[380px] h-[260px] rounded-full bg-sky-400/15 blur-3xl" />
+          {/* Soft ambient sky & warm cream glow */}
+          <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[420px] h-[420px] rounded-full bg-sky-200/45 blur-3xl" />
+          <div className="pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 w-[380px] h-[260px] rounded-full bg-amber-200/40 blur-3xl" />
 
           {/* Top Official Crest & Ribbon */}
           <motion.div
@@ -1183,20 +1190,20 @@ export default function App() {
             transition={{ duration: 0.45, ease: EDITORIAL_EASE }}
             className="relative z-10 flex flex-col items-center text-center mt-2 sm:mt-4"
           >
-            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[11px] font-extrabold uppercase tracking-widest mb-3 shadow-sm">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-sky-100/90 border border-sky-200 text-sky-900 text-[11px] font-extrabold uppercase tracking-widest mb-3 shadow-2xs">
               A1 Cab Services • All India Permit
             </div>
             <div className="flex items-center gap-3">
               <img
                 src={OFFICIAL_SAFAR_LOGO_DATA_URL}
                 alt="SafarIndiaCabs Official Crest"
-                className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-contain bg-white p-1.5 shadow-xl border-2 border-amber-400"
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-contain bg-white p-1.5 shadow-md border-2 border-amber-400"
               />
               <div className="text-left">
-                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white leading-none">
-                  SAFAR INDIA <span className="text-amber-400">CABS</span>
+                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-950 leading-none">
+                  SAFAR <span className="text-amber-600">INDIA</span> <span className="text-sky-700">CABS</span>
                 </h1>
-                <p className="text-xs sm:text-sm font-bold text-sky-200 mt-1">
+                <p className="text-xs sm:text-sm font-bold text-sky-800 mt-1">
                   Your Journey, Our Priority
                 </p>
               </div>
@@ -1210,7 +1217,7 @@ export default function App() {
             transition={{ duration: 0.5, delay: 0.1, ease: EDITORIAL_EASE }}
             className="relative z-10 w-full max-w-md my-auto py-3"
           >
-            <div className="relative rounded-3xl overflow-hidden border-2 border-amber-400/60 shadow-[0_20px_60px_rgba(0,0,0,0.65)] bg-[#0A1E3F]">
+            <div className="relative rounded-3xl overflow-hidden border-2 border-sky-200/90 shadow-xl bg-white">
               <img
                 src="/assets/aistudio/hero-banner-800.webp"
                 srcSet="/assets/aistudio/hero-banner-480.webp 480w, /assets/aistudio/hero-banner-800.webp 800w"
@@ -1229,19 +1236,19 @@ export default function App() {
                 decoding="sync"
                 className="w-full h-56 sm:h-64 object-cover object-center"
               />
-              <div className="bg-gradient-to-r from-slate-950 via-[#0B2144] to-slate-950 px-4 py-3.5 border-t border-white/10">
+              <div className="bg-gradient-to-r from-sky-50 via-[#FDFBF7] to-amber-50/70 px-4 py-3.5 border-t border-sky-100">
                 <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="bg-white/5 rounded-xl py-2 px-1.5 border border-white/10">
-                    <p className="text-amber-400 font-black text-xs sm:text-sm">0% Return</p>
-                    <p className="text-[10px] text-slate-300 font-semibold">One-Way Fare</p>
+                  <div className="bg-white rounded-xl py-2 px-1.5 border border-sky-100 shadow-2xs">
+                    <p className="text-amber-700 font-black text-xs sm:text-sm">0% Return</p>
+                    <p className="text-[10px] text-slate-600 font-semibold">One-Way Fare</p>
                   </div>
-                  <div className="bg-white/5 rounded-xl py-2 px-1.5 border border-white/10">
-                    <p className="text-emerald-400 font-black text-xs sm:text-sm">20% Advance</p>
-                    <p className="text-[10px] text-slate-300 font-semibold">Instant Lock</p>
+                  <div className="bg-white rounded-xl py-2 px-1.5 border border-sky-100 shadow-2xs">
+                    <p className="text-emerald-700 font-black text-xs sm:text-sm">20% Advance</p>
+                    <p className="text-[10px] text-slate-600 font-semibold">Instant Lock</p>
                   </div>
-                  <div className="bg-white/5 rounded-xl py-2 px-1.5 border border-white/10">
-                    <p className="text-sky-300 font-black text-xs sm:text-sm">24×7 Support</p>
-                    <p className="text-[10px] text-slate-300 font-semibold">Verified Drivers</p>
+                  <div className="bg-white rounded-xl py-2 px-1.5 border border-sky-100 shadow-2xs">
+                    <p className="text-sky-700 font-black text-xs sm:text-sm">24×7 Support</p>
+                    <p className="text-[10px] text-slate-600 font-semibold">Verified Drivers</p>
                   </div>
                 </div>
               </div>
@@ -1255,22 +1262,22 @@ export default function App() {
             transition={{ duration: 0.45, delay: 0.18, ease: EDITORIAL_EASE }}
             className="relative z-10 w-full max-w-md flex flex-col items-center gap-2.5 mb-1"
           >
-            <div className="inline-flex items-center gap-2 text-xs font-bold text-amber-300 bg-white/10 px-4 py-2 rounded-full border border-white/15 backdrop-blur-sm">
+            <div className="inline-flex items-center gap-2 text-xs font-bold text-sky-900 bg-white/90 px-4 py-2 rounded-full border border-sky-200 shadow-2xs">
               <span>One-Way • Round Trip • Airport • Local Rental</span>
-              <ArrowRight className="w-3.5 h-3.5 text-amber-400" />
+              <ArrowRight className="w-3.5 h-3.5 text-amber-600" />
             </div>
-            <p className="text-[11px] text-slate-300 font-medium">
-              24/7 Booking Helpline: <span className="text-white font-bold">+91 9570571516</span>
+            <p className="text-[11px] text-slate-600 font-medium">
+              24/7 Booking Helpline: <span className="text-slate-900 font-bold">+91 9570571516</span>
             </p>
           </motion.div>
 
-          {/* Smooth golden loading progress sweep */}
-          <div className="absolute bottom-0 inset-x-0 h-1.5 bg-slate-900 overflow-hidden">
+          {/* Smooth sky-to-amber loading progress sweep */}
+          <div className="absolute bottom-0 inset-x-0 h-1.5 bg-sky-100 overflow-hidden">
             <motion.div
               initial={{ scaleX: 0 }}
               animate={{ scaleX: 1 }}
               transition={{ duration: 1.3, ease: 'easeInOut' }}
-              className="h-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 w-full origin-left"
+              className="h-full bg-gradient-to-r from-sky-500 via-amber-400 to-amber-500 w-full origin-left"
             />
           </div>
         </div>
@@ -1352,22 +1359,22 @@ export default function App() {
             id="routes-section-top"
             className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-8 animate-in fade-in outline-hidden"
           >
-            <div className="bg-slate-900 text-white rounded-3xl p-5 sm:p-7 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
+            <div className="bg-gradient-to-br from-sky-50 via-[#FDFBF7] to-amber-50/70 text-slate-900 rounded-3xl p-5 sm:p-7 border border-sky-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
               <div className="space-y-1">
-                <div className="text-xs font-extrabold uppercase tracking-wider text-amber-400">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-sky-700">
                   150+ Fixed-Fare Intercity Corridors
                 </div>
-                <h2 className="text-xl sm:text-2xl font-black tracking-tight">
+                <h2 className="text-xl sm:text-2xl font-black tracking-tight text-slate-950">
                   Tap Any Route to Book with Zero Return Fare
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
+                <p className="text-xs sm:text-sm text-slate-600 max-w-2xl">
                   Select a route below to automatically load pickup &amp; drop cities and compare AC Hatchback, Sedan, Ertiga SUV, and Innova Crysta fares.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => handleSwitchTab('booking')}
-                className="min-h-[46px] px-5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs sm:text-sm shrink-0 transition active:scale-95 cursor-pointer"
+                className="min-h-[44px] px-5 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm shrink-0 transition active:scale-95 cursor-pointer shadow-xs"
               >
                 Custom Route Search →
               </button>
@@ -1388,7 +1395,6 @@ export default function App() {
                 focusedSectionId={activeSectionId}
                 onNavigateToBooking={() => handleSwitchTab('booking', 'booking-section-top')}
                 onNavigateToRoutes={() => handleSwitchTab('routes', 'routes-section-top')}
-                onOpenDriverPartner={() => setIsDriverPartnerOpen(true)}
               />
 
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
@@ -1397,7 +1403,6 @@ export default function App() {
                   currentUser={currentUser}
                   onOpenReviewsModal={() => setIsReviewsModalOpen(true)}
                 />
-                <DriverPartnerSection onOpenPartnerModal={() => setIsDriverPartnerOpen(true)} />
               </div>
             </Suspense>
           </div>
@@ -1557,6 +1562,8 @@ export default function App() {
               pickupTime={pickupTime}
               returnDate={returnDate}
               localPackageId={localPackageId}
+              includeTolls={includeTolls}
+              estimatedTollInr={estimatedTollInr}
               routeRequiresManualQuote={routeRequiresManualQuote}
               onSelectCab={handleSelectCab}
               onExploreAllCabs={handleOpenAvailableCabs}
@@ -1625,10 +1632,10 @@ export default function App() {
         </motion.a>
       </div>
 
-      {/* Permanently Fixed Native-Style Bottom Tab Bar with Spring Indicator */}
+      {/* Permanently Fixed Native-Style Bottom Tab Bar (Light Frosted Cream & Sky Theme) */}
       <nav
         aria-label="Bottom tab navigation"
-        className="safar-bottom-nav fixed bottom-0 inset-x-0 w-full bg-[#0B0F19]/98 backdrop-blur-md border-t border-slate-800/90 z-[1000] px-2 pt-1 pb-[max(6px,env(safe-area-inset-bottom,6px))] shadow-[0_-6px_24px_rgba(0,0,0,0.2)]"
+        className="safar-bottom-nav fixed bottom-0 inset-x-0 w-full bg-white/95 backdrop-blur-md border-t border-sky-200/80 z-[1000] px-2 pt-1 pb-[max(6px,env(safe-area-inset-bottom,6px))] shadow-[0_-4px_20px_rgba(14,116,144,0.08)]"
       >
         <div className="max-w-lg mx-auto grid grid-cols-5 text-center items-center gap-1">
           {[
@@ -1654,10 +1661,10 @@ export default function App() {
                   handleSwitchTab(tabItem.id);
                 }}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative min-h-[54px] flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl text-[11px] leading-tight transition-colors duration-150 active:scale-95 whitespace-nowrap cursor-pointer ${
+                className={`relative min-h-[52px] flex flex-col items-center justify-center py-1 px-1 rounded-2xl text-[11px] leading-tight transition-colors duration-150 active:scale-95 whitespace-nowrap cursor-pointer ${
                   isActive
-                    ? 'text-amber-400 font-extrabold'
-                    : 'text-slate-400 hover:text-slate-200 font-semibold'
+                    ? 'text-sky-900 font-extrabold'
+                    : 'text-slate-500 hover:text-sky-800 font-semibold'
                 }`}
               >
                 {isActive && (
@@ -1665,19 +1672,19 @@ export default function App() {
                     <motion.span
                       layoutId="bottomNavPillBg"
                       transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                      className="absolute inset-0 rounded-2xl bg-white/[0.07]"
+                      className="absolute inset-0 rounded-2xl bg-sky-50/95 border border-sky-200/70"
                     />
                     <motion.span
                       layoutId="bottomNavTopIndicator"
                       transition={{ type: 'spring', stiffness: 450, damping: 34 }}
-                      className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-b-full bg-amber-400"
+                      className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-b-full bg-amber-500"
                     />
                   </>
                 )}
                 <div className="relative z-10">
                   <IconComp
                     className={`w-5 h-5 mb-0.5 shrink-0 transition-transform duration-150 ${
-                      isActive ? 'text-amber-400 stroke-[2.4] -translate-y-0.5' : 'text-slate-400 stroke-[2]'
+                      isActive ? 'text-sky-700 stroke-[2.4] -translate-y-0.5' : 'text-slate-500 stroke-[2]'
                     }`}
                   />
                   {tabItem.badge ? (
@@ -1753,8 +1760,8 @@ export default function App() {
             }
           }}
         >
-          <div className="booking-modal-container bg-[#F8FAFC] border border-slate-200 rounded-3xl max-w-4xl w-full p-4 sm:p-6 pb-[130px] space-y-4 shadow-2xl relative my-2 sm:my-6 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 sticky top-0 bg-[#F8FAFC]/95 backdrop-blur-md z-20 pt-1">
+          <div className="booking-modal-container bg-[#FAF8F4] border border-sky-200/80 rounded-3xl max-w-4xl w-full p-4 sm:p-6 pb-[130px] space-y-4 shadow-2xl relative my-2 sm:my-6 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-sky-200/70 pb-3 sticky top-0 bg-[#FAF8F4]/95 backdrop-blur-md z-20 pt-1">
               <div>
                 <h3 className="text-lg font-black text-slate-950">Available Cabs &amp; Fares</h3>
                 <p className="text-xs text-slate-500">Select your preferred vehicle for {pickupCity} to {effectiveDropCity}</p>
@@ -1764,7 +1771,7 @@ export default function App() {
                 onClick={() => setIsCabsModalOpen(false)}
                 aria-label="Close cab selection modal"
                 title="Close & Return to Search"
-                className="w-10 h-10 rounded-full bg-white hover:bg-rose-50 border border-slate-300 text-slate-800 hover:text-rose-600 font-bold flex items-center justify-center shadow-xs transition active:scale-95 cursor-pointer"
+                className="w-10 h-10 rounded-full bg-white hover:bg-rose-50 border border-sky-200 text-slate-800 hover:text-rose-600 font-bold flex items-center justify-center shadow-xs transition active:scale-95 cursor-pointer"
               >
                 ✕
               </button>
@@ -1780,6 +1787,7 @@ export default function App() {
               requiresManualQuote={routeRequiresManualQuote}
               routeErrorMessage={routeErrorMessage}
               distanceKm={distanceKm}
+              estimatedTollInr={estimatedTollInr}
               extraKm={extraKm}
               setExtraKm={setExtraKm}
               days={roundTripDays}
@@ -1833,6 +1841,9 @@ export default function App() {
             airportMode={airportMode}
             airportTerminal={airportTerminal}
             currentUser={currentUser}
+            includeTolls={includeTolls}
+            setIncludeTolls={setIncludeTolls}
+            estimatedTollInr={estimatedTollInr}
             parkingExtra={parkingExtra}
             setParkingExtra={setParkingExtra}
             promoCode={promoCode}
@@ -2021,8 +2032,8 @@ export default function App() {
 
       {/* Auth Floating Notification */}
       {authNotice && (
-        <div className="fixed top-20 right-4 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-2xl text-xs font-bold flex items-center gap-2 animate-in fade-in slide-in-from-top-2 border border-slate-700">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+        <div className="fixed top-16 right-4 z-50 bg-white text-slate-900 px-4 py-2.5 rounded-2xl shadow-lg text-xs font-bold flex items-center gap-2 animate-in fade-in slide-in-from-top-2 border border-sky-200">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{authNotice}</span>
         </div>
       )}

@@ -790,7 +790,23 @@ export default async function handler(req, res) {
       const allWaypoints = [resolvedOrigin, ...resolvedStopCoords, resolvedDest];
       const osrmCoordString = allWaypoints.map((pt) => `${pt.lng},${pt.lat}`).join(';');
 
-      // 1. Primary Provider: Google Maps Routes API v2 (DRIVE + TRAFFIC_AWARE + encodedPolyline)
+      // Helper to extract Google Routes API v2 estimated toll amount in INR
+      const extractGoogleEstimatedTollInr = (routeObj) => {
+        const prices = routeObj?.travelAdvisory?.tollInfo?.estimatedPrice;
+        if (!Array.isArray(prices) || prices.length === 0) return 0;
+        let sumInr = 0;
+        for (const item of prices) {
+          if (item && String(item.currencyCode || '').toUpperCase() === 'INR') {
+            const units = Number(item.units || 0);
+            const nanos = Number(item.nanos || 0) / 1e9;
+            if (Number.isFinite(units)) sumInr += units;
+            if (Number.isFinite(nanos)) sumInr += nanos;
+          }
+        }
+        return Math.max(0, Math.round(sumInr));
+      };
+
+      // 1. Primary Provider: Google Maps Routes API v2 (DRIVE + TRAFFIC_AWARE + TOLLS + encodedPolyline)
       if (googleMapsApiKey) {
         const tg0 = Date.now();
         try {
@@ -806,6 +822,12 @@ export default async function handler(req, res) {
               : {}),
             travelMode: 'DRIVE',
             routingPreference: 'TRAFFIC_AWARE',
+            extraComputations: ['TOLLS'],
+            routeModifiers: {
+              vehicleInfo: {
+                emissionType: 'GASOLINE'
+              }
+            },
             computeAlternativeRoutes: resolvedStopCoords.length === 0
           };
 
@@ -816,7 +838,7 @@ export default async function handler(req, res) {
               'X-Goog-Api-Key': googleMapsApiKey,
               'X-Goog-Maps-Solution-ID': GMP_ATTRIBUTION_ID,
               'X-Goog-FieldMask':
-                'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.distanceMeters,routes.legs.duration,routes.routeLabels'
+                'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.travelAdvisory.tollInfo,routes.legs.distanceMeters,routes.legs.duration,routes.routeLabels'
             },
             body: JSON.stringify(gBody)
           });
@@ -835,6 +857,7 @@ export default async function handler(req, res) {
                   const encodedPolyline = String(r?.polyline?.encodedPolyline || '');
                   const decoded = decodeEncodedPolyline(encodedPolyline);
                   const labels = Array.isArray(r.routeLabels) ? r.routeLabels : [];
+                  const estimatedTollInr = extractGoogleEstimatedTollInr(r);
                   return {
                     routeId: `google_route_${idx + 1}`,
                     provider: 'google_maps',
@@ -850,6 +873,7 @@ export default async function handler(req, res) {
                     distanceKm,
                     durationMinutes,
                     durationText: formatDurationMinutes(durationMinutes),
+                    estimatedTollInr,
                     encodedPolyline,
                     legs: Array.isArray(r.legs)
                       ? r.legs.map((l) => ({
@@ -876,6 +900,7 @@ export default async function handler(req, res) {
                   distanceKm: primary.distanceKm,
                   durationMinutes: primary.durationMinutes,
                   durationText: primary.durationText,
+                  estimatedTollInr: primary.estimatedTollInr,
                   encodedPolyline: primary.encodedPolyline,
                   routeSummary: primary.summary,
                   originCoords: resolvedOrigin,

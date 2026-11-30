@@ -70,6 +70,7 @@ export interface RouteAlternative {
   distanceKm: number;
   durationMinutes: number;
   durationText: string;
+  estimatedTollInr?: number;
   encodedPolyline?: string;
   geometry: Array<[number, number]>; // [lng, lat]
 }
@@ -78,6 +79,7 @@ export interface GoogleDistanceResult {
   distanceKm: number;
   durationText: string;
   durationMinutes: number;
+  estimatedTollInr?: number;
   source: 'google_routes_exact' | 'road_matrix';
   provider: MappingProviderId;
   validated: boolean;
@@ -918,6 +920,122 @@ async function resolveLocationCoordsViaProxy(locationName: string): Promise<Coor
  * Compute road route via Google Maps JS SDK `routes` library (`Route.computeRoutes`)
  * when browser SDK is loaded and server proxy did not return a Google Routes v2 result.
  */
+function extractGoogleTollInrFromRoute(routeObj: any): number {
+  const prices = routeObj?.travelAdvisory?.tollInfo?.estimatedPrice;
+  if (!Array.isArray(prices) || prices.length === 0) return 0;
+  let sumInr = 0;
+  for (const item of prices) {
+    if (item && String(item.currencyCode || '').toUpperCase() === 'INR') {
+      const units = Number(item.units || 0);
+      const nanos = Number(item.nanos || 0) / 1e9;
+      if (Number.isFinite(units)) sumInr += units;
+      if (Number.isFinite(nanos)) sumInr += nanos;
+    }
+  }
+  return Math.max(0, Math.round(sumInr));
+}
+
+function parseGoogleRoutesDurationMinutes(durationStr: unknown, fallbackKm: number, from: string, to: string): number {
+  if (typeof durationStr === 'string') {
+    const match = durationStr.match(/^(\d+(?:\.\d+)?)s$/);
+    if (match) {
+      return Math.max(15, Math.round(Number(match[1]) / 60));
+    }
+  }
+  return computeRealisticTravelMinutes(fallbackKm, from, to);
+}
+
+/**
+ * Direct Google Routes API v2 call with TOLLS extraComputation using VITE_GOOGLE_MAPS_API_KEY
+ * when backend proxy did not have a server-side key configured.
+ */
+async function tryComputeRouteViaGoogleRoutesRest(
+  origin: Coordinates,
+  dest: Coordinates,
+  pickupLocation: string,
+  dropLocation: string
+): Promise<GoogleDistanceResult | null> {
+  try {
+    const apiKey = getGoogleMapsApiKey();
+    if (!apiKey) return null;
+
+    const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask':
+          'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.travelAdvisory.tollInfo'
+      },
+      body: JSON.stringify({
+        origin: { location: { latLng: { latitude: origin.lat, longitude: origin.lng } } },
+        destination: { location: { latLng: { latitude: dest.lat, longitude: dest.lng } } },
+        travelMode: 'DRIVE',
+        routingPreference: 'TRAFFIC_AWARE',
+        extraComputations: ['TOLLS'],
+        routeModifiers: {
+          vehicleInfo: {
+            emissionType: 'GASOLINE'
+          }
+        }
+      })
+    });
+
+    if (!res.ok) return null;
+    const data = await res.json();
+    const routes = Array.isArray(data?.routes) ? data.routes : [];
+    if (routes.length === 0) return null;
+
+    const parsed: RouteAlternative[] = routes
+      .map((r: any, idx: number) => {
+        const distMeters = Number(r?.distanceMeters || 0);
+        if (!Number.isFinite(distMeters) || distMeters <= 0) return null;
+        const distanceKm = Math.max(4, Math.round(distMeters / 1000));
+        const durationMinutes = parseGoogleRoutesDurationMinutes(r?.duration, distanceKm, pickupLocation, dropLocation);
+        const encodedPolyline = String(r?.polyline?.encodedPolyline || '');
+        const decoded = encodedPolyline ? decodeEncodedPolylineToLngLatPairs(encodedPolyline) : [];
+        const estimatedTollInr = extractGoogleTollInrFromRoute(r);
+        return {
+          routeId: `google_rest_route_${idx + 1}`,
+          provider: 'google_maps' as MappingProviderId,
+          isAlternative: idx > 0,
+          summary:
+            idx === 0
+              ? `Google Maps Traffic-Aware Route: ${pickupLocation.split(',')[0]} → ${dropLocation.split(',')[0]}`
+              : `Google Maps Alternative Route #${idx + 1}`,
+          distanceKm,
+          durationMinutes,
+          durationText: formatMinutes(durationMinutes),
+          estimatedTollInr,
+          encodedPolyline,
+          geometry: decoded.length >= 2 ? decoded : buildCuratedCurveGeometry(origin, dest)
+        };
+      })
+      .filter(Boolean) as RouteAlternative[];
+
+    if (parsed.length === 0) return null;
+    const primary = parsed[0];
+    return {
+      distanceKm: primary.distanceKm,
+      durationMinutes: primary.durationMinutes,
+      durationText: primary.durationText,
+      estimatedTollInr: primary.estimatedTollInr ?? 0,
+      source: 'google_routes_exact',
+      provider: 'google_maps',
+      validated: true,
+      requiresManualQuote: false,
+      routeSummary: primary.summary,
+      encodedPolyline: primary.encodedPolyline,
+      originCoords: origin,
+      destCoords: dest,
+      geometry: primary.geometry,
+      alternatives: parsed
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function tryComputeRouteViaGoogleJsSdk(
   origin: Coordinates,
   dest: Coordinates,
@@ -960,6 +1078,7 @@ async function tryComputeRouteViaGoogleJsSdk(
       distanceKm,
       durationMinutes,
       durationText: formatMinutes(durationMinutes),
+      estimatedTollInr: 0,
       source: 'google_routes_exact',
       provider: 'google_maps',
       validated: true,
@@ -977,6 +1096,7 @@ async function tryComputeRouteViaGoogleJsSdk(
           distanceKm,
           durationMinutes,
           durationText: formatMinutes(durationMinutes),
+          estimatedTollInr: 0,
           geometry: pathGeometry
         }
       ]
@@ -988,7 +1108,7 @@ async function tryComputeRouteViaGoogleJsSdk(
 
 /**
  * Calculate exact road driving distance (in KM), live traffic travel duration (minutes & formatted text),
- * encodedPolyline + decoded route geometry, and alternative routes via Google Routes API v2 (`/api/maps?action=route`).
+ * Google Routes API v2 toll estimate (INR), encodedPolyline + decoded route geometry, and alternative routes.
  */
 export async function calculateExactRoadDistance(
   pickupLocation: string,
@@ -1020,7 +1140,7 @@ export async function calculateExactRoadDistance(
 
   const verifiedKm = cleanStops.length === 0 ? lookupVerifiedHighwayDistance(pickupLocation, dropLocation) : null;
 
-  // 1. Primary: Secure Backend `/api/maps?action=route` -> Google Routes API v2 (`TRAFFIC_AWARE`, `encodedPolyline`)
+  // 1. Primary: Secure Backend `/api/maps?action=route` -> Google Routes API v2 (`TRAFFIC_AWARE`, `TOLLS`, `encodedPolyline`)
   try {
     const res = await fetch('/api/maps?action=route', {
       method: 'POST',
@@ -1042,6 +1162,7 @@ export async function calculateExactRoadDistance(
         distanceKm: 0,
         durationText: 'Manual Quote Required',
         durationMinutes: 0,
+        estimatedTollInr: 0,
         source: 'road_matrix',
         provider: 'verified_highway_network',
         validated: false,
@@ -1051,12 +1172,14 @@ export async function calculateExactRoadDistance(
     }
 
     if (res.ok && data?.success && typeof data.distanceKm === 'number' && data.distanceKm > 0) {
-      // If backend fell back because server key was unset, try browser Google Maps JS SDK Routes API v2 if loaded
+      // If backend fell back because server key was unset, try Google Routes API v2 directly (with TOLLS) via VITE_GOOGLE_MAPS_API_KEY
       if (data.provider !== 'google_maps' && pCoords && dCoords && cleanStops.length === 0) {
-        const sdkRoute = await tryComputeRouteViaGoogleJsSdk(pCoords, dCoords, pickupLocation, dropLocation);
-        if (sdkRoute) {
-          clientRouteCache.set(cacheKey, sdkRoute);
-          return sdkRoute;
+        const directGoogleRoute =
+          (await tryComputeRouteViaGoogleRoutesRest(pCoords, dCoords, pickupLocation, dropLocation)) ||
+          (await tryComputeRouteViaGoogleJsSdk(pCoords, dCoords, pickupLocation, dropLocation));
+        if (directGoogleRoute) {
+          clientRouteCache.set(cacheKey, directGoogleRoute);
+          return directGoogleRoute;
         }
       }
 
@@ -1080,22 +1203,33 @@ export async function calculateExactRoadDistance(
           : undefined;
 
       const alternatives: RouteAlternative[] = Array.isArray(data.alternatives)
-        ? data.alternatives.map((alt: RouteAlternative, idx: number) =>
-            idx === 0 && !useGoogleLive && verifiedKm !== null
+        ? data.alternatives.map((alt: RouteAlternative, idx: number) => {
+            const safeToll = Math.max(0, Math.round(Number(alt.estimatedTollInr ?? (idx === 0 ? data.estimatedTollInr : 0) ?? 0)));
+            return idx === 0 && !useGoogleLive && verifiedKm !== null
               ? {
                   ...alt,
                   distanceKm: verifiedKm,
                   durationMinutes: finalDurationMinutes,
-                  durationText: formatMinutes(finalDurationMinutes)
+                  durationText: formatMinutes(finalDurationMinutes),
+                  estimatedTollInr: safeToll
                 }
-              : alt
-          )
+              : {
+                  ...alt,
+                  estimatedTollInr: safeToll
+                };
+          })
         : [];
+
+      const estimatedTollInr = Math.max(
+        0,
+        Math.round(Number(data.estimatedTollInr ?? alternatives[0]?.estimatedTollInr ?? 0))
+      );
 
       const result: GoogleDistanceResult = {
         distanceKm: finalDistanceKm,
         durationText: formatMinutes(finalDurationMinutes),
         durationMinutes: finalDurationMinutes,
+        estimatedTollInr,
         source: 'google_routes_exact',
         provider: data.provider || 'google_maps',
         validated: true,
@@ -1113,12 +1247,14 @@ export async function calculateExactRoadDistance(
     }
   } catch {}
 
-  // 2. Try client-side Google Maps JS SDK Routes if backend was unreachable
+  // 2. Try client-side Google Routes API v2 (with TOLLS) or Google Maps JS SDK if backend was unreachable
   if (pCoords && dCoords && cleanStops.length === 0) {
-    const sdkRoute = await tryComputeRouteViaGoogleJsSdk(pCoords, dCoords, pickupLocation, dropLocation);
-    if (sdkRoute) {
-      clientRouteCache.set(cacheKey, sdkRoute);
-      return sdkRoute;
+    const directRoute =
+      (await tryComputeRouteViaGoogleRoutesRest(pCoords, dCoords, pickupLocation, dropLocation)) ||
+      (await tryComputeRouteViaGoogleJsSdk(pCoords, dCoords, pickupLocation, dropLocation));
+    if (directRoute) {
+      clientRouteCache.set(cacheKey, directRoute);
+      return directRoute;
     }
   }
 
@@ -1134,12 +1270,14 @@ export async function calculateExactRoadDistance(
       distanceKm: verifiedKm,
       durationMinutes,
       durationText: formatMinutes(durationMinutes),
+      estimatedTollInr: 0,
       geometry: geometry || []
     };
     const result: GoogleDistanceResult = {
       distanceKm: verifiedKm,
       durationText: formatMinutes(durationMinutes),
       durationMinutes,
+      estimatedTollInr: 0,
       source: 'google_routes_exact',
       provider: 'verified_highway_network',
       validated: true,

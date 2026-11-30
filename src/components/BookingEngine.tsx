@@ -890,13 +890,13 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
   };
 
   return (
-    <div className="bg-white rounded-3xl shadow-sm border border-slate-200/90 p-5 sm:p-8 space-y-6 relative z-20">
+    <div className="bg-white rounded-3xl shadow-sm border border-sky-200/80 p-5 sm:p-8 space-y-6 relative z-20">
       
-      {/* Unified 4-Tab Trip Selector (Single Clean Row, Zero Clutter) */}
+      {/* Unified 4-Tab Trip Selector (Single Clean Row, Soft Sky-Blue Palette) */}
       <div
         role="tablist"
         aria-label="Trip type"
-        className="grid grid-cols-4 gap-1.5 bg-slate-100/95 p-1.5 rounded-2xl"
+        className="grid grid-cols-4 gap-1.5 bg-sky-50/90 border border-sky-100 p-1.5 rounded-2xl"
       >
         {[
           { id: 'oneway' as const, label: 'One-Way', icon: Navigation },
@@ -915,11 +915,11 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
               onClick={() => handleSelectPrimaryMode(tab.id)}
               className={`min-h-[48px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 px-1.5 sm:px-3 rounded-xl font-bold text-[11px] sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
                 isActive
-                  ? 'bg-slate-950 text-amber-400 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                  ? 'bg-sky-700 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-sky-900 hover:bg-white/80'
               }`}
             >
-              <IconComp className="w-4 h-4 shrink-0" />
+              <IconComp className={`w-4 h-4 shrink-0 ${isActive ? 'text-amber-300' : 'text-sky-700'}`} />
               <span>{tab.label}</span>
             </button>
           );
