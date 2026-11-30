@@ -749,7 +749,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const cacheKey = `route:${pickupLocation.toLowerCase()}|${dropLocation.toLowerCase()}|${stops.join('>').toLowerCase()}|${
+    const cacheKey = `route_fastag:${pickupLocation.toLowerCase()}|${dropLocation.toLowerCase()}|${stops.join('>').toLowerCase()}|${
       hasValidCoords ? `${originLat.toFixed(3)},${originLng.toFixed(3)}->${destLat.toFixed(3)},${destLng.toFixed(3)}` : 'named'
     }`;
 
@@ -826,7 +826,8 @@ export default async function handler(req, res) {
             routeModifiers: {
               vehicleInfo: {
                 emissionType: 'GASOLINE'
-              }
+              },
+              tollPasses: ['IN_FASTAG']
             },
             computeAlternativeRoutes: resolvedStopCoords.length === 0
           };

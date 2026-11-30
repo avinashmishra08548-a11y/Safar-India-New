@@ -692,7 +692,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                   {tripType !== 'local' && (
                     <>
                       <div className="flex justify-between text-slate-600">
-                        <span>Highway Toll (Google Routes):</span>
+                        <span>Highway Toll (FASTag):</span>
                         <span
                           className={`font-mono font-bold ${
                             includeTolls ? 'text-emerald-700' : 'text-amber-800'

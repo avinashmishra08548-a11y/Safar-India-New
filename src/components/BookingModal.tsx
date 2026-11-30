@@ -1068,7 +1068,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               {tripType !== 'local' && (
                 <>
                   <div className="flex justify-between text-slate-600">
-                    <span>Highway Toll (Google Routes):</span>
+                    <span>Highway Toll (FASTag):</span>
                     <span
                       className={`font-mono font-bold ${
                         includeTollsState ? 'text-emerald-700' : 'text-amber-800'

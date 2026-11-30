@@ -976,7 +976,8 @@ async function tryComputeRouteViaGoogleRoutesRest(
         routeModifiers: {
           vehicleInfo: {
             emissionType: 'GASOLINE'
-          }
+          },
+          tollPasses: ['IN_FASTAG']
         }
       })
     });
