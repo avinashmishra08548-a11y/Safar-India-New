@@ -199,8 +199,8 @@ export const Header: React.FC<HeaderProps> = ({
                     <span className="text-amber-400">india</span>
                     <span className="text-white">cabs</span>
                   </span>
-                  <span className="text-[10px] font-bold text-slate-300 tracking-wider uppercase block mt-0.5">
-                    A1 Cab Services • NORTH INDIA
+                  <span className="text-[10px] font-semibold text-slate-300 tracking-wider uppercase block mt-0.5">
+                    Intercity &amp; Outstation Cabs
                   </span>
                 </div>
               </button>

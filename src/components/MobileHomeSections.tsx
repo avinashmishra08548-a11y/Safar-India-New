@@ -3,9 +3,11 @@ import {
   ArrowRight,
   Calendar,
   Car,
+  Check,
   CheckCircle2,
   ChevronRight,
   FileText,
+  Info,
   MapPin,
   MessageSquare,
   Navigation,
@@ -13,6 +15,7 @@ import {
   Plane,
   Repeat,
   ShieldCheck,
+  Star,
   User,
   Users
 } from 'lucide-react';
@@ -27,8 +30,13 @@ import {
 import { getAdminPricingConfigSync } from '../utils/googleMapsService';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from '../utils/whatsapp';
 import { SAFAR_CONTACT_INFO } from './AboutAndHelpViews';
+import { loadStoredReviews, Review } from './CustomerReviews';
 import { motion } from 'motion/react';
 import { EDITORIAL_EASE } from './MotionPrimitives';
+import destAgraImg from '../assets/images/dest_agra_taj_drive_1796063406848.jpg';
+import destJaipurImg from '../assets/images/dest_jaipur_amber_palace_1796063407837.jpg';
+import destRishikeshImg from '../assets/images/dest_rishikesh_ganga_hills_1796063407795.jpg';
+import destManaliImg from '../assets/images/dest_manali_himalayan_road_1796063408984.jpg';
 
 interface HomeTopContextBarProps {
   currentUser: CustomerUser | null;
@@ -48,28 +56,28 @@ export const HomeTopContextBar: React.FC<HomeTopContextBarProps> = ({
   onOpenDriverPartner
 }) => {
   return (
-    <div className="bg-white border border-slate-200/85 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 shadow-2xs">
+    <div className="bg-white border border-stone-200/90 rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
       <button
         type="button"
         onClick={currentUser ? onOpenProfile : onOpenLogin}
         className="flex items-center gap-3 min-w-0 text-left cursor-pointer group"
       >
-        <div className="w-10 h-10 rounded-xl bg-slate-900 text-amber-400 font-extrabold text-sm flex items-center justify-center shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-slate-900 text-amber-400 font-bold text-sm flex items-center justify-center shrink-0">
           {currentUser ? currentUser.name.charAt(0).toUpperCase() : <User className="w-4 h-4" />}
         </div>
         <div className="min-w-0">
           <div className="text-sm font-bold text-slate-900 truncate group-hover:text-amber-700 transition-colors">
-            {currentUser ? `Hello, ${currentUser.name.split(' ')[0]}` : 'Sign in for instant booking'}
+            {currentUser ? `Welcome back, ${currentUser.name.split(' ')[0]}` : 'Sign in with mobile OTP'}
           </div>
           <div className="text-xs text-slate-500 truncate flex items-center gap-1.5">
             {currentUser ? (
               <>
                 <span className="font-mono tabular-nums">+91 {currentUser.phone}</span>
                 <span aria-hidden="true">·</span>
-                <span className="text-emerald-700 font-semibold">Verified</span>
+                <span className="text-emerald-700 font-semibold">Verified Account</span>
               </>
             ) : (
-              <span>OTP login · Saved rides · GST bills</span>
+              <span>Saved trip history · Instant GST invoices · Live driver contact</span>
             )}
           </div>
         </div>
@@ -80,7 +88,7 @@ export const HomeTopContextBar: React.FC<HomeTopContextBarProps> = ({
           <button
             type="button"
             onClick={onOpenRides}
-            className="min-h-[40px] px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 font-bold text-xs transition cursor-pointer whitespace-nowrap"
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 font-bold text-xs transition cursor-pointer whitespace-nowrap"
           >
             {activeTripsCount} Active {activeTripsCount === 1 ? 'Ride' : 'Rides'}
           </button>
@@ -88,9 +96,9 @@ export const HomeTopContextBar: React.FC<HomeTopContextBarProps> = ({
           <button
             type="button"
             onClick={onOpenDriverPartner}
-            className="min-h-[40px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-800 font-bold text-xs transition cursor-pointer whitespace-nowrap flex items-center gap-1.5"
           >
-            <Users className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <Users className="w-3.5 h-3.5 text-amber-700 shrink-0" />
             <span>Attach Cab</span>
           </button>
         )}
@@ -250,7 +258,7 @@ export const QuickServiceGrid: React.FC<QuickServiceGridProps> = ({ tripType, on
             className={`relative min-h-[68px] p-3.5 rounded-2xl text-left transition-colors cursor-pointer border flex items-center gap-3 overflow-hidden ${
               isActive
                 ? 'text-white border-slate-900 shadow-md'
-                : 'bg-white text-slate-900 border-slate-200/85 hover:border-amber-400 shadow-2xs'
+                : 'bg-white text-slate-900 border-stone-200/90 hover:border-amber-400'
             }`}
           >
             {isActive && (
@@ -370,38 +378,38 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
       : `${pickupCity.split(',')[0] || 'Pickup'} → ${dropCity.split(',')[0] || 'Drop'}`;
 
   return (
-    <section className="space-y-3" aria-label="Popular cab categories and instant fares">
-      <div className="flex items-end justify-between gap-2 px-0.5">
+    <section className="space-y-4" aria-label="Available commercial AC cab categories">
+      <div className="flex items-end justify-between gap-3 px-0.5">
         <div className="min-w-0">
-          <h2 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
-            Instant Fleet Fares
+          <h2 className="font-display text-xl sm:text-2xl font-semibold text-slate-950 tracking-tight">
+            Our Verified Commercial Fleet
           </h2>
-          <p className="text-xs text-slate-500 truncate mt-0.5">
-            {routeCaption} · Toll &amp; Parking extra as per actuals
+          <p className="text-xs sm:text-sm text-slate-600 truncate mt-1">
+            {routeCaption} · Yellow-plate AITP cabs · Toll &amp; parking as per actuals
           </p>
         </div>
         <button
           type="button"
           onClick={onExploreAllCabs}
-          className="text-xs font-bold text-amber-700 hover:text-amber-800 whitespace-nowrap shrink-0 flex items-center gap-1 py-1 cursor-pointer"
+          className="text-xs sm:text-sm font-bold text-amber-800 hover:text-amber-950 whitespace-nowrap shrink-0 flex items-center gap-1 py-1 cursor-pointer"
         >
-          <span>Compare All</span>
-          <ChevronRight className="w-3.5 h-3.5" />
+          <span>Compare All Cabs</span>
+          <ChevronRight className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="flex lg:grid lg:grid-cols-4 gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 lg:mx-0 lg:px-0 snap-x snap-mandatory">
+      <div className="flex lg:grid lg:grid-cols-4 gap-3.5 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 lg:mx-0 lg:px-0 snap-x snap-mandatory">
         {fareMap.map(({ cab, fare }, idx) => (
           <motion.div
             key={cab.id}
-            initial={{ opacity: 0, y: 16 }}
+            initial={{ opacity: 0, y: 14 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, amount: 0.15 }}
-            transition={{ duration: 0.45, delay: idx * 0.06, ease: EDITORIAL_EASE }}
-            className="safar-card-lift group snap-start shrink-0 w-[238px] lg:w-auto bg-white border border-slate-200/85 rounded-2xl overflow-hidden flex flex-col justify-between shadow-2xs hover:border-amber-400"
+            transition={{ duration: 0.42, delay: idx * 0.05, ease: EDITORIAL_EASE }}
+            className="safar-card-lift group snap-start shrink-0 w-[252px] lg:w-auto bg-white border border-stone-200/90 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-amber-400"
           >
             <div>
-              <div className="relative h-28 w-full bg-slate-100 overflow-hidden">
+              <div className="relative h-32 w-full bg-stone-100 overflow-hidden">
                 <img
                   src={cab.image}
                   alt={cab.name}
@@ -411,49 +419,387 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
                   className="w-full h-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-105"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950/65 via-transparent to-transparent" />
-                <div className="absolute bottom-2 left-3 right-3 text-[11px] font-semibold text-white/95 truncate">
-                  {cab.capacityPassengers} Seats · {cab.capacityLuggage} Bags · AC
+                <div className="absolute bottom-2.5 left-3 right-3 text-[11px] font-semibold text-white/95 truncate">
+                  {cab.capacityPassengers} Seats · {cab.capacityLuggage} Suitcases · AC
                 </div>
               </div>
 
-              <div className="p-3.5 space-y-1">
-                <div className="text-sm font-extrabold text-slate-900 leading-snug truncate">
+              <div className="p-4 space-y-1">
+                <div className="text-sm font-extrabold text-slate-950 leading-snug truncate">
                   {cab.name}
                 </div>
-                <div className="text-[11px] text-slate-500 truncate">
+                <div className="text-xs text-slate-500 truncate">
                   {cab.models}
                 </div>
               </div>
             </div>
 
-            <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+            <div className="px-4 pb-4 pt-3 border-t border-stone-100 flex items-center justify-between gap-2">
               <div>
-                <div className="text-[10px] text-slate-500 font-medium">
-                  {routeRequiresManualQuote ? 'Starts at' : 'Est. Total'}
+                <div className="text-[11px] text-slate-500 font-medium">
+                  {routeRequiresManualQuote ? 'Starts from' : 'Est. Fare'}
                 </div>
                 <motion.div
                   key={`${cab.id}-${fare.totalFare}`}
-                  initial={{ opacity: 0.4, y: 4 }}
+                  initial={{ opacity: 0.4, y: 3 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.25 }}
+                  transition={{ duration: 0.24 }}
                   className="text-base font-extrabold text-slate-950 font-mono tabular-nums"
                 >
                   {routeRequiresManualQuote ? formatINR(cab.minFare ?? 1299) : formatINR(fare.totalFare)}
                 </motion.div>
               </div>
-              <motion.button
+              <button
                 type="button"
-                whileHover={{ scale: 1.04 }}
-                whileTap={{ scale: 0.95 }}
                 onClick={() =>
                   routeRequiresManualQuote ? onExploreAllCabs() : onSelectCab(cab, fare)
                 }
                 className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-amber-400 text-amber-400 hover:text-slate-950 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
               >
-                Book →
-              </motion.button>
+                Select Cab →
+              </button>
             </div>
           </motion.div>
+        ))}
+      </div>
+    </section>
+  );
+};
+
+interface CuratedDestinationItem {
+  id: string;
+  title: string;
+  from: string;
+  to: string;
+  highwayNote: string;
+  distanceKm: number;
+  duration: string;
+  startingPrice: number;
+  image: string;
+  imageAlt: string;
+}
+
+const CURATED_DESTINATIONS: CuratedDestinationItem[] = [
+  {
+    id: 'delhi-agra',
+    title: 'Agra & Taj Mahal',
+    from: 'Delhi NCR',
+    to: 'Agra',
+    highwayNote: 'Yamuna Expressway · Same-day or one-way',
+    distanceKm: 230,
+    duration: '3.5 hrs',
+    startingPrice: 2377,
+    image: destAgraImg,
+    imageAlt: 'Taj Mahal at sunrise framed through red sandstone arches in Agra'
+  },
+  {
+    id: 'delhi-jaipur',
+    title: 'Jaipur Royal Heritage',
+    from: 'Delhi NCR',
+    to: 'Jaipur',
+    highwayNote: 'Delhi–Mumbai Expressway · Pink City',
+    distanceKm: 275,
+    duration: '4.5 hrs',
+    startingPrice: 2793,
+    image: destJaipurImg,
+    imageAlt: 'Amber Fort overlooking Maota Lake in Jaipur Rajasthan'
+  },
+  {
+    id: 'delhi-rishikesh',
+    title: 'Haridwar & Rishikesh',
+    from: 'Delhi NCR',
+    to: 'Rishikesh',
+    highwayNote: 'Ganga Aarti & foothills · Family SUVs',
+    distanceKm: 240,
+    duration: '4.5 hrs',
+    startingPrice: 2599,
+    image: destRishikeshImg,
+    imageAlt: 'Turquoise Ganga river and suspension bridge in Rishikesh Uttarakhand'
+  },
+  {
+    id: 'delhi-shimla',
+    title: 'Shimla & Manali Hills',
+    from: 'Delhi NCR',
+    to: 'Shimla',
+    highwayNote: 'Experienced hill drivers · Innova & Ertiga',
+    distanceKm: 345,
+    duration: '7.5 hrs',
+    startingPrice: 4199,
+    image: destManaliImg,
+    imageAlt: 'Scenic pine-lined Himalayan mountain highway in Himachal Pradesh'
+  }
+];
+
+interface CuratedDestinationsShowcaseProps {
+  onSelectDestination: (route: PopularRouteDeal) => void;
+  onViewAllRoutes: () => void;
+}
+
+export const CuratedDestinationsShowcase: React.FC<CuratedDestinationsShowcaseProps> = ({
+  onSelectDestination,
+  onViewAllRoutes
+}) => {
+  return (
+    <section className="space-y-4" aria-label="Popular Indian road trip destinations">
+      <div className="flex items-end justify-between gap-3 px-0.5">
+        <div>
+          <h2 className="font-display text-xl sm:text-2xl font-semibold text-slate-950 tracking-tight">
+            Popular Highway Getaways
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-600 mt-1">
+            Tap any destination to load instant one-way &amp; round-trip cab fares.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onViewAllRoutes}
+          className="text-xs sm:text-sm font-bold text-amber-800 hover:text-amber-950 whitespace-nowrap shrink-0 flex items-center gap-1 py-1 cursor-pointer"
+        >
+          <span>All 150+ Routes</span>
+          <ChevronRight className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="flex lg:grid lg:grid-cols-4 gap-4 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 lg:mx-0 lg:px-0 snap-x snap-mandatory">
+        {CURATED_DESTINATIONS.map((dest, idx) => (
+          <motion.button
+            key={dest.id}
+            type="button"
+            initial={{ opacity: 0, y: 14 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.15 }}
+            transition={{ duration: 0.42, delay: idx * 0.05, ease: EDITORIAL_EASE }}
+            onClick={() =>
+              onSelectDestination({
+                from: dest.from,
+                to: dest.to,
+                distanceKm: dest.distanceKm,
+                duration: dest.duration,
+                startingPrice: dest.startingPrice,
+                popularCar: 'AC Sedan (Dzire / Etios)',
+                badge: dest.highwayNote
+              })
+            }
+            className="safar-card-lift group snap-start shrink-0 w-[264px] lg:w-auto bg-white border border-stone-200/90 hover:border-amber-400 rounded-2xl overflow-hidden text-left flex flex-col justify-between cursor-pointer"
+          >
+            <div>
+              <div className="aspect-[4/3] w-full bg-stone-100 overflow-hidden">
+                <img
+                  src={dest.image}
+                  alt={dest.imageAlt}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-105"
+                />
+              </div>
+              <div className="p-4 space-y-1.5">
+                <div className="text-[11px] font-semibold text-amber-800">
+                  {dest.from} → {dest.to}
+                </div>
+                <div className="text-base font-extrabold text-slate-950 leading-snug group-hover:text-amber-800 transition-colors">
+                  {dest.title}
+                </div>
+                <div className="text-xs text-slate-500 leading-relaxed">
+                  {dest.highwayNote}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-4 pb-4 pt-3 border-t border-stone-100 flex items-center justify-between gap-2">
+              <div className="text-xs text-slate-500 font-mono tabular-nums">
+                {dest.distanceKm} km · {dest.duration}
+              </div>
+              <div className="text-sm font-extrabold text-slate-950 font-mono tabular-nums flex items-center gap-1">
+                <span>{formatINR(dest.startingPrice)}</span>
+                <ArrowRight className="w-3.5 h-3.5 text-amber-700 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+            </div>
+          </motion.button>
+        ))}
+      </div>
+    </section>
+  );
+};
+
+export const HowSafarWorksAndGuarantee: React.FC = () => {
+  const steps = [
+    {
+      num: '01',
+      title: 'Lock your cab with 20% advance',
+      body: 'Choose Sedan, Ertiga, or Innova Crysta and pay 20% securely via UPI, GPay, PhonePe, or Card. Pay the remaining 80% directly after the trip.'
+    },
+    {
+      num: '02',
+      title: 'Chauffeur & cab details on WhatsApp',
+      body: 'Commercial yellow-plate vehicle number and verified chauffeur contact are sent to your WhatsApp 2–4 hours prior to pickup.'
+    },
+    {
+      num: '03',
+      title: 'Transparent billing & instant GST invoice',
+      body: 'No last-minute haggling or unannounced surcharges. Download your official GST tax invoice anytime from My Rides.'
+    }
+  ];
+
+  const includedItems = [
+    'Clean AC commercial cab (AITP verified)',
+    'Fuel charges & highway driver allowance',
+    'Doorstep pickup & drop within city limits',
+    '24×7 human dispatch helpline during trip'
+  ];
+
+  const transparentExtras = [
+    'FASTag / Highway toll charges (as per actuals)',
+    'State border entry tax (for inter-state trips)',
+    'Airport, railway or monument parking tickets'
+  ];
+
+  return (
+    <section
+      aria-label="How Safar India Cabs booking and fare transparency works"
+      className="bg-white border border-stone-200/90 rounded-3xl p-5 sm:p-8 lg:p-9"
+    >
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10">
+        {/* Left: 3-Step Editorial Process */}
+        <div className="lg:col-span-7 space-y-5">
+          <div>
+            <div className="text-xs font-bold uppercase tracking-wider text-amber-800">
+              Simple &amp; Reliable Dispatch
+            </div>
+            <h2 className="font-display text-xl sm:text-2xl font-semibold text-slate-950 tracking-tight mt-1">
+              How booking works with Safar India Cabs
+            </h2>
+          </div>
+
+          <div className="divide-y divide-stone-200/80">
+            {steps.map((step) => (
+              <div key={step.num} className="py-4 first:pt-1 last:pb-0 flex items-start gap-4">
+                <div className="font-mono text-sm font-bold text-amber-700 pt-0.5 shrink-0 tabular-nums">
+                  {step.num}
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                    {step.title}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                    {step.body}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Right: Clear Included vs Excluded Ledger */}
+        <div className="lg:col-span-5 bg-[#FAF9F6] border border-stone-200/80 rounded-2xl p-5 sm:p-6 flex flex-col justify-between space-y-5">
+          <div className="space-y-3">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-800">
+              Included in Base Fare
+            </div>
+            <ul className="space-y-2.5">
+              {includedItems.map((item) => (
+                <li key={item} className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-800">
+                  <Check className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="pt-4 border-t border-stone-200/90 space-y-3">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+              <Info className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <span>Paid Directly at Actuals</span>
+            </div>
+            <ul className="space-y-2">
+              {transparentExtras.map((item) => (
+                <li key={item} className="flex items-start gap-2 text-xs text-slate-600">
+                  <span aria-hidden="true" className="text-amber-700 font-bold">·</span>
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
+
+interface HomeTravelerTrustStripProps {
+  onOpenReviews: () => void;
+}
+
+export const HomeTravelerTrustStrip: React.FC<HomeTravelerTrustStripProps> = ({
+  onOpenReviews
+}) => {
+  const [reviews, setReviews] = useState<Review[]>(() => loadStoredReviews());
+
+  useEffect(() => {
+    const sync = () => setReviews(loadStoredReviews());
+    window.addEventListener('safar-reviews-updated', sync);
+    return () => window.removeEventListener('safar-reviews-updated', sync);
+  }, []);
+
+  const topThree = reviews.slice(0, 3);
+  const avgRating = (
+    reviews.reduce((sum, r) => sum + (Number(r.rating) || 5), 0) / Math.max(1, reviews.length)
+  ).toFixed(1);
+
+  return (
+    <section className="space-y-4" aria-label="Verified passenger experiences">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 px-0.5">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-800">
+            <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />
+            <span className="font-mono tabular-nums">{avgRating} / 5.0</span>
+            <span aria-hidden="true" className="text-stone-400">·</span>
+            <span className="text-slate-600 font-medium">Verified intercity &amp; airport passengers</span>
+          </div>
+          <h2 className="font-display text-xl sm:text-2xl font-semibold text-slate-950 tracking-tight mt-1">
+            Recent Passenger Feedback
+          </h2>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenReviews}
+          className="text-xs sm:text-sm font-bold text-amber-800 hover:text-amber-950 whitespace-nowrap self-start sm:self-auto flex items-center gap-1 py-1 cursor-pointer"
+        >
+          <span>Read All &amp; Write a Review</span>
+          <ChevronRight className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {topThree.map((rev) => (
+          <article
+            key={rev.id}
+            className="bg-white border border-stone-200/90 rounded-2xl p-5 flex flex-col justify-between space-y-4"
+          >
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-0.5" aria-label={`${rev.rating} out of 5 stars`}>
+                  {Array.from({ length: rev.rating }).map((_, idx) => (
+                    <Star key={idx} className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                  ))}
+                </div>
+                <span className="text-[11px] text-slate-400 font-medium">{rev.date}</span>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                “{rev.review}”
+              </p>
+            </div>
+
+            <div className="pt-3 border-t border-stone-100">
+              <div className="text-xs font-extrabold text-slate-950 flex items-center gap-1.5">
+                <span>{rev.name}</span>
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                {rev.route} · {rev.car}
+              </div>
+            </div>
+          </article>
         ))}
       </div>
     </section>
@@ -484,19 +830,19 @@ export const QuickWhatsAppConciergeCard: React.FC<QuickWhatsAppConciergeCardProp
 
   return (
     <section
-      aria-label="Quick WhatsApp Booking and 24/7 Dispatch"
-      className="bg-white border border-slate-200/85 rounded-3xl p-4 sm:p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+      aria-label="24/7 Dispatch Desk and WhatsApp Booking"
+      className="bg-[#0B1120] text-white rounded-3xl p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5"
     >
-      <div className="space-y-1 min-w-0">
-        <div className="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
-          <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-          <span>24×7 Live Dispatch Concierge</span>
+      <div className="space-y-1.5 min-w-0">
+        <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+          <Phone className="w-3.5 h-3.5 shrink-0" />
+          <span>24×7 Human Dispatch Desk · Burari, North Delhi</span>
         </div>
-        <h2 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
-          Prefer Quick WhatsApp Booking?
+        <h2 className="font-display text-xl sm:text-2xl font-semibold text-white tracking-tight">
+          Planning a custom family tour, wedding fleet, or urgent airport pickup?
         </h2>
-        <p className="text-xs text-slate-600 leading-relaxed">
-          Send your route in 1 tap for instant fare quotes, custom multi-city tours, or urgent cab dispatch.
+        <p className="text-xs sm:text-sm text-stone-300 leading-relaxed max-w-2xl">
+          Message our operations desk directly on WhatsApp or call us anytime for multi-day Char Dham / hill itineraries, Tempo Travellers, or instant dispatch.
         </p>
       </div>
 
@@ -504,17 +850,17 @@ export const QuickWhatsAppConciergeCard: React.FC<QuickWhatsAppConciergeCardProp
         <a
           href={whatsappUrl}
           onClick={(e) => triggerWhatsAppDeepLink(e, prefilledMessage)}
-          className="min-h-[46px] px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap shadow-xs"
+          className="min-h-[48px] px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap"
         >
           <MessageSquare className="w-4 h-4 shrink-0" />
-          <span>WhatsApp Book</span>
+          <span>WhatsApp Desk</span>
         </a>
         <a
           href={SAFAR_CONTACT_INFO.telHref}
-          className="min-h-[46px] px-4 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-900 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition whitespace-nowrap"
+          className="min-h-[48px] px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition whitespace-nowrap"
         >
-          <Phone className="w-4 h-4 text-amber-600 shrink-0" />
-          <span>Call 24×7</span>
+          <Phone className="w-4 h-4 text-amber-300 shrink-0" />
+          <span className="font-mono tabular-nums">{SAFAR_CONTACT_INFO.phoneDisplay}</span>
         </a>
       </div>
     </section>
@@ -536,51 +882,47 @@ export const HomeRoutesAndPartnerHub: React.FC<HomeRoutesAndPartnerHubProps> = (
   onOpenRides,
   onOpenHelp
 }) => {
-  const topRoutes = POPULAR_ROUTES.slice(0, 6);
+  const topRoutes = POPULAR_ROUTES.slice(0, 8);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Top Popular Fixed-Fare Corridors */}
-      <section className="space-y-3" aria-label="Popular one-way routes">
+      <section className="space-y-4" aria-label="Popular one-way fixed-fare routes">
         <div className="flex items-end justify-between gap-2 px-0.5">
           <div>
-            <h2 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
-              Popular One-Way Routes
+            <h2 className="font-display text-xl sm:text-2xl font-semibold text-slate-950 tracking-tight">
+              Fixed-Fare One-Way Corridors
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Zero return fare · Verified AC highway cabs
+            <p className="text-xs sm:text-sm text-slate-600 mt-1">
+              Zero return charges across Bihar, Jharkhand, Delhi NCR, UP &amp; Rajasthan
             </p>
           </div>
           <button
             type="button"
             onClick={onViewAllRoutes}
-            className="text-xs font-bold text-amber-700 hover:text-amber-800 whitespace-nowrap shrink-0 flex items-center gap-1 py-1 cursor-pointer"
+            className="text-xs sm:text-sm font-bold text-amber-800 hover:text-amber-950 whitespace-nowrap shrink-0 flex items-center gap-1 py-1 cursor-pointer"
           >
             <span>All Routes</span>
-            <ChevronRight className="w-3.5 h-3.5" />
+            <ChevronRight className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="bg-white border border-slate-200/85 rounded-3xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
+        <div className="bg-white border border-stone-200/90 rounded-3xl overflow-hidden grid grid-cols-1 md:grid-cols-2 md:divide-x divide-stone-100">
           {topRoutes.map((route, idx) => (
-            <motion.button
+            <button
               key={`${route.from}-${route.to}-${idx}`}
               type="button"
-              initial={{ opacity: 0, x: -10 }}
-              whileInView={{ opacity: 1, x: 0 }}
-              viewport={{ once: true, amount: 0.1 }}
-              transition={{ duration: 0.35, delay: idx * 0.04, ease: EDITORIAL_EASE }}
               onClick={() => onSelectRoute(route)}
-              className="group w-full min-h-[64px] px-4 py-3.5 hover:bg-amber-50/40 active:bg-amber-50/70 transition-colors flex items-center justify-between gap-3 text-left cursor-pointer"
+              className="group w-full min-h-[68px] px-4 sm:px-5 py-3.5 border-b border-stone-100 hover:bg-amber-50/40 active:bg-amber-50/70 transition-colors flex items-center justify-between gap-3 text-left cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-slate-100 group-hover:bg-amber-100 text-slate-700 flex items-center justify-center shrink-0 transition-colors">
-                  <MapPin className="w-4 h-4 text-amber-600" />
+                <div className="w-9 h-9 rounded-xl bg-stone-100 group-hover:bg-amber-100 text-slate-700 flex items-center justify-center shrink-0 transition-colors">
+                  <MapPin className="w-4 h-4 text-amber-700" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
+                  <div className="text-sm font-bold text-slate-950 truncate flex items-center gap-1.5">
                     <span>{route.from}</span>
-                    <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-amber-600 group-hover:translate-x-0.5 transition-transform shrink-0" />
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-amber-700 group-hover:translate-x-0.5 transition-transform shrink-0" />
                     <span>{route.to}</span>
                   </div>
                   <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
@@ -602,44 +944,28 @@ export const HomeRoutesAndPartnerHub: React.FC<HomeRoutesAndPartnerHubProps> = (
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-amber-700 group-hover:translate-x-0.5 transition-transform shrink-0" />
               </div>
-            </motion.button>
+            </button>
           ))}
         </div>
       </section>
 
-      {/* Assurance Strip */}
-      <div className="bg-white border border-slate-200/85 rounded-2xl py-4 px-3 sm:px-6 shadow-2xs grid grid-cols-3 gap-2 text-center divide-x divide-slate-100">
-        <div className="px-1">
-          <div className="text-xs sm:text-sm font-extrabold text-slate-950">Zero Return</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">One-way billing</div>
-        </div>
-        <div className="px-1">
-          <div className="text-xs sm:text-sm font-extrabold text-amber-700">20% Advance</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">Instant lock</div>
-        </div>
-        <div className="px-1">
-          <div className="text-xs sm:text-sm font-extrabold text-slate-950">Free Cancel</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">Up to 6 hrs prior</div>
-        </div>
-      </div>
-
       {/* Vendor / Driver Partner & Customer Portal Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <button
           type="button"
           onClick={onOpenDriverPartner}
-          className="bg-white border border-slate-200/85 hover:border-amber-400 rounded-2xl p-4 text-left flex items-center justify-between gap-3 transition cursor-pointer shadow-2xs"
+          className="bg-white border border-stone-200/90 hover:border-amber-400 rounded-2xl p-4 sm:p-5 text-left flex items-center justify-between gap-3 transition cursor-pointer"
         >
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
               <Users className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-extrabold text-slate-900 truncate">
-                Driver &amp; Vendor Partner
+              <div className="text-sm font-extrabold text-slate-950 truncate">
+                Attach Commercial Cab (Driver / Vendor)
               </div>
               <div className="text-xs text-slate-500 mt-0.5 truncate">
-                Attach commercial cab · Daily intercity duties
+                Daily verified intercity duties across North &amp; East India
               </div>
             </div>
           </div>
@@ -649,18 +975,18 @@ export const HomeRoutesAndPartnerHub: React.FC<HomeRoutesAndPartnerHubProps> = (
         <button
           type="button"
           onClick={onOpenRides}
-          className="bg-white border border-slate-200/85 hover:border-amber-400 rounded-2xl p-4 text-left flex items-center justify-between gap-3 transition cursor-pointer shadow-2xs"
+          className="bg-white border border-stone-200/90 hover:border-amber-400 rounded-2xl p-4 sm:p-5 text-left flex items-center justify-between gap-3 transition cursor-pointer"
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center shrink-0">
-              <Calendar className="w-5 h-5 text-amber-600" />
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-stone-100 text-slate-800 flex items-center justify-center shrink-0">
+              <Calendar className="w-5 h-5 text-amber-700" />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-extrabold text-slate-900 truncate">
-                My Rides &amp; GST Bills
+              <div className="text-sm font-extrabold text-slate-950 truncate">
+                My Rides &amp; GST Tax Invoices
               </div>
               <div className="text-xs text-slate-500 mt-0.5 truncate">
-                Track active duties &amp; download tax invoices
+                Track active chauffeur duty &amp; download official receipts
               </div>
             </div>
           </div>
@@ -668,16 +994,16 @@ export const HomeRoutesAndPartnerHub: React.FC<HomeRoutesAndPartnerHubProps> = (
         </button>
       </div>
 
-      {/* Compact Help & Trust Footer Note for Mobile Home */}
+      {/* Compact Help & Trust Footer Note */}
       <button
         type="button"
         onClick={onOpenHelp}
-        className="w-full bg-slate-100/90 hover:bg-slate-200/70 border border-slate-200/80 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-left transition cursor-pointer"
+        className="w-full bg-stone-100/90 hover:bg-stone-200/70 border border-stone-200/90 rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3 text-left transition cursor-pointer"
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
           <span className="text-xs font-semibold text-slate-700 truncate">
-            All India Permit Cabs · GST Verified · 24×7 Support &amp; Policies
+            All India Tourist Permit Cabs · GST Registered · 24×7 Support, Cancellation &amp; Refund Policies
           </span>
         </div>
         <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />

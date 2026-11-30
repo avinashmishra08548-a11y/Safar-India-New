@@ -47,9 +47,12 @@ import { CabSelector } from './components/CabSelector';
 import { Footer } from './components/Footer';
 import {
   ActiveRideDutyBanner,
+  CuratedDestinationsShowcase,
   HomeFleetPreviewStrip,
   HomeRoutesAndPartnerHub,
   HomeTopContextBar,
+  HomeTravelerTrustStrip,
+  HowSafarWorksAndGuarantee,
   QuickWhatsAppConciergeCard
 } from './components/MobileHomeSections';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
@@ -1434,7 +1437,7 @@ export default function App() {
             />
           </div>
         ) : (
-          /* DEDICATED VIEW 5: MOBILE-FIRST HOME & CAB BOOKING DASHBOARD */
+          /* DEDICATED VIEW 5: FLAGSHIP HOME & CAB BOOKING EXPERIENCE */
           <motion.div
             key="tab-booking"
             initial={{ opacity: 0, y: 8 }}
@@ -1442,9 +1445,9 @@ export default function App() {
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.25, ease: EDITORIAL_EASE }}
             id="booking-section-top"
-            className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-5 outline-hidden"
+            className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-7 space-y-7 sm:space-y-10 outline-hidden"
           >
-            {/* 0. Animated Highway Mobility Spotlight Banner */}
+            {/* 1. Editorial Photographic Indian Highway Hero */}
             <HighwaySpotlightHero
               onFocusBooking={() => {
                 document.getElementById('safar-booking-card-anchor')?.scrollIntoView({
@@ -1455,36 +1458,37 @@ export default function App() {
               onSelectRoute={handlePopularRouteClick}
             />
 
-            {/* 1. User / Quick Account & Partner Strip */}
-            <HomeTopContextBar
-              currentUser={currentUser}
-              activeTripsCount={activeUserBookings.length}
-              onOpenLogin={() => {
-                setAuthPrompt('Login with your 10-digit mobile number for instant booking, saved rides & GST invoices.');
-                setIsAuthModalOpen(true);
-              }}
-              onOpenProfile={() => setIsCustomerProfileOpen(true)}
-              onOpenRides={() => handleSwitchTab('rides', 'rides-section-top')}
-              onOpenDriverPartner={() => setIsDriverPartnerOpen(true)}
-            />
-
-            {/* 2. Live Active Ride / Duty Banner (shown when logged-in user has an upcoming/confirmed ride) */}
-            {primaryActiveBooking && (
-              <ActiveRideDutyBanner
-                booking={primaryActiveBooking}
-                onTrackLive={(booking) =>
-                  setMapModalState({
-                    isOpen: true,
-                    mode: 'live_tracking',
-                    trackingBooking: booking
-                  })
-                }
-                onViewReceipt={(booking) => setActiveVoucherBooking(booking)}
-                onViewAllRides={() => handleSwitchTab('rides', 'rides-section-top')}
+            {/* 2. Quick Account & Active Ride Strip */}
+            <div className="space-y-4">
+              <HomeTopContextBar
+                currentUser={currentUser}
+                activeTripsCount={activeUserBookings.length}
+                onOpenLogin={() => {
+                  setAuthPrompt('Login with your 10-digit mobile number for instant booking, saved rides & GST invoices.');
+                  setIsAuthModalOpen(true);
+                }}
+                onOpenProfile={() => setIsCustomerProfileOpen(true)}
+                onOpenRides={() => handleSwitchTab('rides', 'rides-section-top')}
+                onOpenDriverPartner={() => setIsDriverPartnerOpen(true)}
               />
-            )}
 
-            {/* 3. Main Interactive Cab Booking Card (Unified Trip Selector + Spacious Inputs) */}
+              {primaryActiveBooking && (
+                <ActiveRideDutyBanner
+                  booking={primaryActiveBooking}
+                  onTrackLive={(booking) =>
+                    setMapModalState({
+                      isOpen: true,
+                      mode: 'live_tracking',
+                      trackingBooking: booking
+                    })
+                  }
+                  onViewReceipt={(booking) => setActiveVoucherBooking(booking)}
+                  onViewAllRides={() => handleSwitchTab('rides', 'rides-section-top')}
+                />
+              )}
+            </div>
+
+            {/* 3. Main Interactive Cab Booking Engine */}
             <div id="safar-booking-card-anchor">
               <BookingEngine
                 tripType={tripType}
@@ -1542,7 +1546,7 @@ export default function App() {
               />
             </div>
 
-            {/* 5. Instant Live Fleet Fares Strip (Horizontal swipe on mobile, 4-col on desktop) */}
+            {/* 4. Verified Commercial Fleet & Instant Live Fares */}
             <HomeFleetPreviewStrip
               tripType={tripType}
               pickupCity={pickupCity}
@@ -1558,52 +1562,45 @@ export default function App() {
               onExploreAllCabs={handleOpenAvailableCabs}
             />
 
-            {/* 6. 1-Tap Quick WhatsApp Booking & 24x7 Call Desk */}
+            {/* 5. Photorealistic Popular Highway Getaways (1-Tap Fill) */}
             <RevealSection>
-              <QuickWhatsAppConciergeCard
-                tripType={tripType}
-                pickupCity={pickupCity}
-                dropCity={effectiveDropCity}
-                pickupDate={pickupDate}
-                pickupTime={pickupTime}
+              <CuratedDestinationsShowcase
+                onSelectDestination={handlePopularRouteClick}
+                onViewAllRoutes={() => handleSwitchTab('routes', 'routes-section-top')}
               />
             </RevealSection>
 
-            {/* 7. SafarIndiaCabs Brand Visual Banner */}
-            <RevealSection delay={0.05}>
-              <div className="safar-card-lift relative rounded-3xl overflow-hidden border border-slate-200/85 shadow-2xs bg-[#081C44]">
-                <img
-                  src="/assets/aistudio/hero-banner-800.webp"
-                  srcSet="/assets/aistudio/hero-banner-480.webp 480w, /assets/aistudio/hero-banner-800.webp 800w"
-                  sizes="(max-width: 768px) 94vw, 860px"
-                  width={800}
-                  height={450}
-                  referrerPolicy="no-referrer"
-                  fetchPriority="high"
-                  loading="eager"
-                  decoding="async"
-                  onError={(e) => {
-                    const img = e.currentTarget;
-                    if (!img.dataset.fallbackApplied) {
-                      img.dataset.fallbackApplied = '1';
-                      img.srcset = '';
-                      img.src = 'https://safarindiacabs.com/assets/aistudio/hero-banner-800.webp';
-                    }
-                  }}
-                  alt="Safar India Cabs — Your Journey, Our Priority"
-                  className="w-full h-auto aspect-[16/9] object-cover block"
-                />
-              </div>
+            {/* 6. Transparent Booking Process (01/02/03) & Fare Inclusions Promise */}
+            <RevealSection delay={0.04}>
+              <HowSafarWorksAndGuarantee />
             </RevealSection>
 
-            {/* 8. Popular Fixed-Fare Corridors, Assurance Strip & Driver/Vendor Partner Hub */}
-            <RevealSection delay={0.08}>
+            {/* 7. Popular Fixed-Fare Corridors & Driver / Customer Portals */}
+            <RevealSection delay={0.06}>
               <HomeRoutesAndPartnerHub
                 onSelectRoute={handlePopularRouteClick}
                 onViewAllRoutes={() => handleSwitchTab('routes', 'routes-section-top')}
                 onOpenDriverPartner={() => setIsDriverPartnerOpen(true)}
                 onOpenRides={() => handleSwitchTab('rides', 'rides-section-top')}
                 onOpenHelp={() => handleSwitchTab('help', 'customer-support-top')}
+              />
+            </RevealSection>
+
+            {/* 8. Live Verified Passenger Feedback Preview */}
+            <RevealSection delay={0.06}>
+              <HomeTravelerTrustStrip
+                onOpenReviews={() => setIsReviewsModalOpen(true)}
+              />
+            </RevealSection>
+
+            {/* 9. 24x7 Human Dispatch Desk & WhatsApp Concierge */}
+            <RevealSection delay={0.06}>
+              <QuickWhatsAppConciergeCard
+                tripType={tripType}
+                pickupCity={pickupCity}
+                dropCity={effectiveDropCity}
+                pickupDate={pickupDate}
+                pickupTime={pickupTime}
               />
             </RevealSection>
           </motion.div>

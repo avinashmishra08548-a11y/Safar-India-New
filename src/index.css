@@ -9,6 +9,11 @@
   }
 }
 
+.font-display {
+  font-family: 'Fraunces', Georgia, 'Times New Roman', serif;
+  font-optical-sizing: auto;
+}
+
 /* Smooth, lag-free layout for Mobile, Tablet, Desktop & Android WebView */
 *,
 *::before,
@@ -28,7 +33,7 @@ body {
   touch-action: manipulation;
   margin: 0 !important;
   padding: 0 !important;
-  background-color: #F4F6FA;
+  background-color: #F8F7F4;
   color: #0F172A;
 }
 
