@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, useScroll, useSpring } from 'motion/react';
-import { ArrowRight, MapPin, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowRight, MapPin, ShieldCheck } from 'lucide-react';
 import { POPULAR_ROUTES, PopularRouteDeal } from '../data/indianCities';
 import { formatINR } from '../utils/fareCalculator';
 
@@ -130,17 +130,16 @@ export const HighwaySpotlightHero: React.FC<HighwaySpotlightHeroProps> = ({
       </svg>
 
       {/* Main Content */}
-      <div className="relative z-10 px-5 pt-5 pb-4 sm:px-7 sm:pt-7 sm:pb-5">
+      <div className="relative z-10 px-5 pt-5 pb-4 sm:px-7 sm:pt-6 sm:pb-5">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="max-w-xl space-y-2.5">
+          <div className="max-w-xl space-y-2">
             <motion.div
               initial={{ opacity: 0, x: -10 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.45, delay: 0.08, ease: EDITORIAL_EASE }}
-              className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.14em] text-amber-400"
+              className="text-xs font-semibold text-amber-400"
             >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>North India Intercity Highway Fleet</span>
+              North India Intercity Highway Fleet
             </motion.div>
 
             <motion.h1
@@ -161,8 +160,7 @@ export const HighwaySpotlightHero: React.FC<HighwaySpotlightHeroProps> = ({
               transition={{ duration: 0.5, delay: 0.2, ease: EDITORIAL_EASE }}
               className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-lg"
             >
-              Verified commercial chauffeurs, instant GST bills, and transparent highway fares across
-              150+ cities. Lock your cab with just 20% advance.
+              Verified commercial chauffeurs, instant GST bills, and transparent fares across 150+ cities.
             </motion.p>
           </div>
 

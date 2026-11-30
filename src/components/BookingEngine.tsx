@@ -220,9 +220,16 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
   routeSummary,
   routeProvider
 }) => {
-  const [activeMainCategory, setActiveMainCategory] = useState<'outstation' | 'local' | 'airport'>(
-    tripType === 'local' ? 'local' : tripType === 'airport' ? 'airport' : 'outstation'
-  );
+  const [showStopSuggestions, setShowStopSuggestions] = useState(false);
+
+  const primaryMode: 'oneway' | 'roundtrip' | 'local' | 'airport' =
+    tripType === 'local'
+      ? 'local'
+      : tripType === 'airport'
+      ? 'airport'
+      : tripType === 'roundtrip' || tripType === 'multiday' || tripType === 'custom'
+      ? 'roundtrip'
+      : 'oneway';
 
   const [pickupPredictions, setPickupPredictions] = useState<GooglePlacePrediction[]>([]);
   const [dropPredictions, setDropPredictions] = useState<GooglePlacePrediction[]>([]);
@@ -288,15 +295,17 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
     }
   }, [countdown]);
 
-  const handleSelectCategory = (cat: 'outstation' | 'local' | 'airport') => {
-    setActiveMainCategory(cat);
-    if (cat === 'outstation') {
-      if (tripType !== 'oneway' && tripType !== 'roundtrip' && tripType !== 'multiday' && tripType !== 'custom') {
-        setTripType('oneway');
+  const handleSelectPrimaryMode = (mode: 'oneway' | 'roundtrip' | 'local' | 'airport') => {
+    if (mode === 'oneway') {
+      setTripType('oneway');
+    } else if (mode === 'roundtrip') {
+      setTripType('roundtrip');
+      if (pickupDate && (!returnDate || returnDate < pickupDate)) {
+        setReturnDate(pickupDate);
       }
-    } else if (cat === 'local') {
+    } else if (mode === 'local') {
       setTripType('local');
-    } else if (cat === 'airport') {
+    } else if (mode === 'airport') {
       setTripType('airport');
     }
   };
@@ -881,67 +890,46 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
   };
 
   return (
-    <div className="bg-white rounded-3xl shadow-sm border border-slate-200/90 px-5 sm:px-8 py-6 sm:py-8 space-y-5 relative z-20">
+    <div className="bg-white rounded-3xl shadow-sm border border-slate-200/90 p-5 sm:p-8 space-y-6 relative z-20">
       
-      {/* Primary Category Tabs */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-3 bg-slate-100 p-1.5 rounded-2xl">
-        <button
-          type="button"
-          onClick={() => handleSelectCategory('outstation')}
-          className={`flex items-center justify-center gap-2 py-3 px-3 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
-            activeMainCategory === 'outstation'
-              ? 'bg-slate-900 text-amber-400 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Navigation className="w-4 h-4 shrink-0" />
-          <span>Outstation</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleSelectCategory('local')}
-          className={`flex items-center justify-center gap-2 py-3 px-3 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
-            activeMainCategory === 'local'
-              ? 'bg-slate-900 text-amber-400 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Car className="w-4 h-4 shrink-0" />
-          <span>Local Rental</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleSelectCategory('airport')}
-          className={`flex items-center justify-center gap-2 py-3 px-3 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
-            activeMainCategory === 'airport'
-              ? 'bg-slate-900 text-amber-400 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Plane className="w-4 h-4 shrink-0" />
-          <span>Airport</span>
-        </button>
-      </div>
-
-      {/* Sub-selection for Outstation (One-Way, Round Trip, Multi-Day, Custom) */}
-      {activeMainCategory === 'outstation' && (
-        <div className="flex items-center justify-between flex-wrap gap-2.5 pt-1">
-          <div className="flex items-center flex-wrap gap-2">
+      {/* Unified 4-Tab Trip Selector (Single Clean Row, Zero Clutter) */}
+      <div
+        role="tablist"
+        aria-label="Trip type"
+        className="grid grid-cols-4 gap-1.5 bg-slate-100/95 p-1.5 rounded-2xl"
+      >
+        {[
+          { id: 'oneway' as const, label: 'One-Way', icon: Navigation },
+          { id: 'roundtrip' as const, label: 'Round Trip', icon: ArrowRightLeft },
+          { id: 'local' as const, label: 'Local', icon: Car },
+          { id: 'airport' as const, label: 'Airport', icon: Plane }
+        ].map((tab) => {
+          const IconComp = tab.icon;
+          const isActive = primaryMode === tab.id;
+          return (
             <button
+              key={tab.id}
               type="button"
-              onClick={() => setTripType('oneway')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold text-xs transition cursor-pointer border ${
-                tripType === 'oneway'
-                  ? 'bg-amber-50 text-amber-900 border-amber-400'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => handleSelectPrimaryMode(tab.id)}
+              className={`min-h-[48px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 px-1.5 sm:px-3 rounded-xl font-bold text-[11px] sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+                isActive
+                  ? 'bg-slate-950 text-amber-400 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
               }`}
             >
-              <span className={`w-2 h-2 rounded-full ${tripType === 'oneway' ? 'bg-amber-500' : 'bg-slate-300'}`} />
-              One Way
+              <IconComp className="w-4 h-4 shrink-0" />
+              <span>{tab.label}</span>
             </button>
+          );
+        })}
+      </div>
 
+      {/* Contextual Secondary Options — Shown Only When Relevant, Clean Single Line */}
+      {primaryMode === 'roundtrip' && (
+        <div className="flex items-center justify-between gap-3 pt-0.5">
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-100/80 rounded-xl">
             <button
               type="button"
               onClick={() => {
@@ -950,16 +938,14 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                   setReturnDate(pickupDate);
                 }
               }}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold text-xs transition cursor-pointer border ${
-                tripType === 'roundtrip'
-                  ? 'bg-amber-50 text-amber-900 border-amber-400'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                tripType === 'roundtrip' || tripType === 'custom'
+                  ? 'bg-white text-slate-950 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span className={`w-2 h-2 rounded-full ${tripType === 'roundtrip' ? 'bg-amber-500' : 'bg-slate-300'}`} />
-              Round Trip
+              Standard Return
             </button>
-
             <button
               type="button"
               onClick={() => {
@@ -974,117 +960,101 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                   }
                 }
               }}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold text-xs transition cursor-pointer border ${
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                 tripType === 'multiday'
-                  ? 'bg-amber-50 text-amber-900 border-amber-400'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  ? 'bg-white text-slate-950 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span className={`w-2 h-2 rounded-full ${tripType === 'multiday' ? 'bg-amber-500' : 'bg-slate-300'}`} />
               Multi-Day Tour
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTripType('custom')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold text-xs transition cursor-pointer border ${
-                tripType === 'custom'
-                  ? 'bg-amber-50 text-amber-900 border-amber-400'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <span className={`w-2 h-2 rounded-full ${tripType === 'custom' ? 'bg-amber-500' : 'bg-slate-300'}`} />
-              Custom / Multi-Stop
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleAddRoundTripStop}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-extrabold transition cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5 text-amber-700" />
-            Add City / Stop
-          </button>
+          <span className="text-xs text-slate-500 font-medium hidden sm:inline">
+            Includes return &amp; sightseeing flexibility
+          </span>
         </div>
       )}
 
-      {/* Sub-selection for Airport */}
-      {activeMainCategory === 'airport' && (
-        <div className="flex items-center gap-3 pt-1">
-          <button
-            type="button"
-            onClick={() => setAirportMode('pickup')}
-            className={`px-4 py-2 rounded-xl font-bold text-xs transition cursor-pointer border ${
-              airportMode === 'pickup'
-                ? 'bg-amber-50 text-amber-900 border-amber-400'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            Pickup from Airport
-          </button>
+      {primaryMode === 'airport' && (
+        <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100/80 rounded-xl max-w-sm">
           <button
             type="button"
             onClick={() => setAirportMode('drop')}
-            className={`px-4 py-2 rounded-xl font-bold text-xs transition cursor-pointer border ${
+            className={`min-h-[40px] px-3 py-2 rounded-lg font-bold text-xs transition cursor-pointer whitespace-nowrap ${
               airportMode === 'drop'
-                ? 'bg-amber-50 text-amber-900 border-amber-400'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                ? 'bg-white text-slate-950 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             Drop to Airport
           </button>
+          <button
+            type="button"
+            onClick={() => setAirportMode('pickup')}
+            className={`min-h-[40px] px-3 py-2 rounded-lg font-bold text-xs transition cursor-pointer whitespace-nowrap ${
+              airportMode === 'pickup'
+                ? 'bg-white text-slate-950 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Pickup from Airport
+          </button>
         </div>
       )}
 
-      {/* Form Fields */}
-      <div className="py-2 space-y-4 sm:space-y-5">
+      {/* Spacious Form Fields */}
+      <div className="space-y-5">
         
         {/* Row 1: From & To Locations */}
-        <div className="grid grid-cols-1 sm:grid-cols-11 gap-4 items-center">
+        <div className="grid grid-cols-1 sm:grid-cols-11 gap-4 sm:gap-3 items-start sm:items-end">
           
           {/* FROM / PICKUP */}
           <div
             ref={pickupRef}
             className={`${tripType === 'local' ? 'sm:col-span-6' : 'sm:col-span-5'} relative`}
           >
-            <div className="flex items-center justify-between gap-1.5 mb-2">
+            <div className="flex items-center justify-between gap-2 mb-2">
               <label
                 htmlFor={
                   tripType === 'airport' && airportMode === 'pickup'
                     ? 'booking-pickup-airport-select'
                     : 'booking-pickup-city-input'
                 }
-                className="block text-[11px] font-bold uppercase tracking-wider text-slate-600"
+                className="block text-xs font-bold text-slate-700"
               >
-                {tripType === 'airport' && airportMode === 'pickup' ? 'Airport Terminal' : 'From (Pickup City)'}
+                {tripType === 'airport' && airportMode === 'pickup'
+                  ? 'Airport Terminal'
+                  : tripType === 'local'
+                  ? 'City for Local Rental'
+                  : 'Pickup City'}
               </label>
 
               {!(tripType === 'airport' && airportMode === 'pickup') && (
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-3">
                   <button
                     type="button"
                     onClick={handleUseCurrentGpsForPickup}
                     disabled={isDetectingGps}
-                    title="Detect Current GPS Location & Reverse Geocode"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold transition cursor-pointer"
+                    title="Use Current GPS Location"
+                    className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800 transition cursor-pointer whitespace-nowrap"
                   >
                     {isDetectingGps ? (
-                      <Loader2 className="w-2.5 h-2.5 animate-spin text-emerald-600" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <LocateFixed className="w-2.5 h-2.5 text-emerald-600" />
+                      <LocateFixed className="w-3.5 h-3.5" />
                     )}
-                    <span>GPS</span>
+                    <span>Use GPS</span>
                   </button>
                   {onOpenRouteMap && (
                     <button
                       type="button"
                       onClick={() => onOpenRouteMap('pin_pickup')}
-                      title="Select Pickup Location on Map Pin"
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-slate-950 border border-slate-200 text-[10px] font-extrabold transition cursor-pointer"
+                      title="Pick Pickup Location on Map"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-amber-700 transition cursor-pointer whitespace-nowrap"
                     >
-                      <MapIcon className="w-2.5 h-2.5 text-amber-600" />
-                      <span>Map Pin</span>
+                      <MapIcon className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Map</span>
                     </button>
                   )}
                 </div>
@@ -1102,7 +1072,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                     const found = MAJOR_AIRPORTS.find((a) => a.name === e.target.value);
                     if (found) setPickupCity(found.city);
                   }}
-                  className="w-full bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-xl px-3.5 py-3 text-slate-900 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white appearance-none"
+                  className="w-full min-h-[54px] bg-slate-50/90 border border-slate-200 hover:border-slate-300 rounded-2xl px-4 py-3.5 text-slate-900 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white appearance-none transition"
                 >
                   {MAJOR_AIRPORTS.map((air) => (
                     <option key={air.code} value={air.name}>
@@ -1110,11 +1080,11 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ChevronDown className="w-4 h-4 text-slate-500 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
             ) : (
               <div className="relative">
-                <MapPin className="w-4 h-4 text-amber-600 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <MapPin className="w-4 h-4 text-emerald-600 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="booking-pickup-city-input"
                   aria-label="Pickup city or location"
@@ -1126,8 +1096,8 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                     if (setPickupCoords) setPickupCoords(null);
                     setShowPickupDropdown(val.trim().length >= 1);
                   }}
-                  placeholder="Enter pickup city"
-                  className="w-full min-h-[50px] bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-xl pl-10 pr-8 py-3.5 text-slate-900 font-semibold text-sm placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:bg-white transition"
+                  placeholder="Enter pickup city or address"
+                  className="w-full min-h-[54px] bg-slate-50/90 border border-slate-200 hover:border-slate-300 rounded-2xl pl-11 pr-10 py-3.5 text-slate-900 font-semibold text-sm placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-400/20 transition"
                 />
                 {pickupCity && (
                   <button
@@ -1139,9 +1109,9 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                       setShowPickupDropdown(false);
                       setPickupPredictions([]);
                     }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700 p-1 cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1.5 cursor-pointer"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-4 h-4" />
                   </button>
                 )}
               </div>
@@ -1153,17 +1123,17 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
               renderAutocompleteDropdown(pickupPredictions, isLoadingPickup, handleSelectPickup, pickupCity)}
           </div>
 
-          {/* Swap Button */}
+          {/* Swap Button — Compact & Balanced */}
           {tripType !== 'local' && (
-            <div className="sm:col-span-1 flex justify-center sm:pt-5">
+            <div className="sm:col-span-1 flex items-center justify-center -my-2 sm:my-0 sm:pb-1.5 z-10">
               <button
                 type="button"
                 onClick={handleSwapCities}
                 aria-label="Swap Pickup and Destination"
                 title="Swap Pickup & Destination"
-                className="w-9 h-9 rounded-full bg-slate-100 hover:bg-amber-400 text-slate-700 hover:text-slate-950 border border-slate-200 flex items-center justify-center transition cursor-pointer"
+                className="w-10 h-10 rounded-full bg-white hover:bg-amber-400 text-slate-700 hover:text-slate-950 border border-slate-200 shadow-2xs flex items-center justify-center transition active:scale-95 cursor-pointer"
               >
-                <ArrowRightLeft className="w-4 h-4" />
+                <ArrowRightLeft className="w-4 h-4 rotate-90 sm:rotate-0" />
               </button>
             </div>
           )}
@@ -1171,56 +1141,60 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
           {/* TO / DESTINATION OR LOCAL PACKAGE */}
           {tripType === 'local' ? (
             <div className="sm:col-span-5">
-              <label
-                htmlFor="booking-rental-package-select"
-                className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5"
-              >
-                Rental Package
+              <label className="block text-xs font-bold text-slate-700 mb-2">
+                Select Package
               </label>
-              <div className="relative">
-                <select
-                  id="booking-rental-package-select"
-                  aria-label="Rental Package"
-                  value={localPackageId}
-                  onChange={(e) => setLocalPackageId(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-xl px-3.5 py-3 text-slate-900 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white appearance-none"
-                >
-                  {LOCAL_RENTAL_PACKAGES.map((pkg) => (
-                    <option key={pkg.id} value={pkg.id}>
-                      {pkg.label} — {pkg.sub}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="grid grid-cols-3 gap-2">
+                {LOCAL_RENTAL_PACKAGES.map((pkg) => {
+                  const isSelected = localPackageId === pkg.id;
+                  const [hrsPart, kmPart] = pkg.label.split(' / ');
+                  return (
+                    <button
+                      key={pkg.id}
+                      type="button"
+                      onClick={() => setLocalPackageId(pkg.id)}
+                      className={`min-h-[54px] px-2.5 py-2 rounded-2xl border text-center transition cursor-pointer flex flex-col items-center justify-center ${
+                        isSelected
+                          ? 'bg-slate-950 text-amber-400 border-slate-950 shadow-sm'
+                          : 'bg-slate-50/90 text-slate-800 border-slate-200 hover:border-amber-400 hover:bg-white'
+                      }`}
+                    >
+                      <span className="text-xs font-extrabold whitespace-nowrap">{hrsPart.replace('Hours', 'Hrs')}</span>
+                      <span className={`text-[11px] font-semibold mt-0.5 whitespace-nowrap ${isSelected ? 'text-slate-300' : 'text-slate-500'}`}>
+                        {kmPart}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ) : (
             <div ref={dropRef} className="sm:col-span-5 relative">
-              <div className="flex items-center justify-between gap-1.5 mb-2">
+              <div className="flex items-center justify-between gap-2 mb-2">
                 <label
                   htmlFor={
                     tripType === 'airport' && airportMode === 'drop'
                       ? 'booking-drop-airport-select'
                       : 'booking-drop-city-input'
                   }
-                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-600"
+                  className="block text-xs font-bold text-slate-700"
                 >
                   {tripType === 'airport' && airportMode === 'drop'
                     ? 'Destination Airport'
                     : tripType === 'roundtrip' && roundTripStops.length > 0
-                    ? 'Stop 1 (First Destination City)'
-                    : 'To (Destination City)'}
+                    ? 'First Destination City'
+                    : 'Drop City'}
                 </label>
 
                 {!(tripType === 'airport' && airportMode === 'drop') && onOpenRouteMap && (
                   <button
                     type="button"
                     onClick={() => onOpenRouteMap('pin_drop')}
-                    title="Select Destination Location on Map Pin"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-slate-950 border border-slate-200 text-[10px] font-extrabold transition cursor-pointer"
+                    title="Pick Drop Location on Map"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-amber-700 transition cursor-pointer whitespace-nowrap"
                   >
-                    <MapIcon className="w-2.5 h-2.5 text-emerald-600" />
-                    <span>Map Pin</span>
+                    <MapIcon className="w-3.5 h-3.5 text-rose-600" />
+                    <span>Map</span>
                   </button>
                 )}
               </div>
@@ -1236,7 +1210,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                       const found = MAJOR_AIRPORTS.find((a) => a.name === e.target.value);
                       if (found) setDropCity(found.city);
                     }}
-                    className="w-full bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-xl px-3.5 py-3 text-slate-900 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white appearance-none"
+                    className="w-full min-h-[54px] bg-slate-50/90 border border-slate-200 hover:border-slate-300 rounded-2xl px-4 py-3.5 text-slate-900 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white appearance-none transition"
                   >
                     {MAJOR_AIRPORTS.map((air) => (
                       <option key={air.code} value={air.name}>
@@ -1244,11 +1218,11 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                       </option>
                     ))}
                   </select>
-                  <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <ChevronDown className="w-4 h-4 text-slate-500 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               ) : (
                 <div className="relative">
-                  <MapPin className="w-4 h-4 text-emerald-600 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <MapPin className="w-4 h-4 text-rose-600 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="booking-drop-city-input"
                     aria-label="Destination city or location"
@@ -1260,8 +1234,8 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                       if (setDropCoords) setDropCoords(null);
                       setShowDropDropdown(val.trim().length >= 1);
                     }}
-                    placeholder="Enter drop city"
-                    className="w-full min-h-[50px] bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-xl pl-10 pr-8 py-3.5 text-slate-900 font-semibold text-sm placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:bg-white transition"
+                    placeholder="Enter drop city or address"
+                    className="w-full min-h-[54px] bg-slate-50/90 border border-slate-200 hover:border-slate-300 rounded-2xl pl-11 pr-10 py-3.5 text-slate-900 font-semibold text-sm placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-400/20 transition"
                   />
                   {dropCity && (
                     <button
@@ -1273,9 +1247,9 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                         setShowDropDropdown(false);
                         setDropPredictions([]);
                       }}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700 p-1 cursor-pointer"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1.5 cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-4 h-4" />
                     </button>
                   )}
                 </div>
@@ -1289,17 +1263,17 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
           )}
         </div>
 
-        {/* MULTI-CITY / EXTRA STOPS BUILDER FOR OUTSTATION TRIPS */}
-        {(tripType === 'roundtrip' || tripType === 'custom' || tripType === 'multiday' || (tripType === 'oneway' && roundTripStops.length > 0)) && (
-          <div ref={stopsContainerRef} className="space-y-3 pt-1">
+        {/* Clean, Unobtrusive Add-Stop Trigger & Active Stops List (Outstation Only) */}
+        {(primaryMode === 'oneway' || primaryMode === 'roundtrip') && (
+          <div ref={stopsContainerRef} className="space-y-3">
             {roundTripStops.map((stopValue, idx) => (
-              <div key={idx} className="relative flex items-center gap-2">
+              <div key={idx} className="relative flex items-end gap-2">
                 <div className="flex-1 relative">
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-amber-700 mb-1">
-                    Stop {idx + 1} (En-Route City / Sightseeing Waypoint)
+                  <label className="block text-xs font-bold text-amber-800 mb-1.5">
+                    Stop {idx + 1} (En-Route City)
                   </label>
                   <div className="relative">
-                    <MapPin className="w-4 h-4 text-amber-600 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <MapPin className="w-4 h-4 text-amber-600 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       value={stopValue || ''}
@@ -1308,8 +1282,8 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                         handleUpdateRoundTripStop(idx, val);
                         setActiveStopDropdownIndex(val.trim().length >= 1 ? idx : null);
                       }}
-                      placeholder={`Type stop city or landmark #${idx + 1} (e.g. Mathura, Agra)`}
-                      className="w-full bg-amber-50/40 border border-amber-300 hover:border-amber-400 rounded-xl pl-10 pr-8 py-2.5 text-slate-900 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white transition"
+                      placeholder={`Enter stop city #${idx + 1} (e.g. Mathura, Agra)`}
+                      className="w-full min-h-[48px] bg-amber-50/40 border border-amber-300 hover:border-amber-400 rounded-2xl pl-11 pr-10 py-3 text-slate-900 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white transition"
                     />
                     {stopValue && (
                       <button
@@ -1319,9 +1293,9 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                           setActiveStopDropdownIndex(null);
                           setStopPredictions([]);
                         }}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        <X className="w-4 h-4" />
                       </button>
                     )}
                   </div>
@@ -1342,53 +1316,59 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                 <button
                   type="button"
                   onClick={() => handleRemoveRoundTripStop(idx)}
-                  title="Remove this stop"
-                  className="mt-5 p-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition cursor-pointer shrink-0"
+                  title="Remove stop"
+                  aria-label={`Remove stop ${idx + 1}`}
+                  className="min-h-[48px] min-w-[48px] rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 flex items-center justify-center transition cursor-pointer shrink-0"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
               </div>
             ))}
 
-            {roundTripStops.length < 6 && (tripType === 'roundtrip' || tripType === 'custom' || tripType === 'multiday' || roundTripStops.length > 0) && (
-              <div className="bg-slate-50/90 border border-dashed border-slate-300 rounded-2xl p-3 space-y-2.5">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <span className="text-xs text-slate-700 font-semibold">
-                    Need en-route stops or multiple cities on your journey?
+            {roundTripStops.length < 6 && (
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleAddRoundTripStop}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 hover:text-amber-950 py-1 transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 text-amber-600" />
+                  <span>
+                    {roundTripStops.length === 0 ? 'Add an en-route city / stop (optional)' : 'Add another stop'}
                   </span>
+                </button>
+
+                {primaryMode === 'roundtrip' && (
                   <button
                     type="button"
-                    onClick={handleAddRoundTripStop}
-                    className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-900 bg-amber-200/80 hover:bg-amber-300 px-3 py-1.5 rounded-xl transition cursor-pointer"
+                    onClick={() => setShowStopSuggestions((prev) => !prev)}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 transition cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    + Add Another City / Location
+                    {showStopSuggestions ? 'Hide popular stops' : 'Popular stops'}
                   </button>
-                </div>
+                )}
+              </div>
+            )}
 
-                {/* Quick 1-Tap Popular Stop Chips */}
-                <div className="flex items-center flex-wrap gap-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
-                    Quick Add Stop:
-                  </span>
-                  {QUICK_ROUNDTRIP_STOPS.map((cityStr) => {
-                    const shortName = cityStr.split(',')[0];
-                    const alreadyAdded = roundTripStops.some((s) =>
-                      (s || '').toLowerCase().includes(shortName.toLowerCase())
-                    );
-                    if (alreadyAdded) return null;
-                    return (
-                      <button
-                        key={cityStr}
-                        type="button"
-                        onClick={() => handleQuickAddStopCity(cityStr)}
-                        className="text-[11px] font-semibold bg-white hover:bg-amber-50 text-slate-700 hover:text-amber-900 border border-slate-200 hover:border-amber-300 px-2.5 py-1 rounded-lg transition cursor-pointer"
-                      >
-                        + {shortName}
-                      </button>
-                    );
-                  })}
-                </div>
+            {showStopSuggestions && primaryMode === 'roundtrip' && roundTripStops.length < 6 && (
+              <div className="flex items-center flex-wrap gap-2 pt-1">
+                {QUICK_ROUNDTRIP_STOPS.slice(0, 8).map((cityStr) => {
+                  const shortName = cityStr.split(',')[0];
+                  const alreadyAdded = roundTripStops.some((s) =>
+                    (s || '').toLowerCase().includes(shortName.toLowerCase())
+                  );
+                  if (alreadyAdded) return null;
+                  return (
+                    <button
+                      key={cityStr}
+                      type="button"
+                      onClick={() => handleQuickAddStopCity(cityStr)}
+                      className="text-xs font-semibold bg-slate-50 hover:bg-amber-50 text-slate-700 hover:text-amber-900 border border-slate-200 hover:border-amber-300 px-3 py-1.5 rounded-xl transition cursor-pointer"
+                    >
+                      + {shortName}
+                    </button>
+                  );
+                })}
               </div>
             )}
 
@@ -1422,14 +1402,14 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
           <div>
             <label
               htmlFor="booking-pickup-date-input"
-              className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-2"
+              className="block text-xs font-bold text-slate-700 mb-2"
             >
               Pickup Date
             </label>
             <div className="relative">
-              <Calendar className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
+              <Calendar className="w-4 h-4 text-slate-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
               {!pickupDate && (
-                <span className="pointer-events-none absolute left-10 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
+                <span className="pointer-events-none absolute left-11 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
                   Select pickup date
                 </span>
               )}
@@ -1453,7 +1433,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                   if (routeError) setRouteError('');
                 }}
                 placeholder="Select pickup date"
-                className={`w-full min-h-[50px] bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-xl pl-10 pr-3 py-3.5 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white cursor-pointer ${
+                className={`w-full min-h-[54px] bg-slate-50/90 border border-slate-200 hover:border-slate-300 rounded-2xl pl-11 pr-3 py-3.5 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white cursor-pointer transition ${
                   pickupDate ? 'text-slate-900' : 'text-transparent focus:text-slate-900'
                 }`}
               />
@@ -1463,18 +1443,18 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
           {/* Return Date (Round Trip & Multi-Day) */}
           {(tripType === 'roundtrip' || tripType === 'multiday') && (
             <div>
-              <div className="flex items-center justify-between gap-1 mb-1.5">
+              <div className="flex items-center justify-between gap-1 mb-2">
                 <label
                   htmlFor="booking-return-date-input"
-                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-600"
+                  className="block text-xs font-bold text-slate-700"
                 >
-                  Return Date ({tripDays === 1 ? 'Same Day · 1 Day' : `${tripDays} Days`})
+                  Return Date ({tripDays === 1 ? 'Same Day' : `${tripDays} Days`})
                 </label>
               </div>
               <div className="relative">
-                <Calendar className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
+                <Calendar className="w-4 h-4 text-slate-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
                 {!returnDate && (
-                  <span className="pointer-events-none absolute left-10 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
+                  <span className="pointer-events-none absolute left-11 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
                     Same day or return date
                   </span>
                 )}
@@ -1494,7 +1474,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                     if (routeError) setRouteError('');
                   }}
                   placeholder="Select return date"
-                  className={`w-full bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-xl pl-10 pr-3 py-3 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white cursor-pointer ${
+                  className={`w-full min-h-[54px] bg-slate-50/90 border border-slate-200 hover:border-slate-300 rounded-2xl pl-11 pr-3 py-3.5 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white cursor-pointer transition ${
                     returnDate ? 'text-slate-900' : 'text-transparent focus:text-slate-900'
                   }`}
                 />
@@ -1542,12 +1522,12 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
             <div>
               <label
                 htmlFor="booking-pickup-time-select"
-                className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-2"
+                className="block text-xs font-bold text-slate-700 mb-2"
               >
                 Pickup Time
               </label>
               <div className="relative">
-                <Clock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Clock className="w-4 h-4 text-slate-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <select
                   id="booking-pickup-time-select"
                   aria-label="Pickup Time"
@@ -1556,12 +1536,12 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                     setPickupTime(e.target.value);
                     if (routeError) setRouteError('');
                   }}
-                  className={`w-full min-h-[50px] bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-xl pl-10 pr-8 py-3.5 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white appearance-none ${
+                  className={`w-full min-h-[54px] bg-slate-50/90 border border-slate-200 hover:border-slate-300 rounded-2xl pl-11 pr-9 py-3.5 font-semibold text-sm focus:outline-none focus:border-amber-500 focus:bg-white appearance-none transition ${
                     pickupTime ? 'text-slate-900' : 'text-slate-400'
                   }`}
                 >
                   <option value="">
-                    {isPickupToday ? 'Select upcoming pickup time (Today)' : 'Select pickup time'}
+                    {isPickupToday ? 'Select upcoming time (Today)' : 'Select pickup time'}
                   </option>
                   {availableTimeSlots.map((slot) => (
                     <option key={slot} value={slot} className="text-slate-900">
@@ -1569,24 +1549,24 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
             </div>
 
-            {tripType !== 'local' && setWaitingMinutes && (
+            {(tripType === 'roundtrip' || tripType === 'multiday' || tripType === 'custom') && setWaitingMinutes && (
               <div>
                 <label
                   htmlFor="booking-waiting-select"
-                  className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1"
+                  className="block text-xs font-medium text-slate-500 mb-1"
                 >
-                  Expected Waiting (45m Free Grace)
+                  Expected Waiting (45 mins free)
                 </label>
                 <select
                   id="booking-waiting-select"
                   aria-label="Expected Waiting Time"
                   value={waitingMinutes}
                   onChange={(e) => setWaitingMinutes(Number(e.target.value) || 0)}
-                  className="w-full bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-amber-500 focus:bg-white"
+                  className="w-full min-h-[44px] bg-slate-50/90 border border-slate-200 hover:border-slate-300 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-amber-500 focus:bg-white transition"
                 >
                   <option value={0}>Up to 45 mins (₹0 Free Grace)</option>
                   <option value={60}>60 mins (+15 mins wait)</option>

@@ -50,7 +50,6 @@ import {
   HomeFleetPreviewStrip,
   HomeRoutesAndPartnerHub,
   HomeTopContextBar,
-  QuickServiceGrid,
   QuickWhatsAppConciergeCard
 } from './components/MobileHomeSections';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
@@ -1485,22 +1484,7 @@ export default function App() {
               />
             )}
 
-            {/* 3. Quick Service Mode Grid (One-Way, Round Trip, Local Rental, Airport) */}
-            <QuickServiceGrid
-              tripType={tripType}
-              onSelectMode={(mode) => {
-                setTripType(mode);
-                if (mode === 'roundtrip' && !returnDate && pickupDate) {
-                  setReturnDate(pickupDate);
-                }
-                document.getElementById('safar-booking-card-anchor')?.scrollIntoView({
-                  behavior: 'smooth',
-                  block: 'nearest'
-                });
-              }}
-            />
-
-            {/* 4. Main Interactive Cab Booking Card */}
+            {/* 3. Main Interactive Cab Booking Card (Unified Trip Selector + Spacious Inputs) */}
             <div id="safar-booking-card-anchor">
               <BookingEngine
                 tripType={tripType}
