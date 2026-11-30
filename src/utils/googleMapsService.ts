@@ -1,12 +1,15 @@
 /**
- * SafarIndiaCabs Production Mapping, Routing, GPS & Reverse-Geocoding Client Service
+ * SafarIndiaCabs Google Maps Platform Client Service
  *
- * Security & Business Rules:
- * 1. Never stores or exposes API keys/tokens (Google Maps, Mapbox, Ola Maps, Mappls) in frontend JS.
- * 2. Routes all external mapping calls through secure backend `/api/maps` with client-side LRU caching.
- * 3. Calculates actual road distance (never straight-line distance) and flags unverified routes for Manual Quote.
- * 4. Supports multi-stop waypoints, route polyline geometry, alternative routes, GPS detection,
- *    reverse geocoding, live driver telemetry, versioned admin pricing control, and profit simulation.
+ * Powered strictly by Google Maps Platform APIs:
+ * 1. Maps JavaScript API (loaded dynamically via @vis.gl/react-google-maps with VITE_GOOGLE_MAPS_API_KEY)
+ * 2. Places API (New) — AutocompleteSuggestion + Place.fetchFields (with AutocompleteSessionToken) & /api/maps proxy
+ * 3. Routes API (v2) — Traffic-aware DRIVE routing with distanceMeters, duration, and encodedPolyline
+ *
+ * Resilience & Build Safety:
+ * - Safely reads `import.meta.env.VITE_GOOGLE_MAPS_API_KEY` with fallback so Vercel builds never crash if unset.
+ * - Zero legacy Google Maps APIs (no google.maps.Marker, DirectionsService, PlacesService, or Geocoder JS class).
+ * - Never makes raw browser fetch() to CORS-restricted Google REST endpoints; uses JS SDK wrappers or `/api/maps`.
  */
 
 import {
@@ -32,13 +35,10 @@ export interface Coordinates {
 
 export type MappingProviderId =
   | 'google_maps'
-  | 'mapbox'
-  | 'ola_maps'
-  | 'mappls'
   | 'osrm_india_road'
   | 'verified_highway_network';
 
-export interface OlaPlacePrediction {
+export interface GooglePlacePrediction {
   description: string;
   placeId?: string;
   place_id?: string;
@@ -52,7 +52,14 @@ export interface OlaPlacePrediction {
   lat?: number;
   lng?: number;
   category?: string;
-  source: 'google_maps' | 'mapbox' | 'ola_maps' | 'mappls' | 'photon_osm' | 'indian_database';
+  source: 'google_maps' | 'photon_osm' | 'indian_database';
+}
+
+export interface PlaceDetailsResult {
+  coordinates: Coordinates;
+  formattedAddress?: string;
+  displayName?: string;
+  placeId?: string;
 }
 
 export interface RouteAlternative {
@@ -63,18 +70,20 @@ export interface RouteAlternative {
   distanceKm: number;
   durationMinutes: number;
   durationText: string;
+  encodedPolyline?: string;
   geometry: Array<[number, number]>; // [lng, lat]
 }
 
-export interface OlaDistanceResult {
+export interface GoogleDistanceResult {
   distanceKm: number;
   durationText: string;
   durationMinutes: number;
-  source: 'ola_maps_exact' | 'road_matrix';
+  source: 'google_routes_exact' | 'road_matrix';
   provider: MappingProviderId;
   validated: boolean;
   requiresManualQuote?: boolean;
   routeSummary?: string;
+  encodedPolyline?: string;
   originCoords?: Coordinates;
   destCoords?: Coordinates;
   geometry?: Array<[number, number]>;
@@ -142,8 +151,6 @@ export interface IntercityRouteBenchmarkRow {
   to: string;
   highway: string;
   terrain: string;
-  olaKm: number;
-  mapplsKm: number;
   googleRefKm: number;
   variancePercent: number;
   durationText: string;
@@ -151,6 +158,100 @@ export interface IntercityRouteBenchmarkRow {
   pickupAccuracyMeters: number;
   geometryVerified: boolean;
   status: string;
+}
+
+/**
+ * Safely retrieve VITE_GOOGLE_MAPS_API_KEY without ever throwing during build or SSR.
+ */
+export function getGoogleMapsApiKey(): string {
+  try {
+    const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+    return String(env?.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function isGoogleMapsConfigured(): boolean {
+  return getGoogleMapsApiKey().length > 0;
+}
+
+export const GMP_ATTRIBUTION_ID = 'gmp_mcp_codeassist_v1_aistudio';
+
+/**
+ * Decode an encoded polyline string from Google Routes API v2 into `{ lat, lng }[]`.
+ * Uses `google.maps.geometry.encoding.decodePath` when loaded, with a pure-JS decoder fallback.
+ */
+export function decodeEncodedPolylineToLatLng(encoded: string): Coordinates[] {
+  if (!encoded || typeof encoded !== 'string') return [];
+
+  try {
+    const g = typeof window !== 'undefined' ? (window as unknown as { google?: typeof google }).google : undefined;
+    if (g?.maps?.geometry?.encoding?.decodePath) {
+      const decoded = g.maps.geometry.encoding.decodePath(encoded);
+      if (Array.isArray(decoded) && decoded.length >= 2) {
+        return decoded.map((pt) => ({ lat: pt.lat(), lng: pt.lng() }));
+      }
+    }
+  } catch {}
+
+  const points: Coordinates[] = [];
+  let index = 0;
+  const len = encoded.length;
+  let lat = 0;
+  let lng = 0;
+
+  while (index < len) {
+    let b: number;
+    let shift = 0;
+    let result = 0;
+    do {
+      b = encoded.charCodeAt(index++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20 && index < len);
+    const dlat = (result & 1) !== 0 ? ~(result >> 1) : result >> 1;
+    lat += dlat;
+
+    shift = 0;
+    result = 0;
+    do {
+      b = encoded.charCodeAt(index++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20 && index < len);
+    const dlng = (result & 1) !== 0 ? ~(result >> 1) : result >> 1;
+    lng += dlng;
+
+    points.push({
+      lat: Number((lat / 1e5).toFixed(5)),
+      lng: Number((lng / 1e5).toFixed(5))
+    });
+  }
+  return points;
+}
+
+export function decodeEncodedPolylineToLngLatPairs(encoded: string): Array<[number, number]> {
+  return decodeEncodedPolylineToLatLng(encoded).map((pt) => [pt.lng, pt.lat]);
+}
+
+// Managed Places API (New) session token for billing optimization
+let activeSdkSessionToken: google.maps.places.AutocompleteSessionToken | null = null;
+let activeProxySessionToken = '';
+
+function getProxySessionToken(): string {
+  if (!activeProxySessionToken) {
+    activeProxySessionToken =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `sic-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+  return activeProxySessionToken;
+}
+
+export function resetPlacesSessionToken(): void {
+  activeSdkSessionToken = null;
+  activeProxySessionToken = '';
 }
 
 const ADMIN_PRICING_STORAGE_KEY = 'safar_admin_pricing_config_v3';
@@ -249,7 +350,10 @@ export async function saveAdminPricingConfig(
       return saved;
     }
   } catch (err: any) {
-    if (err?.message && (err.message.includes('rejected') || err.message.includes('Profit') || err.message.includes('authentication'))) {
+    if (
+      err?.message &&
+      (err.message.includes('rejected') || err.message.includes('Profit') || err.message.includes('authentication'))
+    ) {
       throw err;
     }
   }
@@ -342,7 +446,7 @@ export async function submitManualQuoteRequest(payload: {
     const data = await res.json();
     return {
       success: Boolean(res.ok && data?.success),
-      ticketId: data?.ticket?.id,
+      ticketId: data?.ticket?.id || data?.request?.id,
       message: data?.message
     };
   } catch {
@@ -363,9 +467,9 @@ export async function fetchManualQuoteRequests(): Promise<any[]> {
   return [];
 }
 
-// Client-Side In-Memory LRU Cache to avoid redundant network hops
-const clientAutocompleteCache = new Map<string, OlaPlacePrediction[]>();
-const clientRouteCache = new Map<string, OlaDistanceResult>();
+// Client-Side In-Memory LRU Caches (cleared on page reload, avoids redundant API calls)
+const clientAutocompleteCache = new Map<string, GooglePlacePrediction[]>();
+const clientRouteCache = new Map<string, GoogleDistanceResult>();
 
 function buildCuratedCurveGeometry(origin: Coordinates, dest: Coordinates): Array<[number, number]> {
   const pts: Array<[number, number]> = [];
@@ -386,10 +490,13 @@ function buildCuratedCurveGeometry(origin: Coordinates, dest: Coordinates): Arra
 }
 
 /**
- * Autocomplete search for pickup and drop locations
- * Restricted strictly to India (country code: IN), routed via backend `/api/maps`
+ * Autocomplete search for pickup & drop locations restricted to India ("IN").
+ * Uses Google Places API (New):
+ * 1. JS SDK `AutocompleteSuggestion.fetchAutocompleteSuggestions` (with session token) when loaded.
+ * 2. Server-side `/api/maps?action=autocomplete` proxy to `places.googleapis.com/v1/places:autocomplete`.
+ * 3. Instant local Indian cities & landmarks fallback for zero-latency responsiveness.
  */
-export async function searchOlaPlaces(query: string): Promise<OlaPlacePrediction[]> {
+export async function searchGooglePlaces(query: string): Promise<GooglePlacePrediction[]> {
   const trimmed = (query || '').trim();
 
   if (!trimmed) {
@@ -437,10 +544,10 @@ export async function searchOlaPlaces(query: string): Promise<OlaPlacePrediction
     return cachedHit;
   }
 
-  const results: OlaPlacePrediction[] = [];
+  const results: GooglePlacePrediction[] = [];
   const seenKeys = new Set<string>();
 
-  const addUnique = (pred: OlaPlacePrediction) => {
+  const addUnique = (pred: GooglePlacePrediction) => {
     const key = (pred.mainText + '|' + pred.secondaryText).toLowerCase();
     if (!seenKeys.has(key)) {
       seenKeys.add(key);
@@ -456,9 +563,76 @@ export async function searchOlaPlaces(query: string): Promise<OlaPlacePrediction
     }
   };
 
-  // 1. Curated Indian Landmarks & Localities
+  // 1. Primary: Google Places API (New) via Maps JS SDK `AutocompleteSuggestion`
+  let fetchedGoogleLive = false;
+  try {
+    const g = typeof window !== 'undefined' ? (window as unknown as { google?: typeof google }).google : undefined;
+    if (g?.maps?.importLibrary && trimmed.length >= 2) {
+      const placesLib = (await g.maps.importLibrary('places')) as google.maps.PlacesLibrary;
+      if (placesLib?.AutocompleteSuggestion && placesLib?.AutocompleteSessionToken) {
+        if (!activeSdkSessionToken) {
+          activeSdkSessionToken = new placesLib.AutocompleteSessionToken();
+        }
+        const { suggestions } = await placesLib.AutocompleteSuggestion.fetchAutocompleteSuggestions({
+          input: trimmed,
+          includedRegionCodes: ['IN'],
+          language: 'en',
+          region: 'IN',
+          sessionToken: activeSdkSessionToken
+        });
+        if (Array.isArray(suggestions) && suggestions.length > 0) {
+          fetchedGoogleLive = true;
+          suggestions.slice(0, 7).forEach((s) => {
+            const pred = s.placePrediction;
+            if (!pred) return;
+            const fullText = pred.text?.text || trimmed;
+            const mainText = pred.mainText?.text || fullText.split(',')[0].trim();
+            const secondaryText = pred.secondaryText?.text || 'India';
+            addUnique({
+              description: fullText,
+              placeId: pred.placeId,
+              mainText,
+              secondaryText,
+              types: pred.types || ['locality'],
+              source: 'google_maps'
+            });
+          });
+        }
+      }
+    }
+  } catch {
+    // Fall through cleanly to backend proxy & curated Indian database
+  }
+
+  // 2. Server-Side Google Places API (New) Proxy (`/api/maps?action=autocomplete`)
+  if (!fetchedGoogleLive && trimmed.length >= 2) {
+    try {
+      const token = getProxySessionToken();
+      const res = await fetch(
+        `/api/maps?action=autocomplete&input=${encodeURIComponent(trimmed)}&sessionToken=${encodeURIComponent(token)}`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const predictions = Array.isArray(data?.predictions) ? data.predictions : [];
+        predictions.forEach((p: any) => {
+          addUnique({
+            description: p.description || p.mainText || trimmed,
+            placeId: p.placeId,
+            mainText: p.mainText || p.description,
+            secondaryText: p.secondaryText || 'India',
+            lat: typeof p.lat === 'number' ? p.lat : undefined,
+            lng: typeof p.lng === 'number' ? p.lng : undefined,
+            types: p.types || ['locality'],
+            source: p.source || 'google_maps'
+          });
+        });
+      }
+    } catch {}
+  }
+
+  // 3. Curated Indian Landmarks & Major Cities (instant enrichment & offline resilience)
   const landmarkMatches = searchIndianLandmarks(trimmed);
-  landmarkMatches.forEach((item) => {
+  landmarkMatches.slice(0, 4).forEach((item) => {
     addUnique({
       description: `${item.name}, ${item.city}, ${item.state}`,
       mainText: item.name,
@@ -470,12 +644,11 @@ export async function searchOlaPlaces(query: string): Promise<OlaPlacePrediction
     });
   });
 
-  // 2. City match from POPULAR_INDIAN_CITIES
   const qLower = trimmed.toLowerCase();
   POPULAR_INDIAN_CITIES.filter(
     (c) => c.name.toLowerCase().includes(qLower) || c.state.toLowerCase().includes(qLower)
   )
-    .slice(0, 5)
+    .slice(0, 4)
     .forEach((c) => {
       addUnique({
         description: `${c.name}, ${c.state}`,
@@ -486,27 +659,6 @@ export async function searchOlaPlaces(query: string): Promise<OlaPlacePrediction
         source: 'indian_database'
       });
     });
-
-  // 3. Query Secure Server-Side Proxy `/api/maps?action=autocomplete`
-  try {
-    const res = await fetch(`/api/maps?action=autocomplete&input=${encodeURIComponent(trimmed)}`);
-    if (res.ok) {
-      const data = await res.json();
-      const predictions = Array.isArray(data?.predictions) ? data.predictions : [];
-      predictions.forEach((p: any) => {
-        addUnique({
-          description: p.description || p.mainText || trimmed,
-          placeId: p.placeId,
-          mainText: p.mainText || p.description,
-          secondaryText: p.secondaryText || 'India',
-          lat: typeof p.lat === 'number' ? p.lat : undefined,
-          lng: typeof p.lng === 'number' ? p.lng : undefined,
-          types: p.types || ['locality'],
-          source: p.source || 'google_maps'
-        });
-      });
-    }
-  } catch {}
 
   if (results.length === 0) {
     results.push({
@@ -527,15 +679,59 @@ export async function searchOlaPlaces(query: string): Promise<OlaPlacePrediction
 }
 
 /**
- * Retrieve exact Place Details (latitude & longitude) for a Place ID via backend proxy
+ * Retrieve exact Place Details (`latitude`, `longitude`, `formattedAddress`) using Google Places API (New).
+ * Consumes and resets the active AutocompleteSessionToken per Google Maps billing best practices.
  */
-export async function getOlaPlaceDetails(placeId: string): Promise<Coordinates | null> {
+export async function getGooglePlaceDetails(placeId: string): Promise<PlaceDetailsResult | null> {
+  const cleanId = String(placeId || '').trim();
+  if (!cleanId || cleanId.startsWith('city_') || cleanId.startsWith('air_') || cleanId.startsWith('osm_')) {
+    return null;
+  }
+
+  // 1. Try Google Maps JS SDK `Place.fetchFields` (Places API New)
   try {
-    const res = await fetch(`/api/maps?action=place-details&placeId=${encodeURIComponent(placeId)}`);
+    const g = typeof window !== 'undefined' ? (window as unknown as { google?: typeof google }).google : undefined;
+    if (g?.maps?.importLibrary) {
+      const placesLib = (await g.maps.importLibrary('places')) as google.maps.PlacesLibrary;
+      if (placesLib?.Place) {
+        const place = new placesLib.Place({ id: cleanId });
+        await place.fetchFields({
+          fields: ['formattedAddress', 'location', 'displayName']
+        });
+        resetPlacesSessionToken();
+        if (place.location) {
+          return {
+            placeId: cleanId,
+            displayName: place.displayName || undefined,
+            formattedAddress: place.formattedAddress || place.displayName || undefined,
+            coordinates: {
+              lat: Number(place.location.lat().toFixed(6)),
+              lng: Number(place.location.lng().toFixed(6))
+            }
+          };
+        }
+      }
+    }
+  } catch {
+    // Fall through to secure server-side proxy
+  }
+
+  // 2. Fallback: Server-Side Proxy `/api/maps?action=place-details` -> `places.googleapis.com/v1/places/{placeId}`
+  try {
+    const token = getProxySessionToken();
+    const res = await fetch(
+      `/api/maps?action=place-details&placeId=${encodeURIComponent(cleanId)}&sessionToken=${encodeURIComponent(token)}`
+    );
+    resetPlacesSessionToken();
     if (res.ok) {
       const data = await res.json();
-      if (data?.coordinates && typeof data.coordinates.lat === 'number') {
-        return data.coordinates;
+      if (data?.coordinates && typeof data.coordinates.lat === 'number' && typeof data.coordinates.lng === 'number') {
+        return {
+          placeId: data.placeId || cleanId,
+          displayName: data.displayName || undefined,
+          formattedAddress: data.formattedAddress || undefined,
+          coordinates: data.coordinates
+        };
       }
     }
   } catch {}
@@ -543,7 +739,7 @@ export async function getOlaPlaceDetails(placeId: string): Promise<Coordinates |
 }
 
 /**
- * Reverse Geocode GPS / Map Pin Coordinates into a verified Indian address via backend proxy
+ * Reverse Geocode GPS / Map Pin Coordinates into a verified Indian address via backend proxy.
  */
 export async function reverseGeocodeCoordinates(
   lat: number,
@@ -696,26 +892,22 @@ async function resolveLocationCoordsViaProxy(locationName: string): Promise<Coor
   if (trimmed.length < 4) return null;
 
   try {
-    const res = await fetch(`/api/maps?action=autocomplete&input=${encodeURIComponent(trimmed)}`);
-    if (res.ok) {
-      const data = await res.json();
-      const predictions = Array.isArray(data?.predictions) ? data.predictions : [];
-      const withCoords = predictions.find(
-        (p: any) =>
-          typeof p.lat === 'number' &&
-          typeof p.lng === 'number' &&
-          p.lat >= 6.0 &&
-          p.lat <= 38.5 &&
-          p.lng >= 67.0 &&
-          p.lng <= 98.5
-      );
-      if (withCoords) {
-        return { lat: withCoords.lat, lng: withCoords.lng };
-      }
-      if (predictions[0]?.placeId) {
-        const det = await getOlaPlaceDetails(predictions[0].placeId);
-        if (det) return det;
-      }
+    const predictions = await searchGooglePlaces(trimmed);
+    const withCoords = predictions.find(
+      (p) =>
+        typeof p.lat === 'number' &&
+        typeof p.lng === 'number' &&
+        p.lat >= 6.0 &&
+        p.lat <= 38.5 &&
+        p.lng >= 67.0 &&
+        p.lng <= 98.5
+    );
+    if (withCoords && withCoords.lat !== undefined && withCoords.lng !== undefined) {
+      return { lat: withCoords.lat, lng: withCoords.lng };
+    }
+    if (predictions[0]?.placeId) {
+      const det = await getGooglePlaceDetails(predictions[0].placeId);
+      if (det?.coordinates) return det.coordinates;
     }
   } catch {}
 
@@ -723,12 +915,80 @@ async function resolveLocationCoordsViaProxy(locationName: string): Promise<Coor
 }
 
 /**
- * Calculate exact road driving distance (in KM), estimated travel time,
- * decoded route polyline geometry, and alternative routes via `/api/maps?action=route`.
- *
- * Strictly enforces:
- * - Actual road distance (never straight-line distance; supports multi-stop waypoints).
- * - Unverified/unresolvable routes return `requiresManualQuote: true` instead of fabricating fares.
+ * Compute road route via Google Maps JS SDK `routes` library (`Route.computeRoutes`)
+ * when browser SDK is loaded and server proxy did not return a Google Routes v2 result.
+ */
+async function tryComputeRouteViaGoogleJsSdk(
+  origin: Coordinates,
+  dest: Coordinates,
+  pickupLocation: string,
+  dropLocation: string
+): Promise<GoogleDistanceResult | null> {
+  try {
+    const g = typeof window !== 'undefined' ? (window as unknown as { google?: typeof google }).google : undefined;
+    if (!g?.maps?.importLibrary) return null;
+    const routesLib = (await g.maps.importLibrary('routes')) as any;
+    const RouteClass = routesLib?.Route;
+    if (!RouteClass?.computeRoutes) return null;
+
+    const response = await RouteClass.computeRoutes({
+      origin: { lat: origin.lat, lng: origin.lng },
+      destination: { lat: dest.lat, lng: dest.lng },
+      travelMode: 'DRIVING',
+      routingPreference: 'TRAFFIC_AWARE',
+      fields: ['durationMillis', 'distanceMeters', 'path']
+    });
+
+    const first = response?.routes?.[0];
+    if (!first || !first.distanceMeters) return null;
+
+    const distanceKm = Math.max(4, Math.round(Number(first.distanceMeters) / 1000));
+    const durationMinutes = first.durationMillis
+      ? Math.max(15, Math.round(Number(first.durationMillis) / 60000))
+      : computeRealisticTravelMinutes(distanceKm, pickupLocation, dropLocation);
+
+    const pathGeometry: Array<[number, number]> = Array.isArray(first.path)
+      ? first.path.map((pt: any) => [
+          Number((typeof pt.lng === 'function' ? pt.lng() : pt.lng).toFixed(5)),
+          Number((typeof pt.lat === 'function' ? pt.lat() : pt.lat).toFixed(5))
+        ])
+      : buildCuratedCurveGeometry(origin, dest);
+
+    const summary = `Google Maps Traffic-Aware Route: ${pickupLocation.split(',')[0]} → ${dropLocation.split(',')[0]}`;
+
+    return {
+      distanceKm,
+      durationMinutes,
+      durationText: formatMinutes(durationMinutes),
+      source: 'google_routes_exact',
+      provider: 'google_maps',
+      validated: true,
+      requiresManualQuote: false,
+      routeSummary: summary,
+      originCoords: origin,
+      destCoords: dest,
+      geometry: pathGeometry,
+      alternatives: [
+        {
+          routeId: 'google_sdk_route_1',
+          provider: 'google_maps',
+          isAlternative: false,
+          summary,
+          distanceKm,
+          durationMinutes,
+          durationText: formatMinutes(durationMinutes),
+          geometry: pathGeometry
+        }
+      ]
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Calculate exact road driving distance (in KM), live traffic travel duration (minutes & formatted text),
+ * encodedPolyline + decoded route geometry, and alternative routes via Google Routes API v2 (`/api/maps?action=route`).
  */
 export async function calculateExactRoadDistance(
   pickupLocation: string,
@@ -736,15 +996,17 @@ export async function calculateExactRoadDistance(
   pickupCoords?: Coordinates | null,
   dropCoords?: Coordinates | null,
   stops?: Array<string | { location: string; haltMinutes?: number }>
-): Promise<OlaDistanceResult> {
+): Promise<GoogleDistanceResult> {
   const cleanStops = Array.isArray(stops)
     ? stops
         .map((s) => (typeof s === 'string' ? s.trim() : String(s?.location || '').trim()))
         .filter((s) => s.length >= 2)
     : [];
 
-  const pCoords = pickupCoords || resolveLocalCoordsSync(pickupLocation) || (await resolveLocationCoordsViaProxy(pickupLocation));
-  const dCoords = dropCoords || resolveLocalCoordsSync(dropLocation) || (await resolveLocationCoordsViaProxy(dropLocation));
+  const pCoords =
+    pickupCoords || resolveLocalCoordsSync(pickupLocation) || (await resolveLocationCoordsViaProxy(pickupLocation));
+  const dCoords =
+    dropCoords || resolveLocalCoordsSync(dropLocation) || (await resolveLocationCoordsViaProxy(dropLocation));
 
   const stopsKey = cleanStops.map((s) => s.toLowerCase()).join('>');
   const cacheKey = `${pickupLocation.toLowerCase()}|${dropLocation.toLowerCase()}|${stopsKey}|${
@@ -756,10 +1018,9 @@ export async function calculateExactRoadDistance(
     return cached;
   }
 
-  // Only apply direct corridor matrix if there are NO custom multi-stop waypoints
   const verifiedKm = cleanStops.length === 0 ? lookupVerifiedHighwayDistance(pickupLocation, dropLocation) : null;
 
-  // Query Secure Backend `/api/maps?action=route`
+  // 1. Primary: Secure Backend `/api/maps?action=route` -> Google Routes API v2 (`TRAFFIC_AWARE`, `encodedPolyline`)
   try {
     const res = await fetch('/api/maps?action=route', {
       method: 'POST',
@@ -790,15 +1051,37 @@ export async function calculateExactRoadDistance(
     }
 
     if (res.ok && data?.success && typeof data.distanceKm === 'number' && data.distanceKm > 0) {
-      const finalDistanceKm = verifiedKm !== null ? verifiedKm : data.distanceKm;
-      const finalDurationMinutes =
-        verifiedKm !== null
-          ? computeRealisticTravelMinutes(verifiedKm, pickupLocation, dropLocation)
-          : data.durationMinutes || computeRealisticTravelMinutes(finalDistanceKm, pickupLocation, dropLocation);
+      // If backend fell back because server key was unset, try browser Google Maps JS SDK Routes API v2 if loaded
+      if (data.provider !== 'google_maps' && pCoords && dCoords && cleanStops.length === 0) {
+        const sdkRoute = await tryComputeRouteViaGoogleJsSdk(pCoords, dCoords, pickupLocation, dropLocation);
+        if (sdkRoute) {
+          clientRouteCache.set(cacheKey, sdkRoute);
+          return sdkRoute;
+        }
+      }
+
+      const useGoogleLive = data.provider === 'google_maps';
+      const finalDistanceKm = useGoogleLive
+        ? data.distanceKm
+        : verifiedKm !== null
+        ? verifiedKm
+        : data.distanceKm;
+      const finalDurationMinutes = useGoogleLive
+        ? data.durationMinutes || computeRealisticTravelMinutes(finalDistanceKm, pickupLocation, dropLocation)
+        : verifiedKm !== null
+        ? computeRealisticTravelMinutes(verifiedKm, pickupLocation, dropLocation)
+        : data.durationMinutes || computeRealisticTravelMinutes(finalDistanceKm, pickupLocation, dropLocation);
+
+      const geometry: Array<[number, number]> | undefined =
+        Array.isArray(data.geometry) && data.geometry.length >= 2
+          ? data.geometry
+          : data.encodedPolyline
+          ? decodeEncodedPolylineToLngLatPairs(data.encodedPolyline)
+          : undefined;
 
       const alternatives: RouteAlternative[] = Array.isArray(data.alternatives)
         ? data.alternatives.map((alt: RouteAlternative, idx: number) =>
-            idx === 0 && verifiedKm !== null
+            idx === 0 && !useGoogleLive && verifiedKm !== null
               ? {
                   ...alt,
                   distanceKm: verifiedKm,
@@ -809,18 +1092,19 @@ export async function calculateExactRoadDistance(
           )
         : [];
 
-      const result: OlaDistanceResult = {
+      const result: GoogleDistanceResult = {
         distanceKm: finalDistanceKm,
         durationText: formatMinutes(finalDurationMinutes),
         durationMinutes: finalDurationMinutes,
-        source: 'ola_maps_exact',
+        source: 'google_routes_exact',
         provider: data.provider || 'google_maps',
         validated: true,
         requiresManualQuote: false,
-        routeSummary: data.routeSummary || `Verified Highway Route: ${pickupLocation} → ${dropLocation}`,
+        routeSummary: data.routeSummary || `Google Maps Route: ${pickupLocation} → ${dropLocation}`,
+        encodedPolyline: data.encodedPolyline || alternatives[0]?.encodedPolyline,
         originCoords: data.originCoords || pCoords || undefined,
         destCoords: data.destCoords || dCoords || undefined,
-        geometry: data.geometry,
+        geometry,
         alternatives
       };
 
@@ -829,7 +1113,16 @@ export async function calculateExactRoadDistance(
     }
   } catch {}
 
-  // Offline / Local Verified Fallback: ONLY if verified highway matrix matched OR BOTH coordinates resolved genuinely
+  // 2. Try client-side Google Maps JS SDK Routes if backend was unreachable
+  if (pCoords && dCoords && cleanStops.length === 0) {
+    const sdkRoute = await tryComputeRouteViaGoogleJsSdk(pCoords, dCoords, pickupLocation, dropLocation);
+    if (sdkRoute) {
+      clientRouteCache.set(cacheKey, sdkRoute);
+      return sdkRoute;
+    }
+  }
+
+  // 3. Verified Highway Matrix Fallback
   if (verifiedKm !== null) {
     const durationMinutes = computeRealisticTravelMinutes(verifiedKm, pickupLocation, dropLocation);
     const geometry = pCoords && dCoords ? buildCuratedCurveGeometry(pCoords, dCoords) : undefined;
@@ -843,11 +1136,11 @@ export async function calculateExactRoadDistance(
       durationText: formatMinutes(durationMinutes),
       geometry: geometry || []
     };
-    const result: OlaDistanceResult = {
+    const result: GoogleDistanceResult = {
       distanceKm: verifiedKm,
       durationText: formatMinutes(durationMinutes),
       durationMinutes,
-      source: 'ola_maps_exact',
+      source: 'google_routes_exact',
       provider: 'verified_highway_network',
       validated: true,
       requiresManualQuote: false,
@@ -861,6 +1154,7 @@ export async function calculateExactRoadDistance(
     return result;
   }
 
+  // 4. Coordinate-based road corridor fallback when both coordinates resolved
   if (pCoords && dCoords) {
     const legPoints: Coordinates[] = [pCoords];
     for (const stopName of cleanStops) {
@@ -883,11 +1177,11 @@ export async function calculateExactRoadDistance(
 
     const durationMinutes = computeRealisticTravelMinutes(totalRoadKm, pickupLocation, dropLocation);
     const geometry = buildCuratedCurveGeometry(pCoords, dCoords);
-    const result: OlaDistanceResult = {
+    const result: GoogleDistanceResult = {
       distanceKm: totalRoadKm,
       durationText: formatMinutes(durationMinutes),
       durationMinutes,
-      source: 'ola_maps_exact',
+      source: 'google_routes_exact',
       provider: 'verified_highway_network',
       validated: true,
       requiresManualQuote: false,
@@ -912,7 +1206,6 @@ export async function calculateExactRoadDistance(
     return result;
   }
 
-  // Unverifiable route -> Never fabricate fake distance! Request Manual Quote.
   return {
     distanceKm: 0,
     durationText: 'Manual Quote Required',
@@ -977,7 +1270,7 @@ export async function fetchApiMonitoringMetrics(): Promise<any> {
 }
 
 /**
- * Fetch 30-Route Intercity Accuracy Benchmark Report from Backend
+ * Fetch 31-Route Intercity Accuracy Benchmark Report from Backend
  */
 export async function fetchIntercityBenchmarkReport(): Promise<{
   summary: any;

@@ -27,13 +27,14 @@ import {
 } from 'lucide-react';
 import { TripType, CustomerUser } from '../types';
 import {
-  searchOlaPlaces,
-  OlaPlacePrediction,
+  searchGooglePlaces,
+  getGooglePlaceDetails,
+  GooglePlacePrediction,
   Coordinates,
   detectCurrentGpsLocation,
   RouteAlternative,
   submitManualQuoteRequest
-} from '../utils/olaMapsService';
+} from '../utils/googleMapsService';
 import {
   requestServerOtp,
   verifyServerOtp,
@@ -147,7 +148,7 @@ interface BookingEngineProps {
   setWaitingMinutes?: (m: number) => void;
   routeRequiresManualQuote?: boolean;
   routeErrorMessage?: string;
-  isExactOlaDistance?: boolean;
+  isExactGoogleDistance?: boolean;
   travelDuration?: string;
   customerMobile?: string;
   setCustomerMobile?: (m: string) => void;
@@ -223,8 +224,8 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
     tripType === 'local' ? 'local' : tripType === 'airport' ? 'airport' : 'outstation'
   );
 
-  const [pickupPredictions, setPickupPredictions] = useState<OlaPlacePrediction[]>([]);
-  const [dropPredictions, setDropPredictions] = useState<OlaPlacePrediction[]>([]);
+  const [pickupPredictions, setPickupPredictions] = useState<GooglePlacePrediction[]>([]);
+  const [dropPredictions, setDropPredictions] = useState<GooglePlacePrediction[]>([]);
   const [showPickupDropdown, setShowPickupDropdown] = useState(false);
   const [showDropDropdown, setShowDropDropdown] = useState(false);
   const [isLoadingPickup, setIsLoadingPickup] = useState(false);
@@ -233,7 +234,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
 
   // Autocomplete states for multi-city stops
   const [activeStopDropdownIndex, setActiveStopDropdownIndex] = useState<number | null>(null);
-  const [stopPredictions, setStopPredictions] = useState<OlaPlacePrediction[]>([]);
+  const [stopPredictions, setStopPredictions] = useState<GooglePlacePrediction[]>([]);
   const [isLoadingStop, setIsLoadingStop] = useState(false);
   const [manualQuoteState, setManualQuoteState] = useState<{
     submitting: boolean;
@@ -325,11 +326,10 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
     }
 
     let active = true;
-    const delay = trimmed.length < 2 ? 30 : 50;
     const timer = setTimeout(async () => {
       setIsLoadingPickup(true);
       try {
-        const results = await searchOlaPlaces(trimmed);
+        const results = await searchGooglePlaces(trimmed);
         if (active) {
           setPickupPredictions(Array.isArray(results) ? results : []);
         }
@@ -338,7 +338,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
       } finally {
         if (active) setIsLoadingPickup(false);
       }
-    }, delay);
+    }, 300);
 
     return () => {
       active = false;
@@ -355,11 +355,10 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
     }
 
     let active = true;
-    const delay = trimmed.length < 2 ? 30 : 50;
     const timer = setTimeout(async () => {
       setIsLoadingDrop(true);
       try {
-        const results = await searchOlaPlaces(trimmed);
+        const results = await searchGooglePlaces(trimmed);
         if (active) {
           setDropPredictions(Array.isArray(results) ? results : []);
         }
@@ -368,7 +367,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
       } finally {
         if (active) setIsLoadingDrop(false);
       }
-    }, delay);
+    }, 300);
 
     return () => {
       active = false;
@@ -376,7 +375,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
     };
   }, [dropCity, showDropDropdown]);
 
-  // Search Ola Places for active round-trip stop input
+  // Search Google Places (New) for active round-trip stop input (300ms debounce)
   const currentActiveStopQuery =
     activeStopDropdownIndex !== null && roundTripStops[activeStopDropdownIndex] !== undefined
       ? roundTripStops[activeStopDropdownIndex]
@@ -391,11 +390,10 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
     }
 
     let active = true;
-    const delay = trimmed.length < 2 ? 30 : 50;
     const timer = setTimeout(async () => {
       setIsLoadingStop(true);
       try {
-        const results = await searchOlaPlaces(trimmed);
+        const results = await searchGooglePlaces(trimmed);
         if (active) {
           setStopPredictions(Array.isArray(results) ? results : []);
         }
@@ -404,7 +402,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
       } finally {
         if (active) setIsLoadingStop(false);
       }
-    }, delay);
+    }, 300);
 
     return () => {
       active = false;
@@ -412,28 +410,48 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
     };
   }, [currentActiveStopQuery, activeStopDropdownIndex]);
 
-  const handleSelectPickup = (item: OlaPlacePrediction) => {
+  const handleSelectPickup = async (item: GooglePlacePrediction) => {
     setPickupCity(item.description);
-    if (setPickupCoords) {
-      if (item.lat && item.lng) {
-        setPickupCoords({ lat: item.lat, lng: item.lng });
-      } else {
-        setPickupCoords(null);
+    setShowPickupDropdown(false);
+
+    if (item.lat !== undefined && item.lng !== undefined) {
+      setPickupCoords?.({ lat: item.lat, lng: item.lng });
+      return;
+    }
+
+    if (item.placeId) {
+      const details = await getGooglePlaceDetails(item.placeId);
+      if (details) {
+        if (details.formattedAddress) {
+          setPickupCity(details.formattedAddress);
+        }
+        setPickupCoords?.(details.coordinates);
+        return;
       }
     }
-    setShowPickupDropdown(false);
+    setPickupCoords?.(null);
   };
 
-  const handleSelectDrop = (item: OlaPlacePrediction) => {
+  const handleSelectDrop = async (item: GooglePlacePrediction) => {
     setDropCity(item.description);
-    if (setDropCoords) {
-      if (item.lat && item.lng) {
-        setDropCoords({ lat: item.lat, lng: item.lng });
-      } else {
-        setDropCoords(null);
+    setShowDropDropdown(false);
+
+    if (item.lat !== undefined && item.lng !== undefined) {
+      setDropCoords?.({ lat: item.lat, lng: item.lng });
+      return;
+    }
+
+    if (item.placeId) {
+      const details = await getGooglePlaceDetails(item.placeId);
+      if (details) {
+        if (details.formattedAddress) {
+          setDropCity(details.formattedAddress);
+        }
+        setDropCoords?.(details.coordinates);
+        return;
       }
     }
-    setShowDropDropdown(false);
+    setDropCoords?.(null);
   };
 
   const handleAddRoundTripStop = () => {
@@ -794,9 +812,9 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
   });
 
   const renderAutocompleteDropdown = (
-    predictions: OlaPlacePrediction[],
+    predictions: GooglePlacePrediction[],
     isLoading: boolean,
-    onSelect: (item: OlaPlacePrediction) => void,
+    onSelect: (item: GooglePlacePrediction) => void,
     currentQuery: string
   ) => {
     const safePredictions = Array.isArray(predictions) ? predictions : [];

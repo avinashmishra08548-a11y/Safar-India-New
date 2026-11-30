@@ -1,6 +1,6 @@
 import { CabCategoryId, TripType } from '../types';
 import { CABS_FLEET } from '../data/cabsFleet';
-import { getAdminPricingConfigSync } from './olaMapsService';
+import { getAdminPricingConfigSync } from './googleMapsService';
 import {
   calculateIntelligentFare,
   applyCompetitorAdvantageAndProfitProtection,

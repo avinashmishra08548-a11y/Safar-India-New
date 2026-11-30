@@ -24,7 +24,7 @@ import {
   FareCalculationResult,
   formatINR
 } from '../utils/fareCalculator';
-import { getAdminPricingConfigSync } from '../utils/olaMapsService';
+import { getAdminPricingConfigSync } from '../utils/googleMapsService';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from '../utils/whatsapp';
 import { SAFAR_CONTACT_INFO } from './AboutAndHelpViews';
 import { motion } from 'motion/react';

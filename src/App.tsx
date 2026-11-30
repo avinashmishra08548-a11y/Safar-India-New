@@ -24,12 +24,14 @@ import { TripType, CabVehicle, BookingRecord, CustomerUser } from './types';
 import { POPULAR_ROUTES, PopularRouteDeal, estimateDistanceKm } from './data/indianCities';
 import { CABS_FLEET } from './data/cabsFleet';
 import { computeTripFare, FareCalculationResult, isDrVijayKumarMatch } from './utils/fareCalculator';
+import { APIProvider } from '@vis.gl/react-google-maps';
 import {
   calculateExactRoadDistance,
   Coordinates,
   RouteAlternative,
-  syncAdminPricingFromServer
-} from './utils/olaMapsService';
+  syncAdminPricingFromServer,
+  getGoogleMapsApiKey
+} from './utils/googleMapsService';
 import { sanitize10DigitPhone } from './utils/smsService';
 import { OFFICIAL_SAFAR_LOGO_DATA_URL } from './utils/officialSignatureData';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from './utils/whatsapp';
@@ -466,15 +468,16 @@ export default function App() {
 
   const effectiveDropCity = dropCity;
 
-  // Distance, Geometry, Alternatives and Duration calculation via Backend Routing Proxy & Verified Highway Matrix
+  // Distance, Geometry, Encoded Polyline, Alternatives & Live Traffic Duration via Google Routes API v2
   const [distanceKm, setDistanceKm] = useState(230);
   const [travelDuration, setTravelDuration] = useState('');
-  const [isExactOlaDistance, setIsExactOlaDistance] = useState(false);
+  const [isExactGoogleDistance, setIsExactGoogleDistance] = useState(false);
   const [routeRequiresManualQuote, setRouteRequiresManualQuote] = useState(false);
   const [routeErrorMessage, setRouteErrorMessage] = useState('');
   const [pickupCoords, setPickupCoords] = useState<Coordinates | null>(null);
   const [dropCoords, setDropCoords] = useState<Coordinates | null>(null);
   const [roundTripLegs, setRoundTripLegs] = useState<Array<{ from: string; to: string; distanceKm: number }>>([]);
+  const [routeEncodedPolyline, setRouteEncodedPolyline] = useState<string>('');
   const [routeGeometry, setRouteGeometry] = useState<Array<[number, number]>>([]);
   const [routeAlternatives, setRouteAlternatives] = useState<RouteAlternative[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState<string>('');
@@ -524,7 +527,8 @@ export default function App() {
           setDistanceKm(d);
           setRoundTripLegs([]);
           setTravelDuration(localPackageId === '4h_40k' ? '4 hrs' : localPackageId === '12h_120k' ? '12 hrs' : '8 hrs');
-          setIsExactOlaDistance(false);
+          setIsExactGoogleDistance(false);
+          setRouteEncodedPolyline('');
           setRouteRequiresManualQuote(false);
           setRouteErrorMessage('');
         }
@@ -583,7 +587,7 @@ export default function App() {
               setRouteErrorMessage(failMsg);
               setDistanceKm(0);
               setRoundTripLegs([]);
-              setIsExactOlaDistance(false);
+              setIsExactGoogleDistance(false);
             } else {
               // computeTripFare multiplies distanceKm * 2 for roundtrip, so store exact half (totalCircuitKm / 2)
               setRouteRequiresManualQuote(false);
@@ -596,7 +600,7 @@ export default function App() {
                   ? `${hrs} hrs (${computedLegs.length} Legs Round Trip)`
                   : `${hrs} hrs (Round Trip)`
               );
-              setIsExactOlaDistance(true);
+              setIsExactGoogleDistance(true);
             }
           }
         }
@@ -632,7 +636,8 @@ export default function App() {
           setDistanceKm(0);
           setRoundTripLegs([]);
           setTravelDuration('Manual Quote Required');
-          setIsExactOlaDistance(false);
+          setIsExactGoogleDistance(false);
+          setRouteEncodedPolyline('');
           setRouteGeometry([]);
           setRouteAlternatives([]);
         } else {
@@ -641,7 +646,8 @@ export default function App() {
           setDistanceKm(res.distanceKm);
           setRoundTripLegs([]);
           setTravelDuration(res.durationText);
-          setIsExactOlaDistance(res.source === 'ola_maps_exact');
+          setIsExactGoogleDistance(res.source === 'google_routes_exact');
+          setRouteEncodedPolyline(res.encodedPolyline || '');
           setRouteGeometry(res.geometry || []);
           setRouteAlternatives(res.alternatives || []);
           setSelectedRouteId(res.alternatives?.[0]?.routeId || 'route_primary');
@@ -671,6 +677,7 @@ export default function App() {
     setDistanceKm(alt.distanceKm);
     setTravelDuration(alt.durationText);
     setRouteSummary(alt.summary);
+    setRouteEncodedPolyline(alt.encodedPolyline || '');
     if (Array.isArray(alt.geometry) && alt.geometry.length >= 2) {
       setRouteGeometry(alt.geometry);
     }
@@ -1148,7 +1155,9 @@ export default function App() {
     setIsCabsModalOpen(true);
   };
 
-  return (
+  const googleMapsApiKey = getGoogleMapsApiKey();
+
+  const appTree = (
     <MotionConfig reducedMotion="user">
     <div className="min-h-[100dvh] bg-[#F4F6FA] text-slate-900 flex flex-col selection:bg-amber-400 selection:text-slate-950">
       {/* Full-Screen Customer App Launch Poster / Splash Screen */}
@@ -1528,7 +1537,7 @@ export default function App() {
                 routeRequiresManualQuote={routeRequiresManualQuote}
                 routeErrorMessage={routeErrorMessage}
                 travelDuration={travelDuration}
-                isExactOlaDistance={isExactOlaDistance}
+                isExactGoogleDistance={isExactGoogleDistance}
                 customerMobile={customerMobile}
                 setCustomerMobile={setCustomerMobile}
                 currentUser={currentUser}
@@ -1967,7 +1976,7 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* Interactive MapLibre GL JS Route Polyline, Manual Pin Selection & Live Driver Tracking Modal */}
+      {/* Interactive Google Maps Route Polyline, Manual Pin Selection & Live Driver Tracking Modal */}
       {mapModalState.isOpen && (
         <Suspense fallback={null}>
           <InteractiveRouteMapModal
@@ -1984,6 +1993,7 @@ export default function App() {
             durationText={travelDuration}
             routeSummary={routeSummary}
             routeProvider={routeProvider}
+            encodedPolyline={routeEncodedPolyline}
             routeGeometry={routeGeometry}
             alternatives={routeAlternatives}
             selectedRouteId={selectedRouteId}
@@ -2038,4 +2048,19 @@ export default function App() {
     </div>
     </MotionConfig>
   );
+
+  if (googleMapsApiKey) {
+    return (
+      <APIProvider
+        apiKey={googleMapsApiKey}
+        libraries={['places', 'routes', 'geometry', 'marker']}
+        language="en"
+        region="IN"
+      >
+        {appTree}
+      </APIProvider>
+    );
+  }
+
+  return appTree;
 }

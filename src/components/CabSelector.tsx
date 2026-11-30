@@ -11,7 +11,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { buildDynamicFleetList } from '../data/cabsFleet';
-import { getAdminPricingConfigSync, submitManualQuoteRequest } from '../utils/olaMapsService';
+import { getAdminPricingConfigSync, submitManualQuoteRequest } from '../utils/googleMapsService';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from '../utils/whatsapp';
 import { CabVehicle, CustomerUser, TripType } from '../types';
 import {

@@ -24,7 +24,7 @@ import {
   isValidFirst300Promo,
   buildBookingFareSnapshot
 } from '../utils/fareCalculator';
-import { Coordinates } from '../utils/olaMapsService';
+import { Coordinates } from '../utils/googleMapsService';
 import {
   sendDualBookingNotifications,
   sanitize10DigitPhone,

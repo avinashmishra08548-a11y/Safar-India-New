@@ -129,7 +129,7 @@ export default defineConfig(({ command }) => {
         output: {
           manualChunks(id) {
             if (id.includes('node_modules')) {
-              if (id.includes('maplibre-gl')) return 'maplibre-vendor';
+              if (id.includes('@vis.gl/react-google-maps')) return 'google-maps-vendor';
               if (id.includes('motion') || id.includes('framer-motion')) return 'motion-vendor';
               if (id.includes('lucide-react')) return 'lucide-icons';
               if (

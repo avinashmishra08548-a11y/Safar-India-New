@@ -1,6 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
-import * as maplibregl from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Map as GoogleMap,
+  AdvancedMarker,
+  Pin,
+  useMap,
+  useMapsLibrary
+} from '@vis.gl/react-google-maps';
 import {
   X,
   MapPin,
@@ -23,8 +28,11 @@ import {
   detectCurrentGpsLocation,
   fetchLiveDriverTelemetry,
   LiveDriverTelemetry,
-  resolveLocalCoordsSync
-} from '../utils/olaMapsService';
+  resolveLocalCoordsSync,
+  decodeEncodedPolylineToLatLng,
+  getGoogleMapsApiKey,
+  GMP_ATTRIBUTION_ID
+} from '../utils/googleMapsService';
 import { BookingRecord } from '../types';
 
 export type MapModalMode = 'route_preview' | 'pin_pickup' | 'pin_drop' | 'live_tracking';
@@ -41,6 +49,7 @@ interface InteractiveRouteMapModalProps {
   durationText?: string;
   routeSummary?: string;
   routeProvider?: string;
+  encodedPolyline?: string;
   routeGeometry?: Array<[number, number]>;
   alternatives?: RouteAlternative[];
   selectedRouteId?: string;
@@ -50,25 +59,109 @@ interface InteractiveRouteMapModalProps {
   trackingBooking?: BookingRecord | null;
 }
 
-const INDIA_MAP_STYLE: maplibregl.StyleSpecification = {
-  version: 8,
-  sources: {
-    osm_india_tiles: {
-      type: 'raster',
-      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-      tileSize: 256,
-      attribution: '© Ola Maps / MapLibre GL / OpenStreetMap India'
-    }
-  },
-  layers: [
-    {
-      id: 'osm-india-layer',
-      type: 'raster',
-      source: 'osm_india_tiles',
-      minzoom: 0,
-      maxzoom: 19
-    }
-  ]
+interface RoutePolylineControllerProps {
+  path: Coordinates[];
+  pickupCoords: Coordinates;
+  dropCoords: Coordinates;
+  focusTarget: Coordinates | null;
+  focusNonce: number;
+}
+
+/**
+ * Draws the decoded Google Routes API v2 polyline onto the active Google Map instance
+ * and automatically adjusts viewport bounds to fit both Pickup & Drop markers.
+ */
+const RoutePolylineController: React.FC<RoutePolylineControllerProps> = ({
+  path,
+  pickupCoords,
+  dropCoords,
+  focusTarget,
+  focusNonce
+}) => {
+  const map = useMap();
+  const mapsLib = useMapsLibrary('maps');
+  const coreLib = useMapsLibrary('core');
+  const casingPolylineRef = useRef<google.maps.Polyline | null>(null);
+  const strokePolylineRef = useRef<google.maps.Polyline | null>(null);
+
+  useEffect(() => {
+    if (!map || !mapsLib) return;
+
+    const cleanPath =
+      path.length >= 2 ? path : [pickupCoords, dropCoords];
+
+    // Cleanup any previous polylines
+    casingPolylineRef.current?.setMap(null);
+    strokePolylineRef.current?.setMap(null);
+
+    const casing = new mapsLib.Polyline({
+      path: cleanPath,
+      geodesic: true,
+      strokeColor: '#0F172A',
+      strokeOpacity: 0.85,
+      strokeWeight: 7,
+      zIndex: 10
+    });
+    casing.setMap(map);
+    casingPolylineRef.current = casing;
+
+    const stroke = new mapsLib.Polyline({
+      path: cleanPath,
+      geodesic: true,
+      strokeColor: '#F59E0B',
+      strokeOpacity: 0.98,
+      strokeWeight: 4,
+      zIndex: 11
+    });
+    stroke.setMap(map);
+    strokePolylineRef.current = stroke;
+
+    // Fit map bounds to show both Pickup & Drop markers plus full route polyline
+    try {
+      const LatLngBoundsCtor = coreLib?.LatLngBounds || window.google?.maps?.LatLngBounds;
+      if (LatLngBoundsCtor) {
+        const bounds = new LatLngBoundsCtor();
+        cleanPath.forEach((pt) => {
+          if (Number.isFinite(pt.lat) && Number.isFinite(pt.lng)) {
+            bounds.extend(pt);
+          }
+        });
+        bounds.extend(pickupCoords);
+        bounds.extend(dropCoords);
+        map.fitBounds(bounds, { top: 56, right: 56, bottom: 88, left: 56 });
+
+        // Prevent over-zooming when pickup and drop are identical or very close
+        const listener = window.google?.maps?.event?.addListenerOnce(map, 'idle', () => {
+          const z = map.getZoom();
+          if (typeof z === 'number' && z > 13) {
+            map.setZoom(13);
+          }
+        });
+        return () => {
+          if (listener && window.google?.maps?.event) {
+            window.google.maps.event.removeListener(listener);
+          }
+          casing.setMap(null);
+          stroke.setMap(null);
+        };
+      }
+    } catch {}
+
+    return () => {
+      casing.setMap(null);
+      stroke.setMap(null);
+    };
+  }, [map, mapsLib, coreLib, path, pickupCoords, dropCoords]);
+
+  useEffect(() => {
+    if (!map || !focusTarget || focusNonce === 0) return;
+    try {
+      map.panTo(focusTarget);
+      map.setZoom(13);
+    } catch {}
+  }, [map, focusTarget, focusNonce]);
+
+  return null;
 };
 
 export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> = ({
@@ -82,20 +175,15 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
   distanceKm,
   durationText,
   routeSummary,
-  routeProvider = 'ola_maps',
+  routeProvider = 'google_maps',
+  encodedPolyline,
   routeGeometry = [],
   alternatives = [],
-  selectedRouteId,
-  onSelectAlternativeRoute,
   onApplyPickupPin,
   onApplyDropPin,
   trackingBooking
 }) => {
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapInstanceRef = useRef<maplibregl.Map | null>(null);
-  const pickupMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const dropMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const driverMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const googleMapsApiKey = getGoogleMapsApiKey();
 
   const [activeMode, setActiveMode] = useState<MapModalMode>(
     trackingBooking ? 'live_tracking' : initialMode
@@ -133,6 +221,8 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
   const [isDetectingGps, setIsDetectingGps] = useState(false);
   const [pinNotice, setPinNotice] = useState('');
   const [pinError, setPinError] = useState('');
+  const [focusTarget, setFocusTarget] = useState<Coordinates | null>(null);
+  const [focusNonce, setFocusNonce] = useState(0);
 
   // Live Driver Tracking Telemetry state
   const [telemetryData, setTelemetryData] = useState<LiveDriverTelemetry | null>(null);
@@ -186,106 +276,20 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, activeMode, trackingBooking?.id]);
 
-  // Initialize MapLibre GL JS Map
-  useEffect(() => {
-    if (!isOpen || !mapContainerRef.current) return;
-
-    const map = new maplibregl.Map({
-      container: mapContainerRef.current,
-      style: INDIA_MAP_STYLE,
-      center: [
-        (localPickupCoords.lng + localDropCoords.lng) / 2,
-        (localPickupCoords.lat + localDropCoords.lat) / 2
-      ],
-      zoom: 6.5
-    });
-
-    map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
-    mapInstanceRef.current = map;
-
-    map.on('load', () => {
-      // Source for Alternative Routes
-      map.addSource('alt-route-source', {
-        type: 'geojson',
-        data: {
-          type: 'FeatureCollection',
-          features: []
-        }
-      });
-
-      map.addLayer({
-        id: 'alt-route-line',
-        type: 'line',
-        source: 'alt-route-source',
-        layout: {
-          'line-join': 'round',
-          'line-cap': 'round'
-        },
-        paint: {
-          'line-color': '#64748B',
-          'line-width': 4,
-          'line-dasharray': [2, 2],
-          'line-opacity': 0.75
-        }
-      });
-
-      // Source for Primary Active Route Polyline
-      map.addSource('primary-route-source', {
-        type: 'geojson',
-        data: {
-          type: 'FeatureCollection',
-          features: []
-        }
-      });
-
-      map.addLayer({
-        id: 'primary-route-casing',
-        type: 'line',
-        source: 'primary-route-source',
-        layout: {
-          'line-join': 'round',
-          'line-cap': 'round'
-        },
-        paint: {
-          'line-color': '#0F172A',
-          'line-width': 8,
-          'line-opacity': 0.85
-        }
-      });
-
-      map.addLayer({
-        id: 'primary-route-line',
-        type: 'line',
-        source: 'primary-route-source',
-        layout: {
-          'line-join': 'round',
-          'line-cap': 'round'
-        },
-        paint: {
-          'line-color': '#F59E0B',
-          'line-width': 5
-        }
-      });
-
-      updateMapPolylinesAndMarkers(map);
-    });
-
-    // Click handler for manual map pin placement
-    map.on('click', async (e: maplibregl.MapMouseEvent) => {
-      const clickedLat = Number(e.lngLat.lat.toFixed(5));
-      const clickedLng = Number(e.lngLat.lng.toFixed(5));
-      await handleMapPinDrop(clickedLat, clickedLng);
-    });
-
-    return () => {
-      pickupMarkerRef.current?.remove();
-      dropMarkerRef.current?.remove();
-      driverMarkerRef.current?.remove();
-      map.remove();
-      mapInstanceRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
+  // Decode route path into { lat, lng }[] for Google Maps Polyline
+  const routeLatLngPath = useMemo<Coordinates[]>(() => {
+    if (activeMode === 'live_tracking' && telemetryData?.geometry && telemetryData.geometry.length >= 2) {
+      return telemetryData.geometry.map(([lng, lat]) => ({ lat, lng }));
+    }
+    if (encodedPolyline && encodedPolyline.trim().length > 0) {
+      const decoded = decodeEncodedPolylineToLatLng(encodedPolyline);
+      if (decoded.length >= 2) return decoded;
+    }
+    if (routeGeometry && routeGeometry.length >= 2) {
+      return routeGeometry.map(([lng, lat]) => ({ lat, lng }));
+    }
+    return [localPickupCoords, localDropCoords];
+  }, [activeMode, telemetryData, encodedPolyline, routeGeometry, localPickupCoords, localDropCoords]);
 
   const handleMapPinDrop = async (lat: number, lng: number, targetOverride?: 'pickup' | 'drop') => {
     const target = targetOverride || pinTarget;
@@ -300,16 +304,12 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
         setLocalPickupCoords({ lat, lng });
         setLocalPickupAddress(rev.formattedAddress);
         setPinNotice(`Pickup Pin set: ${rev.formattedAddress}`);
-        if (onApplyPickupPin) {
-          onApplyPickupPin(rev.formattedAddress, { lat, lng });
-        }
+        onApplyPickupPin?.(rev.formattedAddress, { lat, lng });
       } else {
         setLocalDropCoords({ lat, lng });
         setLocalDropAddress(rev.formattedAddress);
         setPinNotice(`Drop Pin set: ${rev.formattedAddress}`);
-        if (onApplyDropPin) {
-          onApplyDropPin(rev.formattedAddress, { lat, lng });
-        }
+        onApplyDropPin?.(rev.formattedAddress, { lat, lng });
       }
     } finally {
       setIsReverseGeocoding(false);
@@ -333,10 +333,8 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
           setPinNotice(`GPS Drop Detected: ${gpsRes.address}`);
           onApplyDropPin?.(gpsRes.address, gpsRes.coords);
         }
-        mapInstanceRef.current?.flyTo({
-          center: [gpsRes.coords.lng, gpsRes.coords.lat],
-          zoom: 12
-        });
+        setFocusTarget(gpsRes.coords);
+        setFocusNonce((n) => n + 1);
       } else {
         setPinError(gpsRes.errorMessage || 'Could not detect current GPS location.');
       }
@@ -345,147 +343,28 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
     }
   };
 
-  const updateMapPolylinesAndMarkers = (map: maplibregl.Map) => {
-    if (!map.isStyleLoaded()) return;
-
-    const activeGeometry =
-      telemetryData?.geometry && telemetryData.geometry.length >= 2
-        ? telemetryData.geometry
-        : routeGeometry && routeGeometry.length >= 2
-        ? routeGeometry
-        : [
-            [localPickupCoords.lng, localPickupCoords.lat],
-            [localDropCoords.lng, localDropCoords.lat]
-          ];
-
-    const primarySource = map.getSource('primary-route-source') as maplibregl.GeoJSONSource | undefined;
-    if (primarySource) {
-      primarySource.setData({
-        type: 'FeatureCollection',
-        features: [
-          {
-            type: 'Feature',
-            properties: {},
-            geometry: {
-              type: 'LineString',
-              coordinates: activeGeometry
-            }
-          }
-        ]
-      });
-    }
-
-    const altSource = map.getSource('alt-route-source') as maplibregl.GeoJSONSource | undefined;
-    if (altSource) {
-      altSource.setData({
-        type: 'FeatureCollection',
-        features: []
-      });
-    }
-
-    // Pickup Marker (Green)
-    if (!pickupMarkerRef.current) {
-      const el = document.createElement('div');
-      el.className =
-        'px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-black shadow-lg border-2 border-white flex items-center gap-1 cursor-grab';
-      const label = document.createElement('span');
-      label.textContent = '● PICKUP';
-      el.appendChild(label);
-      const marker = new maplibregl.Marker({ element: el, draggable: true })
-        .setLngLat([localPickupCoords.lng, localPickupCoords.lat])
-        .addTo(map);
-      marker.on('dragend', () => {
-        const pos = marker.getLngLat();
-        handleMapPinDrop(Number(pos.lat.toFixed(5)), Number(pos.lng.toFixed(5)), 'pickup');
-      });
-      pickupMarkerRef.current = marker;
-    } else {
-      pickupMarkerRef.current.setLngLat([localPickupCoords.lng, localPickupCoords.lat]);
-    }
-
-    // Drop Marker (Rose/Red)
-    if (!dropMarkerRef.current) {
-      const el = document.createElement('div');
-      el.className =
-        'px-2.5 py-1 rounded-full bg-rose-600 text-white text-[11px] font-black shadow-lg border-2 border-white flex items-center gap-1 cursor-grab';
-      const label = document.createElement('span');
-      label.textContent = '⚑ DROP';
-      el.appendChild(label);
-      const marker = new maplibregl.Marker({ element: el, draggable: true })
-        .setLngLat([localDropCoords.lng, localDropCoords.lat])
-        .addTo(map);
-      marker.on('dragend', () => {
-        const pos = marker.getLngLat();
-        handleMapPinDrop(Number(pos.lat.toFixed(5)), Number(pos.lng.toFixed(5)), 'drop');
-      });
-      dropMarkerRef.current = marker;
-    } else {
-      dropMarkerRef.current.setLngLat([localDropCoords.lng, localDropCoords.lat]);
-    }
-
-    // Live Driver Cab Marker (when in live_tracking mode)
-    if (activeMode === 'live_tracking' && telemetryData?.telemetry) {
-      const { lng, lat, speedKmh } = telemetryData.telemetry;
-      const safeSpeed = Number.isFinite(Number(speedKmh)) ? Math.round(Number(speedKmh)) : 0;
-      if (!driverMarkerRef.current) {
-        const cabEl = document.createElement('div');
-        cabEl.className =
-          'px-3 py-1.5 rounded-full bg-amber-400 text-slate-950 text-xs font-black shadow-2xl border-2 border-slate-950 flex items-center gap-1.5';
-        const span = document.createElement('span');
-        span.textContent = `LIVE CAB (${safeSpeed} km/h)`;
-        cabEl.appendChild(span);
-        driverMarkerRef.current = new maplibregl.Marker({ element: cabEl })
-          .setLngLat([lng, lat])
-          .addTo(map);
-      } else {
-        driverMarkerRef.current.setLngLat([lng, lat]);
-        const el = driverMarkerRef.current.getElement();
-        if (el) {
-          el.textContent = `LIVE CAB (${safeSpeed} km/h)`;
-        }
-      }
-    } else if (driverMarkerRef.current) {
-      driverMarkerRef.current.remove();
-      driverMarkerRef.current = null;
-    }
-
-    // Fit map bounds to route
-    try {
-      const bounds = new maplibregl.LngLatBounds();
-      activeGeometry.forEach((pt) => {
-        if (Array.isArray(pt) && pt.length === 2) {
-          bounds.extend([pt[0], pt[1]]);
-        }
-      });
-      bounds.extend([localPickupCoords.lng, localPickupCoords.lat]);
-      bounds.extend([localDropCoords.lng, localDropCoords.lat]);
-      map.fitBounds(bounds, { padding: 54, maxZoom: 11, duration: 600 });
-    } catch {}
-  };
-
-  useEffect(() => {
-    if (mapInstanceRef.current && mapInstanceRef.current.isStyleLoaded()) {
-      updateMapPolylinesAndMarkers(mapInstanceRef.current);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    localPickupCoords,
-    localDropCoords,
-    routeGeometry,
-    alternatives,
-    selectedRouteId,
-    activeMode,
-    telemetryData
-  ]);
-
   if (!isOpen) return null;
 
   const providerBadgeText =
-    routeProvider === 'ola_maps'
-      ? 'Ola Maps Routing v1'
-      : routeProvider === 'mappls'
-      ? 'Mappls (Fallback Verified)'
-      : 'Ola Maps + NHAI Highway Network';
+    routeProvider === 'google_maps'
+      ? 'Google Maps Routes v2'
+      : 'Google Maps + NHAI Highway Network';
+
+  const defaultCenter: Coordinates = {
+    lat: (localPickupCoords.lat + localDropCoords.lat) / 2,
+    lng: (localPickupCoords.lng + localDropCoords.lng) / 2
+  };
+
+  const liveDriverCoords =
+    activeMode === 'live_tracking' && telemetryData?.telemetry
+      ? {
+          lat: telemetryData.telemetry.lat,
+          lng: telemetryData.telemetry.lng,
+          speedKmh: Number.isFinite(Number(telemetryData.telemetry.speedKmh))
+            ? Math.round(Number(telemetryData.telemetry.speedKmh))
+            : 0
+        }
+      : null;
 
   return (
     <div
@@ -506,16 +385,16 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
                 <h3 className="text-sm sm:text-base font-black tracking-tight truncate">
                   {activeMode === 'live_tracking'
                     ? `Live Cab & Trip Tracking — Booking #${trackingBooking?.id || 'SIC2603'}`
-                    : 'SafarIndiaCabs Interactive Road Map & Pin Selector'}
+                    : 'SafarIndiaCabs Interactive Google Route Map'}
                 </h3>
                 <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-extrabold">
                   {providerBadgeText}
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 truncate">
-                {localPickupAddress.split(',')[0]} → {localDropAddress.split(',')[0]} • Actual Road Distance:{' '}
+                {localPickupAddress.split(',')[0]} → {localDropAddress.split(',')[0]} • Road Distance:{' '}
                 <strong className="text-amber-400">{trackingBooking?.distanceKm || distanceKm} KM</strong>
-                {durationText ? ` • Est. ${durationText}` : ''}
+                {durationText ? ` • Live ETA ${durationText}` : ''}
               </p>
             </div>
           </div>
@@ -543,7 +422,7 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
               }`}
             >
               <Navigation className="w-3.5 h-3.5" />
-              <span>Route & Polylines</span>
+              <span>Route &amp; Polylines</span>
             </button>
 
             <button
@@ -607,21 +486,134 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
           </button>
         </div>
 
-        {/* Main Body: Map Canvas + Side Panel */}
+        {/* Main Body: Google Map Canvas + Side Panel */}
         <div className="grid grid-cols-1 lg:grid-cols-12 flex-1 overflow-y-auto lg:overflow-hidden">
-          {/* MapLibre GL JS Interactive Map Canvas */}
-          <div className="lg:col-span-8 relative min-h-[320px] sm:min-h-[420px] bg-slate-200">
-            <div ref={mapContainerRef} className="w-full h-full min-h-[320px] sm:min-h-[420px]" />
+          {/* Interactive Google Maps JS Canvas */}
+          <div className="lg:col-span-8 relative h-[340px] sm:h-[440px] lg:h-full lg:min-h-[480px] w-full bg-slate-100">
+            {googleMapsApiKey ? (
+              <GoogleMap
+                mapId="DEMO_MAP_ID"
+                defaultCenter={defaultCenter}
+                defaultZoom={6}
+                gestureHandling="greedy"
+                disableDefaultUI={false}
+                streetViewControl={false}
+                fullscreenControl={false}
+                internalUsageAttributionIds={[GMP_ATTRIBUTION_ID]}
+                style={{ width: '100%', height: '100%' }}
+                onClick={(ev) => {
+                  const latLng = ev.detail?.latLng;
+                  if (latLng && Number.isFinite(latLng.lat) && Number.isFinite(latLng.lng)) {
+                    handleMapPinDrop(Number(latLng.lat.toFixed(5)), Number(latLng.lng.toFixed(5)));
+                  }
+                }}
+              >
+                <RoutePolylineController
+                  path={routeLatLngPath}
+                  pickupCoords={localPickupCoords}
+                  dropCoords={localDropCoords}
+                  focusTarget={focusTarget}
+                  focusNonce={focusNonce}
+                />
+
+                {/* Pickup Marker (Green) */}
+                <AdvancedMarker
+                  position={localPickupCoords}
+                  draggable={true}
+                  title={`Pickup: ${localPickupAddress}`}
+                  onDragEnd={(ev) => {
+                    const pos = ev.latLng;
+                    if (pos) {
+                      handleMapPinDrop(
+                        Number(pos.lat().toFixed(5)),
+                        Number(pos.lng().toFixed(5)),
+                        'pickup'
+                      );
+                    }
+                  }}
+                >
+                  <div className="flex flex-col items-center">
+                    <span className="mb-1 px-2 py-0.5 rounded-full bg-emerald-700 text-white text-[10px] font-black shadow-md border border-white whitespace-nowrap">
+                      PICKUP
+                    </span>
+                    <Pin
+                      background="#059669"
+                      borderColor="#FFFFFF"
+                      glyphColor="#FFFFFF"
+                      glyph="P"
+                    />
+                  </div>
+                </AdvancedMarker>
+
+                {/* Drop-off Marker (Red) */}
+                <AdvancedMarker
+                  position={localDropCoords}
+                  draggable={true}
+                  title={`Drop: ${localDropAddress}`}
+                  onDragEnd={(ev) => {
+                    const pos = ev.latLng;
+                    if (pos) {
+                      handleMapPinDrop(
+                        Number(pos.lat().toFixed(5)),
+                        Number(pos.lng().toFixed(5)),
+                        'drop'
+                      );
+                    }
+                  }}
+                >
+                  <div className="flex flex-col items-center">
+                    <span className="mb-1 px-2 py-0.5 rounded-full bg-rose-700 text-white text-[10px] font-black shadow-md border border-white whitespace-nowrap">
+                      DROP
+                    </span>
+                    <Pin
+                      background="#E11D48"
+                      borderColor="#FFFFFF"
+                      glyphColor="#FFFFFF"
+                      glyph="D"
+                    />
+                  </div>
+                </AdvancedMarker>
+
+                {/* Live Driver Cab Marker */}
+                {liveDriverCoords && (
+                  <AdvancedMarker
+                    position={{ lat: liveDriverCoords.lat, lng: liveDriverCoords.lng }}
+                    title="Live Assigned Cab Location"
+                  >
+                    <div className="px-3 py-1.5 rounded-full bg-amber-400 text-slate-950 text-xs font-black shadow-2xl border-2 border-slate-950 flex items-center gap-1.5 whitespace-nowrap">
+                      <Car className="w-3.5 h-3.5" />
+                      <span>LIVE CAB ({liveDriverCoords.speedKmh} km/h)</span>
+                    </div>
+                  </AdvancedMarker>
+                )}
+              </GoogleMap>
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-slate-900 text-white space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-400/40 text-amber-400 flex items-center justify-center">
+                  <MapPin className="w-6 h-6" />
+                </div>
+                <h4 className="text-sm font-black">Interactive Google Map Ready</h4>
+                <p className="text-xs text-slate-300 max-w-md leading-relaxed">
+                  Configure <code className="text-amber-300 font-mono">VITE_GOOGLE_MAPS_API_KEY</code> in your
+                  Vercel environment variables to display live Google Maps tiles, green/red draggable pins, and
+                  traffic-aware route polylines. Route distance &amp; GPS detection remain active.
+                </p>
+                <div className="text-[11px] font-mono text-slate-400 bg-slate-800/80 px-3 py-2 rounded-xl border border-slate-700">
+                  {localPickupAddress.split(',')[0]} ({localPickupCoords.lat.toFixed(4)}, {localPickupCoords.lng.toFixed(4)}) →{' '}
+                  {localDropAddress.split(',')[0]} ({localDropCoords.lat.toFixed(4)}, {localDropCoords.lng.toFixed(4)})
+                </div>
+              </div>
+            )}
 
             {/* Floating Overlay Info on Map */}
-            <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:max-w-md bg-slate-950/90 backdrop-blur-md text-white px-3.5 py-2.5 rounded-2xl border border-slate-800 shadow-xl text-xs space-y-1">
+            <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:max-w-md bg-slate-950/90 backdrop-blur-md text-white px-3.5 py-2.5 rounded-2xl border border-slate-800 shadow-xl text-xs space-y-1 pointer-events-none">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-extrabold text-amber-400 flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   <span>
                     {isReverseGeocoding
                       ? 'Reverse Geocoding Pin Coordinates...'
-                      : `Click anywhere on map or drag markers to set ${pinTarget.toUpperCase()}`}
+                      : `Click map or drag green/red pins to set ${pinTarget.toUpperCase()}`}
                   </span>
                 </span>
               </div>
@@ -632,7 +624,7 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
             </div>
           </div>
 
-          {/* Right Sidebar: Route Details, Alternative Routes, or Live Driver Telemetry */}
+          {/* Right Sidebar: Route Details, Pin Coordinates, or Live Driver Telemetry */}
           <div className="lg:col-span-4 p-4 sm:p-5 bg-white border-t lg:border-t-0 lg:border-l border-slate-200 overflow-y-auto space-y-4">
             {pinNotice && (
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-start gap-2">
@@ -717,7 +709,7 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
                 {/* Assigned Driver Details Card */}
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                    Assigned Chauffeur & Cab
+                    Assigned Chauffeur &amp; Cab
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <div>
@@ -742,7 +734,7 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
                 </div>
               </div>
             ) : (
-              /* ROUTE GEOMETRY, PIN COORDINATES & ALTERNATIVE ROUTES PANEL */
+              /* ROUTE GEOMETRY & PIN COORDINATES PANEL */
               <div className="space-y-4">
                 <div className="space-y-2.5">
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
@@ -788,10 +780,10 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
                   </div>
                 </div>
 
-                {/* Best Recommended Highway Route Info (Read-Only) */}
+                {/* Best Recommended Highway Route Info */}
                 <div className="space-y-2">
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                    Best Recommended Highway Route
+                    Live Traffic-Aware Route Summary
                   </div>
 
                   <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-400 space-y-1.5">
@@ -806,10 +798,10 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
                     <div className="flex items-center gap-3 text-[11px] text-slate-600 font-medium">
                       <span className="flex items-center gap-1">
                         <Clock className="w-3 h-3 text-amber-600" />
-                        Est. {durationText || alternatives?.[0]?.durationText || 'Calculated via Road Network'}
+                        Est. {durationText || alternatives?.[0]?.durationText || 'Calculated via Google Routes'}
                       </span>
                       <span>•</span>
-                      <span className="text-emerald-700 font-bold">Verified Best Road Route</span>
+                      <span className="text-emerald-700 font-bold">Traffic-Aware Drive</span>
                     </div>
                   </div>
                 </div>
@@ -821,7 +813,7 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
               onClick={onClose}
               className="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-black text-xs transition cursor-pointer shadow-sm"
             >
-              Confirm Route & Return to Booking
+              Confirm Route &amp; Return to Booking
             </button>
           </div>
         </div>

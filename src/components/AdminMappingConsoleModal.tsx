@@ -39,7 +39,7 @@ import {
   rollbackPricingVersion,
   simulateAdminPricing,
   fetchManualQuoteRequests
-} from '../utils/olaMapsService';
+} from '../utils/googleMapsService';
 import type { LeadTimeBucket, VehicleEngineConfig } from '../../lib/pricing/index.js';
 import { BookingRecord, CabCategoryId, PaymentAuditLogRecord } from '../types';
 import { formatINR } from '../utils/fareCalculator';
@@ -998,9 +998,7 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
       'Drop_City',
       'Highway_Corridor',
       'Terrain',
-      'Ola_Maps_KM',
-      'Mappls_KM',
-      'Google_Maps_Reference_KM',
+      'Google_Routes_v2_KM',
       'Variance_Percent',
       'Estimated_Duration',
       'NHAI_Toll_INR',
@@ -1015,8 +1013,6 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
           `"${r.to}"`,
           `"${r.highway}"`,
           `"${r.terrain}"`,
-          r.olaKm,
-          r.mapplsKm,
           r.googleRefKm,
           `${r.variancePercent}%`,
           `"${r.durationText}"`,
@@ -3558,12 +3554,12 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
                 </div>
 
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4">
-                  <div className="text-[11px] font-bold text-slate-500">Provider Chain</div>
+                  <div className="text-[11px] font-bold text-slate-500">Provider Stack</div>
                   <div className="text-sm font-black text-slate-900 mt-1">
-                    Ola Maps → Mappls
+                    Google Maps Platform
                   </div>
                   <div className="text-[11px] text-emerald-700 font-bold mt-1">
-                    Zero Mixed-Provider Distances
+                    Places (New) + Routes v2
                   </div>
                 </div>
               </div>
@@ -3577,19 +3573,14 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
                 <div className="divide-y divide-slate-200 text-xs">
                   {[
                     {
-                      key: 'ola_maps',
-                      name: 'Primary: Ola Maps API (Places, Reverse Geocode & Routing v1)',
-                      role: 'Primary Provider'
-                    },
-                    {
-                      key: 'mappls',
-                      name: 'Secondary: Mappls (MapmyIndia) REST & Routing API',
-                      role: 'Approved Fallback #1'
+                      key: 'google_maps',
+                      name: 'Primary: Google Maps Platform (Places API New, Routes API v2, Geocoding)',
+                      role: 'Primary Provider (Traffic-Aware)'
                     },
                     {
                       key: 'osrm_india_road',
-                      name: 'Road Geometry Engine: OSRM India Highway Graph',
-                      role: 'Polyline & Alternative Corridor Engine'
+                      name: 'Road Geometry Fallback: OSRM India Highway Graph',
+                      role: 'Corridor Backup Engine'
                     },
                     {
                       key: 'verified_highway_network',
@@ -3688,9 +3679,7 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
                         <th className="p-2.5 font-extrabold">#</th>
                         <th className="p-2.5 font-extrabold">Intercity Corridor</th>
                         <th className="p-2.5 font-extrabold">Highway / Expressway</th>
-                        <th className="p-2.5 font-extrabold">Ola Maps KM</th>
-                        <th className="p-2.5 font-extrabold">Mappls KM</th>
-                        <th className="p-2.5 font-extrabold">Google Ref KM</th>
+                        <th className="p-2.5 font-extrabold">Google Routes v2 KM</th>
                         <th className="p-2.5 font-extrabold">Variance</th>
                         <th className="p-2.5 font-extrabold">Est. Duration</th>
                         <th className="p-2.5 font-extrabold">Status</th>
@@ -3705,9 +3694,7 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
                             <div className="text-[10px] font-semibold text-slate-500">{row.terrain}</div>
                           </td>
                           <td className="p-2.5 text-slate-700 font-semibold">{row.highway}</td>
-                          <td className="p-2.5 font-mono font-black text-slate-900">{row.olaKm} KM</td>
-                          <td className="p-2.5 font-mono font-semibold text-slate-700">{row.mapplsKm} KM</td>
-                          <td className="p-2.5 font-mono font-semibold text-slate-700">{row.googleRefKm} KM</td>
+                          <td className="p-2.5 font-mono font-black text-slate-900">{row.googleRefKm} KM</td>
                           <td className="p-2.5 font-mono font-bold text-emerald-700">{row.variancePercent}%</td>
                           <td className="p-2.5 text-slate-600 font-semibold">{row.durationText}</td>
                           <td className="p-2.5">
@@ -3991,25 +3978,24 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
             <div className="space-y-4 text-xs text-slate-700 leading-relaxed">
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
                 <h4 className="text-sm font-black text-slate-900">
-                  1. Secure Backend Proxy Architecture (`/api/maps`)
+                  1. Google Maps Platform Architecture (`VITE_GOOGLE_MAPS_API_KEY` &amp; `/api/maps`)
                 </h4>
                 <p>
-                  All mapping credentials (`OLA_MAPS_API_KEY`, `OLA_MAPS_CLIENT_ID`, `OLA_MAPS_CLIENT_SECRET`,
-                  `MAPPLS_API_KEY`) are stored strictly in server-side environment variables. Frontend web and Android
-                  clients communicate exclusively with `/api/maps` for autocomplete, reverse geocoding, route directions,
-                  and live driver telemetry.
+                  Interactive maps and client-side Places API (New) load dynamically via `@vis.gl/react-google-maps`
+                  using `VITE_GOOGLE_MAPS_API_KEY`. Server-side Routes API v2 (`TRAFFIC_AWARE` driving routes),
+                  Places proxy fallback, reverse geocoding, and live driver telemetry run through `/api/maps` with
+                  per-IP rate limiting and short-TTL caching.
                 </p>
               </div>
 
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
                 <h4 className="text-sm font-black text-slate-900">
-                  2. Actual Road Distance &amp; Non-Mixing Provider Rule
+                  2. Actual Road Distance &amp; Traffic-Aware Routing Rule
                 </h4>
                 <p>
-                  Every route calculation queries actual road geometry via Ola Maps Routing v1 (primary), falling back
-                  atomically to Mappls Routing API or the OSRM India Road Network. Straight-line Haversine distance is
-                  never used directly as a customer fare distance, and distances from different providers are never
-                  silently averaged or mixed.
+                  Every route calculation queries actual driving road distance (`distanceMeters`), live traffic
+                  duration (`duration`), and `encodedPolyline` via Google Routes API v2 (`DRIVE`, `TRAFFIC_AWARE`).
+                  Straight-line Haversine distance is never used directly as a customer fare distance.
                 </p>
               </div>
 
@@ -4028,12 +4014,12 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
 
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
                 <h4 className="text-sm font-black text-slate-900">
-                  4. Android WebView &amp; MapLibre GL Compatibility
+                  4. Android WebView &amp; Google Maps JS Compatibility
                 </h4>
                 <p>
                   `AndroidManifest.xml` declares `ACCESS_FINE_LOCATION` and `ACCESS_COARSE_LOCATION` with hardware
-                  acceleration enabled so MapLibre GL JS WebGL canvases, GPS pin detection, and live driver tracking run
-                  at 60 FPS on Android devices as well as mobile/desktop browsers.
+                  acceleration enabled so Google Maps JS interactive canvases, Advanced Markers, GPS pin detection,
+                  and live driver tracking run smoothly on Android WebViews as well as mobile and desktop browsers.
                 </p>
               </div>
             </div>

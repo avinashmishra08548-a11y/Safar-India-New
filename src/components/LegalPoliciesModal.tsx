@@ -234,7 +234,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                     <strong>Assigned Chauffeur / Fleet Partner:</strong> Only your Name, Mobile Number, Pickup/Drop location, and balance collectable amount are shared with the verified driver assigned to fulfill your ride.
                   </li>
                   <li>
-                    <strong>Payment Processors &amp; Map Providers:</strong> Razorpay (for secure payment processing) and Ola Maps / OpenStreetMap APIs (for road distance and geocoding).
+                    <strong>Payment Processors &amp; Map Providers:</strong> Razorpay (for secure payment processing) and Google Maps Platform APIs (for place search, road distance, traffic-aware duration, and geocoding).
                   </li>
                   <li>
                     <strong>Legal &amp; Law Enforcement Authorities:</strong> Only when required by applicable Indian law, court order, or government transport regulation.
