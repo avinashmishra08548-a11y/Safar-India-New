@@ -790,9 +790,8 @@ export default async function handler(req, res) {
       const allWaypoints = [resolvedOrigin, ...resolvedStopCoords, resolvedDest];
       const osrmCoordString = allWaypoints.map((pt) => `${pt.lng},${pt.lat}`).join(';');
 
-      // Helper to extract Google Routes API v2 estimated toll amount in INR
-      const extractGoogleEstimatedTollInr = (routeObj) => {
-        const prices = routeObj?.travelAdvisory?.tollInfo?.estimatedPrice;
+      // Helper to extract Google Routes API v2 estimated toll amount in INR (route-level or summed across legs)
+      const sumInrPriceList = (prices) => {
         if (!Array.isArray(prices) || prices.length === 0) return 0;
         let sumInr = 0;
         for (const item of prices) {
@@ -803,14 +802,29 @@ export default async function handler(req, res) {
             if (Number.isFinite(nanos)) sumInr += nanos;
           }
         }
-        return Math.max(0, Math.round(sumInr));
+        return sumInr;
+      };
+
+      const extractGoogleEstimatedTollInr = (routeObj) => {
+        const routePrices = routeObj?.travelAdvisory?.tollInfo?.estimatedPrice;
+        const routeSum = sumInrPriceList(routePrices);
+        if (routeSum > 0) return Math.max(0, Math.round(routeSum));
+
+        if (Array.isArray(routeObj?.legs) && routeObj.legs.length > 0) {
+          let legsSum = 0;
+          for (const leg of routeObj.legs) {
+            legsSum += sumInrPriceList(leg?.travelAdvisory?.tollInfo?.estimatedPrice);
+          }
+          if (legsSum > 0) return Math.max(0, Math.round(legsSum));
+        }
+        return 0;
       };
 
       // 1. Primary Provider: Google Maps Routes API v2 (DRIVE + TRAFFIC_AWARE + TOLLS + encodedPolyline)
       if (googleMapsApiKey) {
         const tg0 = Date.now();
         try {
-          const gBody = {
+          const buildGoogleRoutesBody = (includeFastagPass) => ({
             origin: { location: { latLng: { latitude: resolvedOrigin.lat, longitude: resolvedOrigin.lng } } },
             destination: { location: { latLng: { latitude: resolvedDest.lat, longitude: resolvedDest.lng } } },
             ...(resolvedStopCoords.length > 0
@@ -827,22 +841,33 @@ export default async function handler(req, res) {
               vehicleInfo: {
                 emissionType: 'GASOLINE'
               },
-              tollPasses: ['IN_FASTAG']
+              ...(includeFastagPass ? { tollPasses: ['IN_FASTAG'] } : {})
             },
             computeAlternativeRoutes: resolvedStopCoords.length === 0
+          });
+
+          const googleRouteHeaders = {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': googleMapsApiKey,
+            'X-Goog-Maps-Solution-ID': GMP_ATTRIBUTION_ID,
+            'X-Goog-FieldMask':
+              'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.travelAdvisory.tollInfo,routes.travelAdvisory.tollInfo.estimatedPrice,routes.legs.distanceMeters,routes.legs.duration,routes.legs.travelAdvisory.tollInfo,routes.legs.travelAdvisory.tollInfo.estimatedPrice,routes.routeLabels'
           };
 
-          const gRes = await fetch(GOOGLE_ROUTES_API_URL, {
+          let gRes = await fetch(GOOGLE_ROUTES_API_URL, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Goog-Api-Key': googleMapsApiKey,
-              'X-Goog-Maps-Solution-ID': GMP_ATTRIBUTION_ID,
-              'X-Goog-FieldMask':
-                'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.travelAdvisory.tollInfo,routes.legs.distanceMeters,routes.legs.duration,routes.routeLabels'
-            },
-            body: JSON.stringify(gBody)
+            headers: googleRouteHeaders,
+            body: JSON.stringify(buildGoogleRoutesBody(true))
           });
+
+          // If Google rejects tollPasses on an edge corridor with HTTP 400, retry cleanly with GASOLINE toll computation
+          if (!gRes.ok && gRes.status === 400) {
+            gRes = await fetch(GOOGLE_ROUTES_API_URL, {
+              method: 'POST',
+              headers: googleRouteHeaders,
+              body: JSON.stringify(buildGoogleRoutesBody(false))
+            });
+          }
 
           if (gRes.ok) {
             const gData = await gRes.json();

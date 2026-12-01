@@ -210,6 +210,11 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
     ]
   );
 
+  const displayRouteTollInr =
+    tripType === 'local'
+      ? 0
+      : Math.max(0, Math.round(Number(sampleFare.estimatedTollInr ?? safeEstimatedTollInr ?? 0)));
+
   const computedFleetFares = useMemo(
     () =>
       dynamicFleet.map((cab) => {
@@ -415,9 +420,11 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                           : 'bg-sky-100/80 text-sky-900'
                       }`}
                     >
-                      {safeEstimatedTollInr > 0
-                        ? `₹${safeEstimatedTollInr.toLocaleString('en-IN')}`
-                        : 'Included / ₹0'}
+                      {displayRouteTollInr > 0
+                        ? `${includeTolls ? '' : '+'}₹${displayRouteTollInr.toLocaleString('en-IN')}`
+                        : includeTolls
+                        ? '₹0 (Toll-Free)'
+                        : 'Extra'}
                     </span>
                   </div>
                   <div className="text-[10px] font-semibold text-slate-600">
@@ -698,13 +705,20 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                             includeTolls ? 'text-emerald-700' : 'text-amber-800'
                           }`}
                         >
-                          {includeTolls
-                            ? safeEstimatedTollInr > 0
-                              ? `₹${safeEstimatedTollInr.toLocaleString('en-IN')} (Included)`
-                              : 'Included / ₹0'
-                            : safeEstimatedTollInr > 0
-                            ? `Extra (~₹${safeEstimatedTollInr.toLocaleString('en-IN')})`
-                            : 'Included / ₹0'}
+                          {(() => {
+                            const cardTollInr = Math.max(
+                              0,
+                              Math.round(Number(activeFare.estimatedTollInr ?? displayRouteTollInr ?? 0))
+                            );
+                            if (includeTolls) {
+                              return cardTollInr > 0
+                                ? `₹${cardTollInr.toLocaleString('en-IN')} (Included)`
+                                : '₹0 (Toll-Free)';
+                            }
+                            return cardTollInr > 0
+                              ? `Extra (~₹${cardTollInr.toLocaleString('en-IN')})`
+                              : 'Extra (As per actuals)';
+                          })()}
                         </span>
                       </div>
                       <div className="flex justify-between text-slate-600">
@@ -784,13 +798,20 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                       </span>
                     </span>
                     <span className="text-[10px] font-bold whitespace-nowrap">
-                      {includeTolls
-                        ? safeEstimatedTollInr > 0
-                          ? `₹${safeEstimatedTollInr.toLocaleString('en-IN')}`
-                          : 'Included / ₹0'
-                        : safeEstimatedTollInr > 0
-                        ? `+₹${safeEstimatedTollInr.toLocaleString('en-IN')} to include`
-                        : 'As Per Actuals'}
+                      {(() => {
+                        const cardTollInr = Math.max(
+                          0,
+                          Math.round(Number(activeFare.estimatedTollInr ?? displayRouteTollInr ?? 0))
+                        );
+                        if (includeTolls) {
+                          return cardTollInr > 0
+                            ? `₹${cardTollInr.toLocaleString('en-IN')}`
+                            : '₹0 (Toll-Free)';
+                        }
+                        return cardTollInr > 0
+                          ? `+₹${cardTollInr.toLocaleString('en-IN')} to include`
+                          : 'As Per Actuals';
+                      })()}
                     </span>
                   </button>
                 ) : (

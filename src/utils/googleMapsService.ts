@@ -920,19 +920,32 @@ async function resolveLocationCoordsViaProxy(locationName: string): Promise<Coor
  * Compute road route via Google Maps JS SDK `routes` library (`Route.computeRoutes`)
  * when browser SDK is loaded and server proxy did not return a Google Routes v2 result.
  */
-function extractGoogleTollInrFromRoute(routeObj: any): number {
-  const prices = routeObj?.travelAdvisory?.tollInfo?.estimatedPrice;
+function sumGoogleInrPrices(prices: unknown): number {
   if (!Array.isArray(prices) || prices.length === 0) return 0;
   let sumInr = 0;
   for (const item of prices) {
-    if (item && String(item.currencyCode || '').toUpperCase() === 'INR') {
-      const units = Number(item.units || 0);
-      const nanos = Number(item.nanos || 0) / 1e9;
+    if (item && String((item as any).currencyCode || '').toUpperCase() === 'INR') {
+      const units = Number((item as any).units || 0);
+      const nanos = Number((item as any).nanos || 0) / 1e9;
       if (Number.isFinite(units)) sumInr += units;
       if (Number.isFinite(nanos)) sumInr += nanos;
     }
   }
-  return Math.max(0, Math.round(sumInr));
+  return sumInr;
+}
+
+function extractGoogleTollInrFromRoute(routeObj: any): number {
+  const routeSum = sumGoogleInrPrices(routeObj?.travelAdvisory?.tollInfo?.estimatedPrice);
+  if (routeSum > 0) return Math.max(0, Math.round(routeSum));
+
+  if (Array.isArray(routeObj?.legs) && routeObj.legs.length > 0) {
+    let legsSum = 0;
+    for (const leg of routeObj.legs) {
+      legsSum += sumGoogleInrPrices(leg?.travelAdvisory?.tollInfo?.estimatedPrice);
+    }
+    if (legsSum > 0) return Math.max(0, Math.round(legsSum));
+  }
+  return 0;
 }
 
 function parseGoogleRoutesDurationMinutes(durationStr: unknown, fallbackKm: number, from: string, to: string): number {
@@ -959,15 +972,15 @@ async function tryComputeRouteViaGoogleRoutesRest(
     const apiKey = getGoogleMapsApiKey();
     if (!apiKey) return null;
 
-    const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': apiKey,
-        'X-Goog-FieldMask':
-          'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.travelAdvisory.tollInfo'
-      },
-      body: JSON.stringify({
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Goog-Api-Key': apiKey,
+      'X-Goog-FieldMask':
+        'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.travelAdvisory.tollInfo,routes.travelAdvisory.tollInfo.estimatedPrice,routes.legs.travelAdvisory.tollInfo,routes.legs.travelAdvisory.tollInfo.estimatedPrice'
+    };
+
+    const buildBody = (includeFastagPass: boolean) =>
+      JSON.stringify({
         origin: { location: { latLng: { latitude: origin.lat, longitude: origin.lng } } },
         destination: { location: { latLng: { latitude: dest.lat, longitude: dest.lng } } },
         travelMode: 'DRIVE',
@@ -977,10 +990,23 @@ async function tryComputeRouteViaGoogleRoutesRest(
           vehicleInfo: {
             emissionType: 'GASOLINE'
           },
-          tollPasses: ['IN_FASTAG']
+          ...(includeFastagPass ? { tollPasses: ['IN_FASTAG'] } : {})
         }
-      })
+      });
+
+    let res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+      method: 'POST',
+      headers,
+      body: buildBody(true)
     });
+
+    if (!res.ok && res.status === 400) {
+      res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+        method: 'POST',
+        headers,
+        body: buildBody(false)
+      });
+    }
 
     if (!res.ok) return null;
     const data = await res.json();
@@ -1173,11 +1199,13 @@ export async function calculateExactRoadDistance(
     }
 
     if (res.ok && data?.success && typeof data.distanceKm === 'number' && data.distanceKm > 0) {
-      // If backend fell back because server key was unset, try Google Routes API v2 directly (with TOLLS) via VITE_GOOGLE_MAPS_API_KEY
-      if (data.provider !== 'google_maps' && pCoords && dCoords && cleanStops.length === 0) {
+      // If backend fell back because server key was unset/referrer-blocked, try Google Routes API v2 directly (with TOLLS) via VITE_GOOGLE_MAPS_API_KEY
+      const effOrigin: Coordinates | null = pCoords || data.originCoords || null;
+      const effDest: Coordinates | null = dCoords || data.destCoords || null;
+      if (data.provider !== 'google_maps' && effOrigin && effDest && cleanStops.length === 0) {
         const directGoogleRoute =
-          (await tryComputeRouteViaGoogleRoutesRest(pCoords, dCoords, pickupLocation, dropLocation)) ||
-          (await tryComputeRouteViaGoogleJsSdk(pCoords, dCoords, pickupLocation, dropLocation));
+          (await tryComputeRouteViaGoogleRoutesRest(effOrigin, effDest, pickupLocation, dropLocation)) ||
+          (await tryComputeRouteViaGoogleJsSdk(effOrigin, effDest, pickupLocation, dropLocation));
         if (directGoogleRoute) {
           clientRouteCache.set(cacheKey, directGoogleRoute);
           return directGoogleRoute;

@@ -3315,9 +3315,37 @@ export function computeTripFare(params: {
   const sliderExtraFare = Math.round(cleanExtraKm * extraKmRateUsed);
   const extraHourRate = Number(vehicleCfg?.waitingChargePerHour || 120);
 
-  // Customer-selected Highway Toll Tax (from Google Routes API v2) — State Tax / Permit logic untouched
-  const resolvedEstimatedTollInr =
-    tripType === 'local' ? 0 : Math.max(0, Math.round(Number(estimatedTollInr || 0)));
+  // Customer-selected Highway Toll Tax (Google Routes API v2 FASTag with NHAI plaza fallback)
+  // State Tax / Border Permit logic remains completely untouched.
+  const rawGoogleTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedTollInr || 0))));
+  const fallbackRouteTollInr =
+    tripType === 'roundtrip'
+      ? Math.round(Math.max(0, tollInfo.baseTollOneWay || 0) * 2)
+      : Math.round(Math.max(0, tollInfo.baseTollOneWay || 0));
+  const effectiveTollDistanceKm =
+    tripType === 'roundtrip'
+      ? Math.max(distanceKm * 2, billedDistanceKm)
+      : Math.max(distanceKm, billedDistanceKm);
+  const vehicleTollCapMultiplier = cabId === 'tempo' ? 1.45 : 1.0;
+  const maxSaneFastagTollInr = Math.max(
+    300,
+    Math.round(effectiveTollDistanceKm * 2.6 * vehicleTollCapMultiplier)
+  );
+
+  let resolvedEstimatedTollInr = 0;
+  if (tripType !== 'local') {
+    if (rawGoogleTollInr > 0) {
+      resolvedEstimatedTollInr =
+        rawGoogleTollInr <= maxSaneFastagTollInr
+          ? rawGoogleTollInr
+          : fallbackRouteTollInr > 0
+          ? fallbackRouteTollInr
+          : Math.round(effectiveTollDistanceKm * 1.5 * vehicleTollCapMultiplier);
+    } else {
+      resolvedEstimatedTollInr = fallbackRouteTollInr;
+    }
+  }
+
   const isTollIncludedByCustomer = Boolean(includeTolls) && tripType !== 'local';
   const appliedHighwayToll = isTollIncludedByCustomer ? resolvedEstimatedTollInr : 0;
 

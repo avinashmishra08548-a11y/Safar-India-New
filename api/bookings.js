@@ -1655,12 +1655,37 @@ export function computeServerTripFare({
   );
   const expresswayName = regionalCorridorName || tollInfo.expresswayName || 'National Highway Corridor';
 
-  // Optional Highway Toll Tax (from Google Routes API v2) when customer selects "Include Toll Tax"
+  // Optional Highway Toll Tax (Google Routes API v2 FASTag with NHAI plaza fallback) when customer selects "Include Toll Tax"
   // Existing State Tax / Border Permit rules remain untouched.
-  const safeEstimatedTollInr =
-    tripType === 'local'
-      ? 0
-      : Math.min(25000, Math.max(0, Math.round(Number(estimatedTollInr || 0))));
+  const rawGoogleTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedTollInr || 0))));
+  const fallbackRouteTollInr =
+    tripType === 'roundtrip'
+      ? Math.round(Math.max(0, tollInfo.baseTollOneWay || 0) * 2)
+      : Math.round(Math.max(0, tollInfo.baseTollOneWay || 0));
+  const effectiveTollDistanceKm =
+    tripType === 'roundtrip'
+      ? Math.max(parsedDistance * 2, billedDistanceKm)
+      : Math.max(parsedDistance, billedDistanceKm);
+  const vehicleTollCapMultiplier = cabId === 'tempo' ? 1.45 : 1.0;
+  const maxSaneFastagTollInr = Math.max(
+    300,
+    Math.round(effectiveTollDistanceKm * 2.6 * vehicleTollCapMultiplier)
+  );
+
+  let safeEstimatedTollInr = 0;
+  if (tripType !== 'local') {
+    if (rawGoogleTollInr > 0) {
+      safeEstimatedTollInr =
+        rawGoogleTollInr <= maxSaneFastagTollInr
+          ? rawGoogleTollInr
+          : fallbackRouteTollInr > 0
+          ? fallbackRouteTollInr
+          : Math.round(effectiveTollDistanceKm * 1.5 * vehicleTollCapMultiplier);
+    } else {
+      safeEstimatedTollInr = fallbackRouteTollInr;
+    }
+  }
+
   const appliedHighwayToll = Boolean(includeTolls) && tripType !== 'local' ? safeEstimatedTollInr : 0;
   if (appliedHighwayToll > 0) {
     totalFareBeforePromo += appliedHighwayToll;

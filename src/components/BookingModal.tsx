@@ -335,6 +335,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     routeVerified
   });
 
+  const resolvedModalTollInr =
+    tripType === 'local'
+      ? 0
+      : Math.max(0, Math.round(Number(activeFare.estimatedTollInr ?? routeEstimatedTollInr ?? 0)));
+
   const payableNowAmount = paymentMode === 'advance_20' ? activeFare.advanceFare : activeFare.totalFare;
   const balanceDueAmount = paymentMode === 'advance_20' ? activeFare.balanceDue : 0;
 
@@ -690,7 +695,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         routeGeometry,
         localPackageId,
         includeTolls: includeTollsState,
-        estimatedTollInr: routeEstimatedTollInr,
+        estimatedTollInr: resolvedModalTollInr,
         addonCarrier,
         addonPet,
         addonAssuredModel,
@@ -827,7 +832,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       routeGeometry,
       localPackageId,
       includeTolls: includeTollsState,
-      estimatedTollInr: routeEstimatedTollInr,
+      estimatedTollInr: resolvedModalTollInr,
       addonCarrier,
       addonPet,
       addonAssuredModel,
@@ -1075,12 +1080,12 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                       }`}
                     >
                       {includeTollsState
-                        ? routeEstimatedTollInr > 0
-                          ? `${formatINR(routeEstimatedTollInr)} (Included)`
-                          : 'Included / ₹0'
-                        : routeEstimatedTollInr > 0
-                        ? `Extra (~${formatINR(routeEstimatedTollInr)} est.)`
-                        : 'Included / ₹0'}
+                        ? resolvedModalTollInr > 0
+                          ? `${formatINR(resolvedModalTollInr)} (Included)`
+                          : '₹0 (Toll-Free)'
+                        : resolvedModalTollInr > 0
+                        ? `Extra (~${formatINR(resolvedModalTollInr)} est.)`
+                        : 'Extra (As per actuals)'}
                     </span>
                   </div>
                   <div className="flex justify-between text-slate-600">
@@ -1227,9 +1232,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                       : 'bg-white text-sky-900 border border-sky-200'
                   }`}
                 >
-                  {routeEstimatedTollInr > 0
-                    ? `${includeTollsState ? '' : '+'}${formatINR(routeEstimatedTollInr)}`
-                    : 'Included / ₹0'}
+                  {resolvedModalTollInr > 0
+                    ? `${includeTollsState ? '' : '+'}${formatINR(resolvedModalTollInr)}`
+                    : includeTollsState
+                    ? '₹0 (Toll-Free)'
+                    : 'Extra'}
                 </span>
               </button>
             </div>
