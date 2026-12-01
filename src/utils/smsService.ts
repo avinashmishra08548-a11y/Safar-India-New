@@ -10,6 +10,7 @@
 
 import { whatsAppService, WhatsAppService } from './whatsappService';
 import { getAdminAuthHeaders } from './adminAuth';
+import { supabase, SUPABASE_ANON_KEY, SUPABASE_URL } from '../lib/supabase';
 export { whatsAppService, WhatsAppService };
 
 export const FAST2SMS_ENDPOINT = 'https://www.fast2sms.com/dev/bulkV2';
@@ -800,6 +801,54 @@ export async function requestServerOtp(
   }
 
   const requestPromise = (async () => {
+    const supabaseBase = String(SUPABASE_URL || '').trim().replace(/\/$/, '');
+
+    // STEP 1: Try Supabase Edge Function `whatsapp-otp` (6-digit Meta Cloud API template `safarindiacabs_otp`)
+    if (supabaseBase) {
+      try {
+        const edgeRes = await fetch(`${supabaseBase}/functions/v1/whatsapp-otp`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(SUPABASE_ANON_KEY
+              ? {
+                  apikey: SUPABASE_ANON_KEY,
+                  Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+                }
+              : {})
+          },
+          body: JSON.stringify({
+            action: 'send',
+            phone: cleanPhone,
+            name: customerName,
+            forceNew
+          })
+        });
+
+        const edgeData = await edgeRes.json().catch(() => null);
+        if (edgeRes.ok && edgeData && edgeData.success && edgeData.token) {
+          const msg =
+            edgeData.message || `6-digit OTP sent to your WhatsApp (+91 ${cleanPhone})`;
+          const exp = edgeData.expiresAt || Date.now() + 10 * 60 * 1000;
+          recentClientOtpCache.set(cleanPhone, {
+            sentAt: Date.now(),
+            token: edgeData.token,
+            expiresAt: exp,
+            message: msg
+          });
+          return {
+            success: true,
+            token: edgeData.token,
+            expiresAt: exp,
+            message: msg
+          };
+        }
+      } catch (err) {
+        console.info('Supabase Edge whatsapp-otp send notice, falling back to /api:', err);
+      }
+    }
+
+    // STEP 2: Fallback to Vercel serverless `/api/send-booking-sms?endpoint=verify-otp` (6-digit crypto OTP)
     try {
       const res = await fetch('/api/send-booking-sms?endpoint=verify-otp', {
         method: 'POST',
@@ -813,56 +862,34 @@ export async function requestServerOtp(
         })
       });
 
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
-        if (data && data.success && data.token) {
-          const msg = data.message || `OTP sent to your WhatsApp (+91 ${cleanPhone})`;
-          const exp = data.expiresAt || Date.now() + 10 * 60 * 1000;
-          recentClientOtpCache.set(cleanPhone, {
-            sentAt: Date.now(),
-            token: data.token,
-            expiresAt: exp,
-            message: msg
-          });
-          return {
-            success: true,
-            token: data.token,
-            expiresAt: exp,
-            message: msg
-          };
-        }
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.success && data.token) {
+        const msg = data.message || `6-digit OTP sent to your WhatsApp (+91 ${cleanPhone})`;
+        const exp = data.expiresAt || Date.now() + 10 * 60 * 1000;
+        recentClientOtpCache.set(cleanPhone, {
+          sentAt: Date.now(),
+          token: data.token,
+          expiresAt: exp,
+          message: msg
+        });
+        return {
+          success: true,
+          token: data.token,
+          expiresAt: exp,
+          message: msg
+        };
       }
+      return {
+        success: false,
+        message: data?.error || 'Could not send WhatsApp OTP right now. Please try again.'
+      };
     } catch (err) {
       console.info('Backend /api/verify-otp send notice:', err);
+      return {
+        success: false,
+        message: 'Unable to reach OTP service right now. Please check your connection and try again.'
+      };
     }
-
-    // Static-mode fallback ONLY if server route is completely unreachable
-    const fallbackCode =
-      cached && cached.fallbackCode && Date.now() - cached.sentAt < 5 * 60 * 1000
-        ? cached.fallbackCode
-        : Math.floor(1000 + Math.random() * 9000).toString();
-
-    await whatsAppService.sendCustomerOtp(cleanPhone, fallbackCode, undefined, customerName);
-
-    const expiresAt = Date.now() + 10 * 60 * 1000;
-    const clientToken = `client_fallback.${expiresAt}.${cleanPhone}.${btoa(fallbackCode)}`;
-    const msg = `OTP sent to your WhatsApp (+91 ${cleanPhone})`;
-
-    recentClientOtpCache.set(cleanPhone, {
-      sentAt: Date.now(),
-      token: clientToken,
-      expiresAt,
-      message: msg,
-      fallbackCode
-    });
-
-    return {
-      success: true,
-      token: clientToken,
-      expiresAt,
-      message: msg,
-      isFallback: true
-    };
   })();
 
   inFlightOtpRequests.set(cleanPhone, requestPromise);
@@ -908,42 +935,65 @@ export async function retriggerWhatsAppOtpFromToken(
 export async function verifyServerOtp(
   phoneNumber: string,
   otpCode: string,
-  token: string
-): Promise<{ success: boolean; error?: string; message?: string }> {
+  token: string,
+  customerName?: string
+): Promise<{ success: boolean; error?: string; message?: string; supabaseUserId?: string }> {
   const cleanPhone = sanitize10DigitPhone(phoneNumber);
   const cleanOtp = String(otpCode || '').replace(/\D/g, '').trim();
 
-  if (cleanOtp.length !== 4) {
-    const msg = 'Please enter the 4-digit OTP received on your WhatsApp.';
+  if (cleanOtp.length !== 6) {
+    const msg = 'Please enter the 6-digit OTP received on your WhatsApp.';
     return { success: false, error: msg, message: msg };
   }
 
-  // If client-side fallback token
-  if (token && token.startsWith('client_fallback.')) {
-    const parts = token.split('.');
-    const expiresAt = Number(parts[1]);
-    const tokenPhone = parts[2];
-    const encodedOtp = parts[3];
-
-    if (tokenPhone !== cleanPhone) {
-      const msg = 'Phone number changed. Please click "Get OTP on WhatsApp" again.';
-      return { success: false, error: msg, message: msg };
-    }
-    if (Date.now() > expiresAt) {
-      const msg = 'Verification code has expired. Please click "Resend OTP".';
-      return { success: false, error: msg, message: msg };
-    }
+  // Route to Supabase Edge Function if OTP session was created by `whatsapp-otp`
+  if (token && token.startsWith('sb_otp.')) {
+    const supabaseBase = String(SUPABASE_URL || '').trim().replace(/\/$/, '');
     try {
-      const realOtp = atob(encodedOtp);
-      if (cleanOtp === realOtp) {
+      const edgeRes = await fetch(`${supabaseBase}/functions/v1/whatsapp-otp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(SUPABASE_ANON_KEY
+            ? {
+                apikey: SUPABASE_ANON_KEY,
+                Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+              }
+            : {})
+        },
+        body: JSON.stringify({
+          action: 'verify',
+          phone: cleanPhone,
+          otp: cleanOtp,
+          name: customerName || 'Traveler',
+          token
+        })
+      });
+
+      const data = await edgeRes.json().catch(() => null);
+      if (edgeRes.ok && data && data.success && data.verified) {
         recentClientOtpCache.delete(cleanPhone);
-        return { success: true, message: 'Verified' };
+        // Complete Supabase Auth sign-in session if magic link token hash was minted
+        if (data.tokenHash) {
+          try {
+            await supabase.auth.verifyOtp({
+              token_hash: String(data.tokenHash),
+              type: 'magiclink'
+            });
+          } catch {}
+        }
+        return {
+          success: true,
+          message: 'Verified',
+          supabaseUserId: data.user?.supabaseUserId || undefined
+        };
       }
-      const msg = 'Incorrect OTP. Please check your WhatsApp (+91 ' + cleanPhone + ').';
-      return { success: false, error: msg, message: msg };
+      const errMsg =
+        data?.error || `Incorrect 6-digit OTP. Please check your WhatsApp (+91 ${cleanPhone}).`;
+      return { success: false, error: errMsg, message: errMsg };
     } catch {
-      const msg = 'Invalid verification token.';
-      return { success: false, error: msg, message: msg };
+      const errMsg = 'Network error verifying code. Please try again.';
+      return { success: false, error: errMsg, message: errMsg };
     }
   }
 
@@ -967,13 +1017,13 @@ export async function verifyServerOtp(
       return { success: true, message: 'Verified' };
     }
     const errMsg =
-      data?.error || `Incorrect OTP. Please check your WhatsApp (+91 ${cleanPhone}).`;
+      data?.error || `Incorrect 6-digit OTP. Please check your WhatsApp (+91 ${cleanPhone}).`;
     return {
       success: false,
       error: errMsg,
       message: errMsg
     };
-  } catch (err: any) {
+  } catch {
     const errMsg = 'Network error verifying code. Please try again.';
     return {
       success: false,

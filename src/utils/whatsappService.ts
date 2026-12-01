@@ -343,8 +343,8 @@ export class WhatsAppService {
     ].join('\n');
 
     const templateConfig: WhatsAppTemplateConfig = {
-      name: 'otp_verification',
-      language: 'en_US',
+      name: 'safarindiacabs_otp',
+      language: 'en',
       recipientName: customerName || 'Traveler',
       referenceId: cleanOtp,
       params: [cleanOtp],
@@ -406,20 +406,20 @@ export class WhatsAppService {
     const formattedCab = formatCabCategoryFull(details?.cabClass);
 
     const templateConfig: WhatsAppTemplateConfig = {
-      name: 'safar_booking_confirmed_v1',
-      language: 'en_US',
+      name: 'booking_confirmed_customer',
+      language: 'en',
       recipientName: customerName,
       referenceId: cleanId,
       params: [
-        customerName,
         cleanId,
+        'Intercity Cab',
         pickup,
         drop,
         formattedDate,
         formattedCab,
-        `${formatWhatsAppAmount(fare)}/-`,
-        `${formatWhatsAppAmount(details?.paidAmount ?? 0)}/-`,
-        `${formatWhatsAppAmount(details?.balanceAmount ?? 0)}/- (Toll & Parking Extra)`
+        `Rs. ${formatWhatsAppAmount(fare)}`,
+        `Rs. ${formatWhatsAppAmount(details?.paidAmount ?? 0)}`,
+        `Rs. ${formatWhatsAppAmount(details?.balanceAmount ?? 0)}`
       ],
       backups: [
         {
@@ -486,21 +486,20 @@ export class WhatsAppService {
     ].join('\n');
 
     const templateConfig: WhatsAppTemplateConfig = {
-      name: 'safar_admin_booking_alert_v1',
-      language: 'en_US',
+      name: 'new_booking_admin',
+      language: 'en',
       recipientName: 'Fleet Admin',
       referenceId: cleanId,
       params: [
         cleanId,
         customerName,
         `+91 ${cleanCustomerPhone}`,
-        pickup,
-        drop,
+        'Intercity Cab',
+        `${pickup} to ${drop}`,
         formattedDate,
         formattedCab,
-        `${formatWhatsAppAmount(details?.totalFare ?? 0)}/-`,
-        `${formatWhatsAppAmount(details?.paidAmount ?? 0)}/-`,
-        `${formatWhatsAppAmount(details?.balanceAmount ?? 0)}/- (Toll & Parking Extra)`
+        `Rs. ${formatWhatsAppAmount(details?.totalFare ?? 0)}`,
+        `Rs. ${formatWhatsAppAmount(details?.paidAmount ?? 0)}`
       ],
       backups: [
         {
@@ -567,20 +566,19 @@ export class WhatsAppService {
     const vehicleStr = `${shortVehicle} (${details?.vehicleNumber || 'Assigned'})`;
 
     const templateConfig: WhatsAppTemplateConfig = {
-      name: 'safar_driver_pickup_details',
-      language: 'en_US',
+      name: 'driver_pickup_alert',
+      language: 'en',
       recipientName: driverName || 'Driver Partner',
       referenceId: cleanId,
       params: [
-        driverName || 'Driver Partner',
         cleanId,
         customerName,
         `+91 ${formatClean10DigitPhone(customerPhone)}`,
         pickup,
         drop,
         formattedDate,
-        vehicleStr,
-        `₹${formatWhatsAppAmount(details?.balanceAmount ?? 0)}/-`
+        details?.vehicleNumber || 'Assigned',
+        `Rs. ${formatWhatsAppAmount(details?.balanceAmount ?? 0)}`
       ],
       backups: [
         {
@@ -638,8 +636,8 @@ export class WhatsAppService {
     const formattedCategory = formatCabCategoryFull(details?.cabClass || vehicleName);
 
     const templateConfig: WhatsAppTemplateConfig = {
-      name: 'safar_customer_driver_details',
-      language: 'en_US',
+      name: 'driver_assigned_customer',
+      language: 'en',
       recipientName: customerName,
       referenceId: cleanId,
       params: [
@@ -647,12 +645,9 @@ export class WhatsAppService {
         cleanId,
         driverName,
         `+91 ${formatClean10DigitPhone(driverPhoneNo)}`,
-        formattedCategory,
+        vehicleName || formattedCategory,
         vehicleNumber,
-        details?.pickup || 'Pickup',
-        details?.drop || 'Drop',
-        formattedDate,
-        `₹${formatWhatsAppAmount(details?.balanceAmount ?? 0)}/-`
+        formattedDate
       ],
       backups: [
         {

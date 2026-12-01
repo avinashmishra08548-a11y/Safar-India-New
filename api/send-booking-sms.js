@@ -1018,26 +1018,39 @@ export async function dispatchBookingConfirmationNotifications(booking) {
     `⚡ *Action Required:* Assign driver & vehicle from Owner Panel.`
   ].join('\n');
 
+  const rawTripType = String(booking.tripType || 'oneway').toLowerCase();
+  const tripTypeLabel =
+    rawTripType === 'roundtrip'
+      ? 'Round Trip'
+      : rawTripType === 'local'
+      ? 'Local Rental'
+      : rawTripType === 'airport'
+      ? 'Airport Transfer'
+      : 'One-Way Outstation';
+
   const customerTemplateConfig = {
-    name: process.env.WHATSAPP_BOOKING_TEMPLATE || process.env.INTERAKT_BOOKING_TEMPLATE || 'booking_confirmation',
+    name:
+      process.env.WHATSAPP_BOOKING_TEMPLATE ||
+      process.env.INTERAKT_BOOKING_TEMPLATE ||
+      'booking_confirmed_customer',
     language: 'en',
     recipientName: customerName,
     referenceId: cleanId,
     params: [
-      customerName,
       cleanId,
+      tripTypeLabel,
       pickupCity,
       dropCity,
       travelDateTime,
       cabClass,
-      `${totalFareStr}/-`,
-      `${advanceStr}/-`,
-      `${balanceStr}/- (Toll & Parking Extra)`
+      `Rs. ${totalFareStr}`,
+      `Rs. ${advanceStr}`,
+      `Rs. ${balanceStr}`
     ],
     backups: [
       {
-        name: 'safar_booking_confirmed_v1',
-        language: 'en_US',
+        name: 'booking_confirmation',
+        language: 'en',
         params: [
           customerName,
           cleanId,
@@ -1051,14 +1064,6 @@ export async function dispatchBookingConfirmationNotifications(booking) {
         ]
       },
       {
-        name: 'safar_lib_order_confirmed',
-        language: 'en_US',
-        params: [
-          customerName,
-          `${cleanId} (${pickupCity} to ${dropCity} on ${travelDateTime}, Cab: ${cabClass})`
-        ]
-      },
-      {
         name: 'safar_ride_update',
         language: 'en_US',
         params: [
@@ -1066,21 +1071,12 @@ export async function dispatchBookingConfirmationNotifications(booking) {
           cleanId,
           `RIDE CONFIRMED | Route: ${pickupCity} to ${dropCity} (${travelDateTime}) | Cab: ${cabClass} | Total: Rs.${totalFareStr}/- | Advance: Rs.${advanceStr}/- | Balance: Rs.${balanceStr}/- (Toll & Parking Extra)`
         ]
-      },
-      {
-        name: 'safar_account_notice',
-        language: 'en_US',
-        params: [
-          customerName,
-          cleanId,
-          `Confirmed Cab Booking (${pickupCity} to ${dropCity} on ${travelDateTime})`
-        ]
       }
     ]
   };
 
   const adminTemplateConfig = {
-    name: process.env.WHATSAPP_ADMIN_BOOKING_TEMPLATE || 'new_booking_alert',
+    name: process.env.WHATSAPP_ADMIN_BOOKING_TEMPLATE || 'new_booking_admin',
     language: 'en',
     recipientName: 'Fleet Admin',
     referenceId: `ADMIN-${cleanId}`,
@@ -1088,18 +1084,17 @@ export async function dispatchBookingConfirmationNotifications(booking) {
       cleanId,
       customerName,
       `+91 ${customerPhone}`,
-      pickupCity,
-      dropCity,
+      tripTypeLabel,
+      `${pickupCity} to ${dropCity}`,
       travelDateTime,
       cabClass,
-      totalFareStr,
-      advanceStr,
-      `${balanceStr} (Toll & Parking Extra)`
+      `Rs. ${totalFareStr}`,
+      `Rs. ${advanceStr}`
     ],
     backups: [
       {
-        name: 'safar_admin_booking_alert_v1',
-        language: 'en_US',
+        name: 'new_booking_alert',
+        language: 'en',
         params: [
           cleanId,
           customerName,
@@ -1328,7 +1323,7 @@ async function handleAssignDriverNotification(req, res, body) {
       name:
         process.env.WHATSAPP_DRIVER_CUSTOMER_TEMPLATE ||
         process.env.INTERAKT_DRIVER_CUSTOMER_TEMPLATE ||
-        'driver_allotment_customer',
+        'driver_assigned_customer',
       language: 'en',
       recipientName: customerName,
       referenceId: `DRV-CUST-${cleanId}`,
@@ -1337,17 +1332,14 @@ async function handleAssignDriverNotification(req, res, body) {
         cleanId,
         driverName || 'Assigned Driver',
         `+91 ${cleanDriverPhone || driverPhone}`,
-        vehicleCategoryFull,
+        shortVehicle,
         regNo,
-        pickup,
-        drop,
-        dateFormatted,
-        `₹${balanceFormatted}/-`
+        dateFormatted
       ],
       backups: [
         {
-          name: 'safar_customer_driver_details',
-          language: 'en_US',
+          name: 'driver_allotment_customer',
+          language: 'en',
           params: [
             customerName,
             cleanId,
@@ -1377,40 +1369,24 @@ async function handleAssignDriverNotification(req, res, body) {
       name:
         process.env.WHATSAPP_DRIVER_DUTY_TEMPLATE ||
         process.env.INTERAKT_DRIVER_DUTY_TEMPLATE ||
-        'new_pickup_assignment',
+        'driver_pickup_alert',
       language: 'en',
       recipientName: driverName || 'Driver Partner',
       referenceId: `DRV-DUTY-${cleanId}`,
       params: [
-        driverName || 'Driver Partner',
         cleanId,
         customerName,
         `+91 ${cleanCustomerPhone}`,
-        pickup,
+        pickupAddressLine || pickup,
         drop,
         dateFormatted,
-        `${shortVehicle} (${regNo})`,
-        `₹${balanceFormatted}/-`
+        regNo,
+        `Rs. ${balanceFormatted}`
       ],
       backups: [
         {
-          name: 'driver_allotment_driver',
+          name: 'new_pickup_assignment',
           language: 'en',
-          params: [
-            driverName || 'Driver Partner',
-            cleanId,
-            customerName,
-            `+91 ${cleanCustomerPhone}`,
-            pickup,
-            drop,
-            dateFormatted,
-            `${shortVehicle} (${regNo})`,
-            `₹${balanceFormatted}/-`
-          ]
-        },
-        {
-          name: 'safar_driver_pickup_details',
-          language: 'en_US',
           params: [
             driverName || 'Driver Partner',
             cleanId,
@@ -1889,7 +1865,7 @@ async function dispatchOtpViaWhatsApp(clean10DigitPhone, otp, customerName = 'Tr
     null,
     null,
     {
-      name: process.env.WHATSAPP_OTP_TEMPLATE || process.env.INTERAKT_OTP_TEMPLATE || 'otp_verification',
+      name: process.env.WHATSAPP_OTP_TEMPLATE || process.env.INTERAKT_OTP_TEMPLATE || 'safarindiacabs_otp',
       language: 'en',
       recipientName: safeName,
       referenceId: `OTP-${otp}`,
@@ -1899,7 +1875,8 @@ async function dispatchOtpViaWhatsApp(clean10DigitPhone, otp, customerName = 'Tr
         {
           name: 'otp_verification',
           language: 'en',
-          params: [safeName, otp]
+          params: [otp],
+          buttonValues: { '0': [otp] }
         },
         {
           name: 'safar_booking_pin_update',
@@ -2016,7 +1993,7 @@ async function handleVerifyOtp(req, res, body) {
         sessionToken = existing.token;
         createdAt = existing.createdAt;
       } else {
-        generatedOtp = Math.floor(1000 + Math.random() * 9000).toString();
+        generatedOtp = String(crypto.randomInt(100000, 1000000));
         expiresAt = now + 10 * 60 * 1000;
         const signature = generateOtpSignature(cleanPhone, generatedOtp, expiresAt);
         sessionToken = `${signature}.${expiresAt}.${cleanPhone}`;
@@ -2043,7 +2020,8 @@ async function handleVerifyOtp(req, res, body) {
 
       return res.status(200).json({
         success: true,
-        message: `OTP sent to your WhatsApp (+91 ${cleanPhone})`,
+        otpLength: 6,
+        message: `6-digit OTP sent to your WhatsApp (+91 ${cleanPhone})`,
         token: sessionToken,
         expiresAt,
         waDelivered,
@@ -2055,10 +2033,10 @@ async function handleVerifyOtp(req, res, body) {
 
     if (action === 'verify') {
       const inputCleanOtp = String(otp || '').replace(/\D/g, '').trim();
-      if (inputCleanOtp.length !== 4) {
+      if (inputCleanOtp.length !== 6) {
         return res
           .status(400)
-          .json({ success: false, error: 'Please enter the 4-digit OTP received on your WhatsApp' });
+          .json({ success: false, error: 'Please enter the 6-digit OTP received on your WhatsApp' });
       }
 
       const cached = ACTIVE_OTP_CACHE.get(cleanPhone);
@@ -2097,11 +2075,12 @@ async function handleVerifyOtp(req, res, body) {
       }
 
       const calculatedSignature = generateOtpSignature(cleanPhone, inputCleanOtp, expiresAt);
-
-      if (calculatedSignature !== expectedSignature) {
+      const a = Buffer.from(calculatedSignature, 'utf8');
+      const b = Buffer.from(String(expectedSignature || ''), 'utf8');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
         return res.status(400).json({
           success: false,
-          error: 'Incorrect OTP. Please enter the 4-digit OTP sent to your WhatsApp.'
+          error: 'Incorrect OTP. Please enter the 6-digit OTP sent to your WhatsApp.'
         });
       }
 
@@ -2258,6 +2237,396 @@ async function handleSendWhatsAppEndpoint(req, res, body) {
 }
 
 // ============================================================================
+// 7. META ONE-CLICK TEMPLATE CREATOR, RIDE SEARCH TRACKER & ABANDONED REMINDERS
+// ============================================================================
+const SAFAR_META_TEMPLATES_SERVER = [
+  {
+    name: 'safarindiacabs_otp',
+    category: 'AUTHENTICATION',
+    language: 'en',
+    allow_category_change: false,
+    components: [
+      { type: 'BODY', add_security_recommendation: true },
+      { type: 'FOOTER', code_expiration_minutes: 10 },
+      { type: 'BUTTONS', buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: 'Copy Code' }] }
+    ]
+  },
+  {
+    name: 'booking_confirmed_customer',
+    category: 'UTILITY',
+    language: 'en',
+    allow_category_change: true,
+    components: [
+      {
+        type: 'BODY',
+        text: 'SafarIndiaCabs Booking Confirmed! Booking ID: {{1}}. Trip Type: {{2}}. Pickup: {{3}}. Drop: {{4}}. Date & Time: {{5}}. Vehicle: {{6}}. Total Fare: {{7}}. Advance Paid: {{8}}. Balance Due: {{9}}. Driver details will be shared prior to pickup. 24x7 Support: +91 9570571516.',
+        example: {
+          body_text: [
+            [
+              'SIC2605',
+              'One-Way Outstation',
+              'Delhi Airport T3',
+              'Chandigarh',
+              '15 Dec 2026 @ 08:00 AM',
+              'Sedan AC (Maruti Dzire)',
+              'Rs. 3,499',
+              'Rs. 700',
+              'Rs. 2,799'
+            ]
+          ]
+        }
+      },
+      { type: 'FOOTER', text: 'SafarIndiaCabs • Safe Intercity Travel' }
+    ]
+  },
+  {
+    name: 'new_booking_admin',
+    category: 'UTILITY',
+    language: 'en',
+    allow_category_change: true,
+    components: [
+      {
+        type: 'BODY',
+        text: 'New Booking Alert! Booking ID: {{1}}. Customer: {{2}} ({{3}}). Trip Type: {{4}}. Route: {{5}}. Date & Time: {{6}}. Vehicle: {{7}}. Total Fare: {{8}}. Advance Paid: {{9}}. Please assign driver & cab from the Admin Panel.',
+        example: {
+          body_text: [
+            [
+              'SIC2605',
+              'Rahul Sharma',
+              '+91 9876543210',
+              'One-Way',
+              'Delhi Airport T3 to Chandigarh',
+              '15 Dec 2026 @ 08:00 AM',
+              'Sedan AC (Maruti Dzire)',
+              'Rs. 3,499',
+              'Rs. 700'
+            ]
+          ]
+        }
+      },
+      { type: 'FOOTER', text: 'SafarIndiaCabs Dispatch Desk' }
+    ]
+  },
+  {
+    name: 'driver_assigned_customer',
+    category: 'UTILITY',
+    language: 'en',
+    allow_category_change: true,
+    components: [
+      {
+        type: 'BODY',
+        text: 'Hello {{1}}, your driver has been assigned for SafarIndiaCabs Booking {{2}}. Driver Name: {{3}}. Driver Phone: {{4}}. Car Model: {{5}}. Plate Number: {{6}}. Pickup Date & Time: {{7}}. Have a safe journey! Helpline: +91 9570571516.',
+        example: {
+          body_text: [
+            [
+              'Rahul Sharma',
+              'SIC2605',
+              'Gurpreet Singh',
+              '+91 9815012345',
+              'Maruti Suzuki Dzire AC',
+              'PB 01 C 4821',
+              '15 Dec 2026 @ 08:00 AM'
+            ]
+          ]
+        }
+      },
+      { type: 'FOOTER', text: 'SafarIndiaCabs • Verified Chauffeur' }
+    ]
+  },
+  {
+    name: 'driver_pickup_alert',
+    category: 'UTILITY',
+    language: 'en',
+    allow_category_change: true,
+    components: [
+      {
+        type: 'BODY',
+        text: 'New Pickup Duty Assigned! Booking ID: {{1}}. Passenger: {{2}} ({{3}}). Pickup Address: {{4}}. Drop City: {{5}}. Date & Time: {{6}}. Car Number: {{7}}. Collect Balance Cash: {{8}}. Please call passenger promptly and arrive 15 mins early.',
+        example: {
+          body_text: [
+            [
+              'SIC2605',
+              'Rahul Sharma',
+              '+91 9876543210',
+              'Terminal 3 IGI Airport, New Delhi',
+              'Chandigarh',
+              '15 Dec 2026 @ 08:00 AM',
+              'PB 01 C 4821',
+              'Rs. 2,799'
+            ]
+          ]
+        }
+      },
+      { type: 'FOOTER', text: 'SafarIndiaCabs Dispatch • +91 9570571516' }
+    ]
+  },
+  {
+    name: 'abandoned_search_reminder',
+    category: 'MARKETING',
+    language: 'en',
+    allow_category_change: true,
+    components: [
+      {
+        type: 'BODY',
+        text: 'Hi {{1}}, still planning your cab from {{2}} to {{3}}? Lock in your verified AC cab starting at {{4}} with just 20% advance and zero return fare on SafarIndiaCabs. Complete your booking now at https://safarindiacabs.com or call +91 9570571516.',
+        example: {
+          body_text: [['Rahul', 'Delhi NCR', 'Jaipur', 'Rs. 2,793']]
+        }
+      },
+      { type: 'FOOTER', text: 'SafarIndiaCabs • Honest Intercity Fares' },
+      {
+        type: 'BUTTONS',
+        buttons: [{ type: 'URL', text: 'Book Cab Now', url: 'https://safarindiacabs.com' }]
+      }
+    ]
+  }
+];
+
+function getServerSupabaseRestConfig() {
+  const url = (
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/$/, '');
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  return { url, serviceKey, isConfigured: Boolean(url && serviceKey) };
+}
+
+async function handleSetupWhatsAppTemplates(req, res) {
+  const cfg = getMetaWhatsAppConfig();
+  const wabaId = (
+    process.env.WHATSAPP_WABA_ID ||
+    process.env.META_WHATSAPP_WABA_ID ||
+    cfg.wabaId ||
+    ''
+  ).trim();
+  const token = cfg.token;
+
+  if (!wabaId || !token) {
+    return res.status(500).json({
+      success: false,
+      error:
+        'Missing WHATSAPP_WABA_ID or WHATSAPP_ACCESS_TOKEN in server environment variables.'
+    });
+  }
+
+  const safeVersion = /^v\d+\.\d+$/.test(META_GRAPH_API_VERSION) ? META_GRAPH_API_VERSION : 'v22.0';
+  const endpoint = `https://graph.facebook.com/${safeVersion}/${encodeURIComponent(wabaId)}/message_templates`;
+
+  const results = [];
+  for (const tpl of SAFAR_META_TEMPLATES_SERVER) {
+    try {
+      const apiRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(tpl)
+      });
+      const data = await apiRes.json().catch(() => null);
+      if (apiRes.ok && data?.id) {
+        results.push({
+          name: tpl.name,
+          category: tpl.category,
+          language: tpl.language,
+          success: true,
+          status: data.status || 'PENDING',
+          templateId: String(data.id)
+        });
+        continue;
+      }
+
+      const errMsg = String(data?.error?.error_user_msg || data?.error?.message || `HTTP ${apiRes.status}`);
+      const subcode = Number(data?.error?.error_subcode || 0);
+      const isDuplicate =
+        subcode === 2388024 ||
+        /already exists|duplicate|content in this language/i.test(errMsg);
+
+      results.push({
+        name: tpl.name,
+        category: tpl.category,
+        language: tpl.language,
+        success: isDuplicate,
+        alreadyExists: isDuplicate,
+        status: isDuplicate ? 'ALREADY_EXISTS' : 'FAILED',
+        error: isDuplicate ? undefined : errMsg
+      });
+    } catch (err) {
+      results.push({
+        name: tpl.name,
+        category: tpl.category,
+        language: tpl.language,
+        success: false,
+        status: 'FAILED',
+        error: err?.message || 'Network error creating template'
+      });
+    }
+  }
+
+  const okCount = results.filter((r) => r.success).length;
+  return res.status(200).json({
+    success: okCount > 0,
+    wabaId,
+    graphVersion: safeVersion,
+    summary: `${okCount}/${SAFAR_META_TEMPLATES_SERVER.length} templates submitted or already active on Meta WABA`,
+    results
+  });
+}
+
+async function handleTrackRideSearch(req, res, body) {
+  const cleanPhone = sanitize10Digit(body?.customerPhone || body?.phone);
+  if (cleanPhone.length !== 10) {
+    return res.status(400).json({ success: false, error: 'Valid 10-digit customer phone required' });
+  }
+
+  const sb = getServerSupabaseRestConfig();
+  if (!sb.isConfigured) {
+    return res.status(200).json({ success: true, stored: false, reason: 'Supabase service key not set' });
+  }
+
+  const headers = {
+    apikey: sb.serviceKey,
+    Authorization: `Bearer ${sb.serviceKey}`,
+    'Content-Type': 'application/json',
+    Prefer: 'return=minimal'
+  };
+
+  if (body?.action === 'mark_booked') {
+    const bookingId = String(body?.bookingId || '').replace(/^#/, '').trim().toUpperCase();
+    await fetch(
+      `${sb.url}/rest/v1/ride_searches?customer_phone=eq.${encodeURIComponent(cleanPhone)}&status=eq.SEARCHED`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          status: 'BOOKED',
+          booking_id: bookingId || null,
+          updated_at: new Date().toISOString()
+        })
+      }
+    ).catch(() => null);
+    return res.status(200).json({ success: true, markedBooked: true });
+  }
+
+  const pickupCity = String(body?.pickupCity || '').trim().slice(0, 120);
+  const dropCity = String(body?.dropCity || '').trim().slice(0, 120);
+  if (!pickupCity || !dropCity) {
+    return res.status(400).json({ success: false, error: 'pickupCity and dropCity are required' });
+  }
+
+  const payload = {
+    customer_phone: cleanPhone,
+    customer_name: String(body?.customerName || 'Traveler').trim().slice(0, 80) || 'Traveler',
+    trip_type: String(body?.tripType || 'oneway').slice(0, 30),
+    pickup_city: pickupCity,
+    drop_city: dropCity,
+    pickup_date: body?.pickupDate ? String(body.pickupDate).slice(0, 30) : null,
+    distance_km: Math.max(0, Math.round(Number(body?.distanceKm || 0))),
+    estimated_fare: Math.max(0, Math.round(Number(body?.estimatedFare || 0))),
+    status: 'SEARCHED'
+  };
+
+  const insertRes = await fetch(`${sb.url}/rest/v1/ride_searches`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload)
+  }).catch(() => null);
+
+  return res.status(200).json({
+    success: Boolean(insertRes?.ok),
+    stored: Boolean(insertRes?.ok)
+  });
+}
+
+async function handleAbandonedSearchReminders(req, res) {
+  const sb = getServerSupabaseRestConfig();
+  if (!sb.isConfigured) {
+    return res.status(500).json({
+      success: false,
+      error: 'Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in server environment.'
+    });
+  }
+
+  const headers = {
+    apikey: sb.serviceKey,
+    Authorization: `Bearer ${sb.serviceKey}`,
+    'Content-Type': 'application/json'
+  };
+
+  const fifteenMinsAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+  const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const queryUrl = `${sb.url}/rest/v1/ride_searches?status=eq.SEARCHED&created_at=lte.${encodeURIComponent(
+    fifteenMinsAgo
+  )}&created_at=gte.${encodeURIComponent(twentyFourHoursAgo)}&order=created_at.asc&limit=50`;
+
+  const listRes = await fetch(queryUrl, { method: 'GET', headers });
+  const rows = listRes.ok ? await listRes.json().catch(() => []) : [];
+  if (!Array.isArray(rows)) {
+    return res.status(500).json({ success: false, error: 'Failed to query ride_searches table' });
+  }
+
+  const templateName = (
+    process.env.WHATSAPP_ABANDONED_REMINDER_TEMPLATE || 'abandoned_search_reminder'
+  ).trim();
+  const processedPhones = new Set();
+  let remindedCount = 0;
+  let skippedBookedCount = 0;
+  let failedCount = 0;
+
+  for (const row of rows) {
+    const cleanPhone = sanitize10Digit(row.customer_phone);
+    if (cleanPhone.length !== 10 || processedPhones.has(cleanPhone)) {
+      await fetch(`${sb.url}/rest/v1/ride_searches?id=eq.${encodeURIComponent(row.id)}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ status: 'EXPIRED', updated_at: new Date().toISOString() })
+      }).catch(() => null);
+      continue;
+    }
+
+    const firstName = String(row.customer_name || 'Traveler').trim().split(/\s+/)[0] || 'Traveler';
+    const fareStr = `Rs. ${Math.round(Number(row.estimated_fare || 1499)).toLocaleString('en-IN')}`;
+    const fallbackText = `Hi ${firstName}, still planning your cab from ${row.pickup_city} to ${row.drop_city}? Lock in your verified AC cab starting at ${fareStr} with 20% advance at https://safarindiacabs.com`;
+
+    const waRes = await sendWhatsAppCloudMessage(cleanPhone, fallbackText, null, null, {
+      name: templateName,
+      language: 'en',
+      recipientName: firstName,
+      referenceId: `REM-${row.id}`,
+      params: [firstName, row.pickup_city, row.drop_city, fareStr]
+    });
+
+    if (waRes?.success) {
+      remindedCount++;
+      processedPhones.add(cleanPhone);
+      await fetch(`${sb.url}/rest/v1/ride_searches?id=eq.${encodeURIComponent(row.id)}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          status: 'REMINDED',
+          reminder_sent_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        })
+      }).catch(() => null);
+    } else {
+      failedCount++;
+    }
+  }
+
+  return res.status(200).json({
+    success: true,
+    checked: rows.length,
+    remindedCount,
+    skippedBookedCount,
+    failedCount
+  });
+}
+
+// ============================================================================
 // UNIFIED SERVERLESS ROUTE HANDLER
 // ============================================================================
 function verifyMetaWebhookSignature(req, rawBodyString) {
@@ -2345,6 +2714,42 @@ export default async function handler(req, res) {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
     const reqUrl = String(req.url || '');
     const queryEndpoint = String(req.query?.endpoint || body?.endpoint || '').toLowerCase();
+
+    // 0A. Route to One-Click Meta WhatsApp Template Setup (Admin Only)
+    if (
+      reqUrl.includes('/setup-templates') ||
+      queryEndpoint === 'setup-templates' ||
+      queryEndpoint === 'setup-whatsapp-templates'
+    ) {
+      if (!requireAdminAuth(req, res, 'setup_whatsapp_templates')) return;
+      if (!enforceRateLimit(req, res, 'admin_setup_templates', 10, 60_000)) return;
+      logAdminAction(req, 'setup_whatsapp_templates', 'meta_waba');
+      return await handleSetupWhatsAppTemplates(req, res);
+    }
+
+    // 0B. Route to Logged-In Ride Search Tracking (Abandoned Search Recovery)
+    if (reqUrl.includes('/track-search') || queryEndpoint === 'track-search') {
+      if (!enforceRateLimit(req, res, 'track_search', 20, 60_000)) return;
+      return await handleTrackRideSearch(req, res, body);
+    }
+
+    // 0C. Route to Abandoned Search Reminder Batch Runner (CRON_SECRET or Admin Only)
+    if (
+      reqUrl.includes('/abandoned-reminders') ||
+      queryEndpoint === 'abandoned-reminders' ||
+      queryEndpoint === 'send-abandoned-reminders'
+    ) {
+      const cronSecret = (process.env.CRON_SECRET || '').trim();
+      const authHeader = String(req.headers?.authorization || '').trim();
+      const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+      const cronAuthorized =
+        Boolean(cronSecret && bearer) &&
+        Buffer.byteLength(cronSecret) === Buffer.byteLength(bearer) &&
+        crypto.timingSafeEqual(Buffer.from(cronSecret), Buffer.from(bearer));
+
+      if (!cronAuthorized && !requireAdminAuth(req, res, 'run_abandoned_reminders')) return;
+      return await handleAbandonedSearchReminders(req, res);
+    }
 
     // 1. Route to WhatsApp Cloud API (/api/send-whatsapp)
     if (

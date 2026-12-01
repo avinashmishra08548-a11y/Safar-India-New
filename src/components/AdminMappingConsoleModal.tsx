@@ -63,6 +63,12 @@ import {
   loginAdmin,
   setupFirstRunAdmin
 } from '../utils/adminAuth';
+import {
+  createWhatsAppTemplatesViaApi,
+  dispatchDriverAllotmentAlerts,
+  runAbandonedSearchRemindersNow,
+  MetaTemplateSetupItem
+} from '../utils/whatsappAutomationService';
 
 interface AdminMappingConsoleModalProps {
   isOpen: boolean;
@@ -247,6 +253,13 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
     otherSurcharges: 0
   });
   const [isSavingDriverAssignment, setIsSavingDriverAssignment] = useState(false);
+  const [sendDriverWhatsAppAlerts, setSendDriverWhatsAppAlerts] = useState(true);
+  const [isCreatingMetaTemplates, setIsCreatingMetaTemplates] = useState(false);
+  const [metaTemplateResults, setMetaTemplateResults] = useState<MetaTemplateSetupItem[] | null>(
+    null
+  );
+  const [metaTemplateSummary, setMetaTemplateSummary] = useState('');
+  const [isRunningAbandonedReminders, setIsRunningAbandonedReminders] = useState(false);
 
   const allMergedBookings = useMemo(() => {
     const mapById = new Map<string, BookingRecord>();
@@ -555,15 +568,97 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
               : null
           );
         }
+
+        // Dispatch automated WhatsApp alerts (`driver_assigned_customer` & `driver_pickup_alert`)
+        let waNote = '';
+        const cleanDriverName = driverEditForm.driverName.trim();
+        const cleanDriverPhone = driverEditForm.driverPhone.replace(/\D/g, '').slice(-10);
+        const cleanPlate = driverEditForm.driverVehicleNo.trim().toUpperCase();
+        const cleanModel =
+          driverEditForm.driverVehicleModel.trim() || updated.cabName || 'AC Cab';
+
+        if (
+          sendDriverWhatsAppAlerts &&
+          !isMarkingCompleted &&
+          cleanDriverName &&
+          cleanDriverPhone.length === 10 &&
+          cleanPlate
+        ) {
+          const alertRes = await dispatchDriverAllotmentAlerts({
+            bookingId: updated.id,
+            customerName: updated.customerName,
+            customerPhone: updated.customerPhone,
+            driverName: cleanDriverName,
+            driverPhone: cleanDriverPhone,
+            vehicleModel: cleanModel,
+            vehicleNo: cleanPlate,
+            pickup: updated.pickupCity,
+            pickupAddress: updated.pickupAddress || updated.pickupCity,
+            drop: updated.dropCity,
+            travelDateTime: `${updated.pickupDate} @ ${updated.pickupTime}`,
+            cabClass: updated.cabName,
+            balanceAmount: nextBalanceDue
+          });
+          if (alertRes.success) {
+            waNote = ' WhatsApp alerts sent to Customer & Driver!';
+          } else {
+            waNote = ` (Saved to DB; WhatsApp alert notice: ${alertRes.error || 'check Meta token/templates'})`;
+          }
+        }
+
         setSaveBanner(
           isMarkingCompleted
-            ? `Ride ${updated.id} marked COMPLETED! Final GST Tax Invoice generated (${formatINR(updated.totalFare)}) and synced to Customer My Rides & Firebase Firestore.`
-            : `Saved Driver & Status for Booking ${updated.id} (${updated.customerName}) directly to Firebase Firestore!`
+            ? `Ride ${updated.id} marked COMPLETED! Final GST Tax Invoice generated (${formatINR(updated.totalFare)}) and synced to Supabase.`
+            : `Assigned Driver & saved Booking ${updated.id} (${updated.customerName}) to Supabase.${waNote}`
         );
-        setTimeout(() => setSaveBanner(''), 5000);
+        setTimeout(() => setSaveBanner(''), 7000);
       }
     } finally {
       setIsSavingDriverAssignment(false);
+    }
+  };
+
+  const handleCreateWhatsAppTemplatesViaApi = async () => {
+    setIsCreatingMetaTemplates(true);
+    setSaveError('');
+    setMetaTemplateSummary('');
+    try {
+      const res = await createWhatsAppTemplatesViaApi();
+      if (Array.isArray(res.results)) {
+        setMetaTemplateResults(res.results);
+      }
+      if (res.success) {
+        setMetaTemplateSummary(
+          res.summary || 'All 6 Meta Official WhatsApp templates submitted successfully.'
+        );
+        setSaveBanner(
+          `WhatsApp Cloud API Templates Submitted (${res.source === 'supabase_edge' ? 'Supabase Edge Function' : 'Server API'}): ${res.summary || 'Done'}`
+        );
+      } else {
+        setSaveError(
+          res.error ||
+            'Could not submit WhatsApp templates. Verify WHATSAPP_WABA_ID and WHATSAPP_ACCESS_TOKEN in Supabase/Vercel secrets.'
+        );
+      }
+    } finally {
+      setIsCreatingMetaTemplates(false);
+    }
+  };
+
+  const handleTriggerAbandonedReminders = async () => {
+    setIsRunningAbandonedReminders(true);
+    setSaveError('');
+    try {
+      const res = await runAbandonedSearchRemindersNow();
+      if (res.success) {
+        setSaveBanner(
+          `Abandoned Search Recovery checked ${res.checked ?? 0} searches: ${res.remindedCount ?? 0} WhatsApp reminders sent, ${res.skippedBookedCount ?? 0} already booked.`
+        );
+      } else {
+        setSaveError(res.error || 'Unable to run abandoned search reminders right now.');
+      }
+    } finally {
+      setIsRunningAbandonedReminders(false);
     }
   };
 
@@ -1381,16 +1476,107 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
 
           {activeTab === 'bookings_bills' && (
             <div className="space-y-6">
-              {/* 1. Dedicated Admin Firestore Booking Search Bar & Instant Lookup */}
+              {/* 0. Meta Official WhatsApp Cloud API One-Click Template Setup & Automation */}
+              <div className="bg-emerald-950 text-white border border-emerald-800 rounded-2xl p-4 sm:p-5 space-y-3 shadow-md">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-300 bg-emerald-500/15 border border-emerald-400/30 px-2.5 py-0.5 rounded-full mb-1">
+                      <MessageSquare className="w-3 h-3" />
+                      <span>Meta Official WhatsApp Cloud API • 6-Template Automation</span>
+                    </div>
+                    <h4 className="text-sm sm:text-base font-black text-white">
+                      One-Click WhatsApp Template Setup &amp; Abandoned Search Recovery
+                    </h4>
+                    <p className="text-xs text-emerald-100/80 mt-0.5">
+                      Automatically creates &amp; submits all 6 Meta templates (OTP, Booking Confirmed, Admin Alert, Driver Assigned, Driver Pickup, Abandoned Reminder) directly via Graph API.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCreateWhatsAppTemplatesViaApi}
+                      disabled={isCreatingMetaTemplates}
+                      className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 font-black text-xs transition cursor-pointer shadow-sm flex items-center gap-2"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isCreatingMetaTemplates ? 'animate-spin' : ''}`} />
+                      <span>
+                        {isCreatingMetaTemplates
+                          ? 'Submitting 6 Templates...'
+                          : 'Create WhatsApp Templates via API'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleTriggerAbandonedReminders}
+                      disabled={isRunningAbandonedReminders}
+                      className="px-3.5 py-2.5 rounded-xl bg-emerald-800 hover:bg-emerald-700 disabled:opacity-60 text-emerald-50 border border-emerald-600/60 font-extrabold text-xs transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>
+                        {isRunningAbandonedReminders
+                          ? 'Checking Searches...'
+                          : 'Run 15-Min Reminders Now'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {metaTemplateSummary && (
+                  <div className="text-xs font-bold text-emerald-200 bg-emerald-900/70 border border-emerald-700 rounded-xl px-3 py-2">
+                    {metaTemplateSummary}
+                  </div>
+                )}
+
+                {metaTemplateResults && metaTemplateResults.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
+                    {metaTemplateResults.map((tpl) => (
+                      <div
+                        key={tpl.name}
+                        className={`p-2.5 rounded-xl border text-xs ${
+                          tpl.success
+                            ? 'bg-emerald-900/50 border-emerald-600/50 text-emerald-50'
+                            : 'bg-rose-950/60 border-rose-500/50 text-rose-100'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-bold truncate">{tpl.name}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase shrink-0 ${
+                              tpl.success
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-rose-500/25 text-rose-200'
+                            }`}
+                          >
+                            {tpl.status || (tpl.success ? 'SUBMITTED' : 'FAILED')}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-emerald-200/75 mt-0.5">
+                          {tpl.category} • {tpl.language}
+                          {tpl.templateId ? ` • ID: ${tpl.templateId}` : ''}
+                        </div>
+                        {tpl.error && (
+                          <div className="text-[10px] text-rose-200 mt-1 break-words">
+                            {tpl.error}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 1. Dedicated Admin Booking Search Bar & Instant Lookup */}
               <div className="bg-[#0B0F19] text-white border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-md">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 rounded-full mb-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>Real-Time Firebase Firestore Sync Active</span>
+                      <span>Real-Time Supabase Sync Active</span>
                     </div>
                     <h4 className="text-sm sm:text-base font-black text-white">
-                      Admin Booking Search &amp; Instant Firestore Lookup
+                      Admin Booking Search &amp; Instant Lookup
                     </h4>
                     <p className="text-xs text-slate-300">
                       Type or paste any Booking ID (e.g., <strong className="text-amber-400 font-mono">SIC2604</strong>), customer mobile number, or passenger name to query Firestore immediately.
@@ -1947,6 +2133,18 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
                           </div>
                         </div>
 
+                        <label className="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={sendDriverWhatsAppAlerts}
+                            onChange={(e) => setSendDriverWhatsAppAlerts(e.target.checked)}
+                            className="w-3.5 h-3.5 accent-emerald-600 rounded"
+                          />
+                          <span className="text-[11px] font-bold text-emerald-950">
+                            Auto-send WhatsApp alerts to Customer (<code>driver_assigned_customer</code>) &amp; Driver (<code>driver_pickup_alert</code>)
+                          </span>
+                        </label>
+
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <button
                             type="button"
@@ -1954,7 +2152,11 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
                             disabled={isSavingDriverAssignment}
                             className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs transition cursor-pointer shadow-xs"
                           >
-                            {isSavingDriverAssignment ? 'Saving...' : 'Save Driver & Adjustments'}
+                            {isSavingDriverAssignment
+                              ? 'Assigning & Notifying...'
+                              : sendDriverWhatsAppAlerts
+                              ? 'Assign Driver & Send WhatsApp'
+                              : 'Save Driver & Adjustments'}
                           </button>
 
                           <button

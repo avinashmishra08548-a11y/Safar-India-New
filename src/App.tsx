@@ -65,6 +65,10 @@ import {
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { NotFoundView } from './components/NotFoundView';
 import { getAdminAuthHeaders } from './utils/adminAuth';
+import {
+  markCustomerSearchBooked,
+  trackCustomerFareSearch
+} from './utils/whatsappAutomationService';
 
 const PopularRoutesSection = lazy(() =>
   import('./components/PopularRoutesSection').then((m) => ({ default: m.PopularRoutesSection }))
@@ -1036,6 +1040,7 @@ export default function App() {
     setActiveVoucherBooking(newBooking);
     // Sync with cloud database & serverless backend
     saveBookingToCloudDatabase(newBooking).catch(() => {});
+    markCustomerSearchBooked(newBooking.customerPhone, newBooking.id).catch(() => {});
     fetch('/api/bookings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1067,6 +1072,18 @@ export default function App() {
     setDropCity(route.to);
     setActiveTab('booking');
     setIsCabsModalOpen(true);
+    if (currentUser?.phone) {
+      trackCustomerFareSearch({
+        customerPhone: currentUser.phone,
+        customerName: currentUser.name,
+        tripType: 'oneway',
+        pickupCity: route.from,
+        dropCity: route.to,
+        pickupDate,
+        distanceKm: route.distanceKm,
+        estimatedFare: route.startingPrice
+      }).catch(() => {});
+    }
   };
 
   // Sync logged-in customer's real bookings from Firebase Firestore by mobile number
@@ -1162,6 +1179,43 @@ export default function App() {
 
   const handleOpenAvailableCabs = () => {
     setIsCabsModalOpen(true);
+    if (currentUser?.phone && pickupCity.trim()) {
+      const targetDrop = tripType === 'local' ? `${pickupCity.trim()} Local` : effectiveDropCity.trim();
+      if (targetDrop) {
+        const sampleCab = CABS_FLEET.find((c) => c.id === 'sedan') || CABS_FLEET[0];
+        let estFare = Math.max(999, Math.round(distanceKm * 12));
+        try {
+          const fareRes = computeTripFare({
+            cabId: sampleCab.id,
+            tripType,
+            distanceKm,
+            pickupCity: pickupCity.trim(),
+            dropCity: targetDrop,
+            pickupDate,
+            pickupTime,
+            returnDate,
+            returnTime,
+            localPackageId,
+            includeTolls: false,
+            estimatedTollInr
+          });
+          if (fareRes && Number.isFinite(fareRes.totalFare) && fareRes.totalFare > 0) {
+            estFare = Math.round(fareRes.totalFare);
+          }
+        } catch {}
+
+        trackCustomerFareSearch({
+          customerPhone: currentUser.phone,
+          customerName: currentUser.name,
+          tripType,
+          pickupCity: pickupCity.trim(),
+          dropCity: targetDrop,
+          pickupDate,
+          distanceKm,
+          estimatedFare: estFare
+        }).catch(() => {});
+      }
+    }
   };
 
   const googleMapsApiKey = getGoogleMapsApiKey();

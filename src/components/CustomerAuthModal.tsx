@@ -95,10 +95,10 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
   const getOtpInlineError = (rawOtp: string, forceCheck = false): string => {
     const digits = (rawOtp || '').replace(/\D/g, '');
     if (!digits) {
-      return forceCheck ? 'OTP is required. Please enter the 4-digit OTP sent to your WhatsApp.' : '';
+      return forceCheck ? 'OTP is required. Please enter the 6-digit OTP sent to your WhatsApp.' : '';
     }
-    if (digits.length < 4 && (forceCheck || otpTouched || digits.length >= 1)) {
-      return `Incomplete OTP (${digits.length}/4 digits). Please enter all 4 digits.`;
+    if (digits.length < 6 && (forceCheck || otpTouched || digits.length >= 1)) {
+      return `Incomplete OTP (${digits.length}/6 digits). Please enter all 6 digits.`;
     }
     return '';
   };
@@ -173,7 +173,7 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
         setOtpExpiresAt(res.expiresAt || Date.now() + 10 * 60 * 1000);
         if (isResend) setOtp('');
         setSmsDeliveryInfo(
-          `Hello ${cleanName}, a 4-digit OTP has been sent to your WhatsApp (+91 ${cleanPhone}). Please enter it below.`
+          `Hello ${cleanName}, a 6-digit OTP has been sent to your WhatsApp (+91 ${cleanPhone}). Please enter it below.`
         );
         setResendSeconds(30);
         setTimeout(() => otpInputRef.current?.focus(), 80);
@@ -216,8 +216,8 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
 
     const cleanOtp = otp.replace(/\D/g, '').trim();
     const otpErr = getOtpInlineError(cleanOtp, true);
-    if (otpErr || cleanOtp.length !== 4) {
-      setErrorMsg(otpErr || 'Please enter the 4-digit OTP sent to your WhatsApp.');
+    if (otpErr || cleanOtp.length !== 6) {
+      setErrorMsg(otpErr || 'Please enter the 6-digit OTP sent to your WhatsApp.');
       otpInputRef.current?.focus();
       return;
     }
@@ -235,7 +235,7 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
     setIsVerifying(true);
     setErrorMsg('');
 
-    const verifyRes = await verifyServerOtp(cleanPhone, cleanOtp, otpToken);
+    const verifyRes = await verifyServerOtp(cleanPhone, cleanOtp, otpToken, cleanName);
     setIsVerifying(false);
 
     if (!verifyRes.success) {
@@ -243,14 +243,15 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
       const remaining = Math.max(0, 4 - failedAttempts);
       setErrorMsg(
         remaining > 0
-          ? `Incorrect OTP entered. Please check your WhatsApp (+91 ${cleanPhone}). (${remaining} attempts left)`
+          ? verifyRes.error ||
+              `Incorrect OTP entered. Please check your WhatsApp (+91 ${cleanPhone}). (${remaining} attempts left)`
           : 'Too many incorrect attempts. Please tap "Resend OTP".'
       );
       return;
     }
 
     const user: CustomerUser = {
-      id: `CUST-${cleanPhone}`,
+      id: verifyRes.supabaseUserId || `CUST-${cleanPhone}`,
       name: cleanName,
       phone: cleanPhone,
       email: email.trim() || undefined,
@@ -445,14 +446,14 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
             </button>
           </div>
 
-          {/* 3. 4-DIGIT OTP INPUT & SUBMIT BUTTON */}
+          {/* 3. 6-DIGIT OTP INPUT & SUBMIT BUTTON */}
           <div className="p-4 rounded-2xl bg-slate-50 border-2 border-emerald-200 space-y-3">
             <div className="flex items-center justify-between">
               <label
                 htmlFor="auth-otp-input"
                 className="block text-xs font-extrabold text-slate-900"
               >
-                3. Enter 4-Digit WhatsApp OTP <span className="text-rose-600">*</span>
+                3. Enter 6-Digit WhatsApp OTP <span className="text-rose-600">*</span>
               </label>
               {otpRequested && (
                 <button
@@ -473,16 +474,16 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
               type="text"
               inputMode="numeric"
               autoComplete="one-time-code"
-              maxLength={4}
+              maxLength={6}
               value={otp}
               onBlur={() => setOtpTouched(true)}
               onChange={(e) => {
-                setOtp(e.target.value.replace(/\D/g, '').slice(0, 4));
+                setOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
                 setErrorMsg('');
               }}
-              placeholder="Enter 4-Digit OTP (e.g. 1234)"
+              placeholder="Enter 6-Digit OTP (e.g. 482910)"
               aria-invalid={Boolean(liveOtpErr)}
-              className={`w-full min-h-[50px] bg-white border-2 rounded-xl px-4 py-3 text-center text-xl tracking-[0.35em] text-slate-900 font-mono font-extrabold focus:outline-none placeholder:text-xs placeholder:tracking-normal placeholder:font-sans placeholder:font-semibold placeholder:text-slate-400 transition ${
+              className={`w-full min-h-[50px] bg-white border-2 rounded-xl px-4 py-3 text-center text-xl tracking-[0.3em] text-slate-900 font-mono font-extrabold focus:outline-none placeholder:text-xs placeholder:tracking-normal placeholder:font-sans placeholder:font-semibold placeholder:text-slate-400 transition ${
                 liveOtpErr
                   ? 'border-rose-500 bg-rose-50/40 focus:border-rose-600 ring-2 ring-rose-500/15'
                   : 'border-slate-300 focus:border-emerald-600'
