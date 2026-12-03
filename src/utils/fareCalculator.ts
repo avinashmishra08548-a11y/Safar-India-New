@@ -3387,7 +3387,10 @@ export function computeTripFare(params: {
   const rawExternalCashTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedCashTollInr || 0))));
   const fallbackRouteTollInr =
     tripType === 'roundtrip'
-      ? Math.round(Math.max(0, tollInfo.baseTollOneWay || 0) * 2)
+      ? Math.round(
+          Math.max(0, tollInfo.baseTollOneWay || 0) *
+            (daysCount <= 1 ? 1.5 : 2)
+        )
       : Math.round(Math.max(0, tollInfo.baseTollOneWay || 0));
   const effectiveTollDistanceKm =
     tripType === 'roundtrip'
@@ -3412,8 +3415,10 @@ export function computeTripFare(params: {
     resolvedEstimatedTollInr = rawExternalTollInr;
     resolvedCashTollInr = rawExternalCashTollInr > 0 ? rawExternalCashTollInr : rawExternalTollInr;
   } else if (tollSource === 'unavailable') {
-    resolvedEstimatedTollInr = 0;
-    resolvedCashTollInr = 0;
+    // Seamless fallback to verified NHAI FASTag corridor & polyline plaza engine when TollGuru quota is exhausted
+    resolvedEstimatedTollInr = fallbackRouteTollInr;
+    resolvedCashTollInr = fallbackRouteTollInr;
+    resolvedTollSource = 'fallback';
   } else if (rawExternalTollInr > 0) {
     resolvedEstimatedTollInr =
       rawExternalTollInr <= maxSaneFastagTollInr

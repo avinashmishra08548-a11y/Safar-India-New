@@ -182,7 +182,7 @@ export function getMetaConfig() {
   const phoneNumberId = (Deno.env.get('WHATSAPP_PHONE_NUMBER_ID') || '').trim();
   const wabaId = (Deno.env.get('WHATSAPP_WABA_ID') || '').trim();
   const adminPhone = sanitize10DigitPhone(
-    Deno.env.get('ADMIN_WHATSAPP_NUMBER') || '9570571516'
+    Deno.env.get('ADMIN_WHATSAPP_NUMBER') || '8796313829'
   );
   const safeVersion = /^v\d+\.\d+$/.test(GRAPH_API_VERSION) ? GRAPH_API_VERSION : 'v22.0';
 

@@ -30,7 +30,7 @@ export const ADMIN_PHONE_NUMBER =
 export const TARGET_REVIEW_EMAIL =
   process.env.REVIEW_ALERT_EMAIL || 'safarindiacabs01@gmail.com';
 export const ADMIN_WHATSAPP_NUMBER =
-  process.env.ADMIN_WHATSAPP_NUMBER || process.env.WHATSAPP_API_NUMBER || process.env.ADMIN_PHONE_NUMBER || '9570571516';
+  process.env.ADMIN_WHATSAPP_NUMBER || '8796313829';
 
 // ============================================================================
 // TRACCAR LOCAL + CLOUD SMS GATEWAY (/api/send-sms) — Env Vars Only

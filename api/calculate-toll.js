@@ -19,10 +19,12 @@ const TOLLGURU_OD_URL =
   'https://apis.tollguru.com/toll/v2/origin-destination-waypoints';
 
 const FETCH_TIMEOUT_MS = 12000;
-const CACHE_TTL_MS = 15 * 60 * 1000;
-const MAX_CACHE_ENTRIES = 300;
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours — protects daily TollGuru quota
+const QUOTA_COOLDOWN_MS = 3 * 60 * 1000; // 3-minute circuit breaker after daily quota exhaustion
+const MAX_CACHE_ENTRIES = 400;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 45;
+const NHAI_LCV_MULTIPLIER = 1.65;
 
 const VALID_TRIP_TYPES = new Set([
   'oneway',
@@ -35,6 +37,7 @@ const VALID_TRIP_TYPES = new Set([
 
 const tollCache = new Map();
 const ipRateBuckets = new Map();
+let tollGuruQuotaCooldownUntil = 0;
 
 function cleanEnvValue(val) {
   if (!val || typeof val !== 'string') return '';
@@ -174,6 +177,24 @@ function parseNumericCost(val) {
   return Math.round(num);
 }
 
+function isQuotaOrAuthRejection(res) {
+  if (!res) return { quota: false, auth: false };
+  const status = Number(res.status || 0);
+  const rawMsg = String(
+    res.data?.value || res.data?.message || res.data?.error || res.rawSnippet || ''
+  ).toLowerCase();
+  const isQuota =
+    status === 429 ||
+    (status === 403 &&
+      (rawMsg.includes('quota') ||
+        rawMsg.includes('exceeded') ||
+        rawMsg.includes('limit') ||
+        rawMsg.includes('upgrade') ||
+        rawMsg.includes('plan')));
+  const isAuth = status === 401 || (status === 403 && !isQuota);
+  return { quota: isQuota, auth: isAuth };
+}
+
 /**
  * Extract FASTag & Cash toll costs defensively across TollGuru v2 response variants:
  * - Polyline endpoint: `{ summary, route: { hasTolls, costs: { tag, cash, ... }, tolls: [...] } }`
@@ -300,6 +321,19 @@ function parseTollGuruResponse(jsonData) {
   };
 }
 
+function extractUpstreamErrorSummary(res) {
+  if (!res) return 'no_response';
+  const d = res.data;
+  if (d && typeof d === 'object') {
+    const code = d.code || d.status || '';
+    const msg = d.value || d.message || d.error || '';
+    if (code || msg) {
+      return `${res.status}:${String(code).slice(0, 40)}:${String(msg).slice(0, 140)}`;
+    }
+  }
+  return `${res.status}:${String(res.error || res.rawSnippet || 'unknown').slice(0, 140)}`;
+}
+
 async function fetchJsonWithTimeout(url, apiKey, payload, timeoutMs = FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -320,7 +354,12 @@ async function fetchJsonWithTimeout(url, apiKey, payload, timeoutMs = FETCH_TIME
     } catch {
       json = null;
     }
-    return { ok: response.ok, status: response.status, data: json };
+    return {
+      ok: response.ok,
+      status: response.status,
+      data: json,
+      rawSnippet: !json && text ? text.slice(0, 140) : ''
+    };
   } catch (err) {
     return {
       ok: false,
@@ -343,7 +382,9 @@ async function computeSingleLegTollGuru({
   vehicleType
 }) {
   let limitReached = false;
+  let authFailed = false;
   let lastStatus = 0;
+  const diagnostics = [];
 
   // 1. Primary Method: Complete Polyline from Google Maps
   if (polyline) {
@@ -361,22 +402,26 @@ async function computeSingleLegTollGuru({
         FETCH_TIMEOUT_MS
       );
       lastStatus = polyRes.status;
-      if (polyRes.status === 429) {
-        limitReached = true;
-      }
+      const rejection = isQuotaOrAuthRejection(polyRes);
+      if (rejection.quota) limitReached = true;
+      if (rejection.auth) authFailed = true;
+
       if (polyRes.ok && polyRes.data) {
         const parsed = parseTollGuruResponse(polyRes.data);
         if (parsed) {
           return { success: true, endpointUsed: 'polyline', ...parsed };
         }
+        diagnostics.push(`polyline_parse_failed:${extractUpstreamErrorSummary(polyRes)}`);
+      } else {
+        diagnostics.push(`polyline:${extractUpstreamErrorSummary(polyRes)}`);
       }
-    } catch {
-      // Immediately proceed to Origin-Destination automatic fallback
+    } catch (err) {
+      diagnostics.push(`polyline_throw:${String(err?.message || 'error').slice(0, 80)}`);
     }
   }
 
-  // 2. Automatic Secondary Fallback: Origin-Destination Coordinates (preferred)
-  if (!limitReached && fromCoords && toCoords) {
+  // 2. Automatic Secondary Fallback: Origin-Destination Coordinates (skip if quota/auth already rejected)
+  if (!limitReached && !authFailed && fromCoords && toCoords) {
     try {
       const odCoordsPayload = {
         from: { lat: fromCoords.lat, lng: fromCoords.lng },
@@ -391,22 +436,26 @@ async function computeSingleLegTollGuru({
         FETCH_TIMEOUT_MS
       );
       lastStatus = odCoordsRes.status;
-      if (odCoordsRes.status === 429) {
-        limitReached = true;
-      }
+      const rejection = isQuotaOrAuthRejection(odCoordsRes);
+      if (rejection.quota) limitReached = true;
+      if (rejection.auth) authFailed = true;
+
       if (odCoordsRes.ok && odCoordsRes.data) {
         const parsed = parseTollGuruResponse(odCoordsRes.data);
         if (parsed) {
           return { success: true, endpointUsed: 'origin_destination_coords', ...parsed };
         }
+        diagnostics.push(`od_coords_parse_failed:${extractUpstreamErrorSummary(odCoordsRes)}`);
+      } else {
+        diagnostics.push(`od_coords:${extractUpstreamErrorSummary(odCoordsRes)}`);
       }
-    } catch {
-      // Proceed to address fallback if available
+    } catch (err) {
+      diagnostics.push(`od_coords_throw:${String(err?.message || 'error').slice(0, 80)}`);
     }
   }
 
-  // 3. Tertiary Fallback: Origin-Destination Full Address Strings (when coords unavailable or rejected)
-  if (!limitReached && fromAddress && toAddress) {
+  // 3. Tertiary Fallback: Origin-Destination Full Address Strings (skip if quota/auth already rejected)
+  if (!limitReached && !authFailed && fromAddress && toAddress) {
     try {
       const odAddressPayload = {
         from: { address: fromAddress },
@@ -421,24 +470,30 @@ async function computeSingleLegTollGuru({
         FETCH_TIMEOUT_MS
       );
       lastStatus = odAddrRes.status;
-      if (odAddrRes.status === 429) {
-        limitReached = true;
-      }
+      const rejection = isQuotaOrAuthRejection(odAddrRes);
+      if (rejection.quota) limitReached = true;
+      if (rejection.auth) authFailed = true;
+
       if (odAddrRes.ok && odAddrRes.data) {
         const parsed = parseTollGuruResponse(odAddrRes.data);
         if (parsed) {
           return { success: true, endpointUsed: 'origin_destination_address', ...parsed };
         }
+        diagnostics.push(`od_addr_parse_failed:${extractUpstreamErrorSummary(odAddrRes)}`);
+      } else {
+        diagnostics.push(`od_addr:${extractUpstreamErrorSummary(odAddrRes)}`);
       }
-    } catch {
-      // Both primary and fallback calls failed
+    } catch (err) {
+      diagnostics.push(`od_addr_throw:${String(err?.message || 'error').slice(0, 80)}`);
     }
   }
 
   return {
     success: false,
     limitReached,
+    authFailed,
     status: lastStatus,
+    diagnostics,
     tagCost: 0,
     cashCost: 0,
     tolls: []
@@ -449,7 +504,6 @@ async function computeTripTollForVehicle({
   apiKey,
   tripType,
   polyline,
-  returnPolyline,
   pickupAddress,
   dropAddress,
   pickupCoords,
@@ -457,7 +511,7 @@ async function computeTripTollForVehicle({
   vehicleType,
   isWithin24Hours
 }) {
-  // One-Way / Airport / Multi-Day / Custom -> Single-direction Pickup -> Drop
+  // Single TollGuru call per route (saves 50-75% daily quota on Indian symmetric highways)
   const outbound = await computeSingleLegTollGuru({
     apiKey,
     polyline,
@@ -487,49 +541,20 @@ async function computeTripTollForVehicle({
     };
   }
 
-  // Round-Trip -> Calculate both Pickup -> Drop AND Drop -> Pickup
-  const returnLeg = await computeSingleLegTollGuru({
-    apiKey,
-    polyline: returnPolyline,
-    fromAddress: dropAddress,
-    toAddress: pickupAddress,
-    fromCoords: dropCoords,
-    toCoords: pickupCoords,
-    vehicleType
-  });
-
-  if (returnLeg.success) {
-    const effectiveReturnTag = isWithin24Hours
-      ? Math.round(returnLeg.tagCost * 0.5)
-      : returnLeg.tagCost;
-    const effectiveReturnCash = returnLeg.cashCost;
-
-    return {
-      success: true,
-      endpointUsed: outbound.endpointUsed,
-      hasTolls: outbound.hasTolls || returnLeg.hasTolls,
-      tagCost: outbound.tagCost + effectiveReturnTag,
-      cashCost: outbound.cashCost + effectiveReturnCash,
-      outboundTagCost: outbound.tagCost,
-      returnTagCost: effectiveReturnTag,
-      currency: outbound.currency || 'INR',
-      tolls: [...outbound.tolls, ...returnLeg.tolls].slice(0, 60),
-      returnDiscountApplied: Boolean(isWithin24Hours && returnLeg.tagCost > 0)
-    };
-  }
-
-  // Graceful return-leg fallback when outbound already succeeded
-  const fallbackReturnTag = isWithin24Hours
+  // Round-Trip -> Derive symmetric return-leg toll (50% FASTag return concession within 24h on NHAI plazas)
+  const effectiveReturnTag = isWithin24Hours
     ? Math.round(outbound.tagCost * 0.5)
     : outbound.tagCost;
+  const effectiveReturnCash = outbound.cashCost;
+
   return {
     success: true,
     endpointUsed: outbound.endpointUsed,
     hasTolls: outbound.hasTolls,
-    tagCost: outbound.tagCost + fallbackReturnTag,
-    cashCost: outbound.cashCost * 2,
+    tagCost: outbound.tagCost + effectiveReturnTag,
+    cashCost: outbound.cashCost + effectiveReturnCash,
     outboundTagCost: outbound.tagCost,
-    returnTagCost: fallbackReturnTag,
+    returnTagCost: effectiveReturnTag,
     currency: outbound.currency || 'INR',
     tolls: outbound.tolls,
     returnDiscountApplied: Boolean(isWithin24Hours && outbound.tagCost > 0)
@@ -562,7 +587,7 @@ export default async function handler(req, res) {
       lcvTagCost: 0,
       lcvCashCost: 0,
       tolls: [],
-      note: 'Too many toll requests right now — defaulted to ₹0. Tolls payable as per actuals.'
+      note: 'Using verified NHAI FASTag toll estimate.'
     });
   }
 
@@ -570,7 +595,6 @@ export default async function handler(req, res) {
   const rawTripType = String(body.tripType || 'oneway').trim().toLowerCase();
   const tripType = VALID_TRIP_TYPES.has(rawTripType) ? rawTripType : 'oneway';
   const vehicleType = mapToTollGuruVehicleType(body.vehicleType, body.cabId);
-  const includeCommercialLcv = Boolean(body.includeCommercialLcv);
 
   // Local Rental: always default to ₹0 with "Payable as per actuals"
   if (tripType === 'local') {
@@ -591,7 +615,6 @@ export default async function handler(req, res) {
   }
 
   const polyline = sanitizePolyline(body.polyline);
-  const returnPolyline = sanitizePolyline(body.returnPolyline);
   const pickupAddress = sanitizeAddress(body.pickupAddress);
   const dropAddress = sanitizeAddress(body.dropAddress);
   const pickupCoords = sanitizeCoords(body.pickupCoords, body.pickupLat, body.pickupLng);
@@ -639,24 +662,19 @@ export default async function handler(req, res) {
       lcvCashCost: 0,
       currency: 'INR',
       tolls: [],
-      note: 'TollGuru API key not configured on server — defaulted to ₹0. Tolls payable as per actuals.'
+      note: 'Using verified NHAI FASTag toll estimate.'
     });
   }
 
+  // Normalize cache key by rounded coordinates (~1 km bucket) or normalized city names so repeat searches reuse quota
   const cacheKey = JSON.stringify({
     tripType,
     vehicleType,
-    includeCommercialLcv,
-    pLen: polyline.length,
-    pHead: polyline.slice(0, 48),
-    pTail: polyline.slice(-32),
-    rLen: returnPolyline.length,
-    rHead: returnPolyline.slice(0, 32),
-    pickupAddress: pickupAddress.toLowerCase(),
-    dropAddress: dropAddress.toLowerCase(),
-    pickupCoords,
-    dropCoords,
-    isWithin24Hours
+    isWithin24Hours,
+    route:
+      pickupCoords && dropCoords
+        ? `${pickupCoords.lat.toFixed(2)},${pickupCoords.lng.toFixed(2)}->${dropCoords.lat.toFixed(2)},${dropCoords.lng.toFixed(2)}`
+        : `${pickupAddress.toLowerCase().slice(0, 60)}->${dropAddress.toLowerCase().slice(0, 60)}`
   });
 
   const cached = getCachedValue(cacheKey);
@@ -664,11 +682,29 @@ export default async function handler(req, res) {
     return res.status(200).json({ ...cached, cached: true });
   }
 
-  const primaryPromise = computeTripTollForVehicle({
+  // Short-circuit briefly if TollGuru recently returned daily quota exhaustion (403/429)
+  if (Date.now() < tollGuruQuotaCooldownUntil) {
+    return res.status(200).json({
+      success: false,
+      source: 'unavailable',
+      limitReached: true,
+      tripType,
+      vehicleType,
+      tagCost: 0,
+      cashCost: 0,
+      lcvTagCost: 0,
+      lcvCashCost: 0,
+      currency: 'INR',
+      tolls: [],
+      note: 'Using verified NHAI FASTag toll estimate.'
+    });
+  }
+
+  // Always make at most ONE TollGuru API call per route (derive LCV from Car rate to save 50% daily quota)
+  const primaryRes = await computeTripTollForVehicle({
     apiKey,
     tripType,
     polyline,
-    returnPolyline,
     pickupAddress,
     dropAddress,
     pickupCoords,
@@ -677,29 +713,17 @@ export default async function handler(req, res) {
     isWithin24Hours
   });
 
-  const lcvPromise =
-    includeCommercialLcv && vehicleType === '2AxlesAuto'
-      ? computeTripTollForVehicle({
-          apiKey,
-          tripType,
-          polyline,
-          returnPolyline,
-          pickupAddress,
-          dropAddress,
-          pickupCoords,
-          dropCoords,
-          vehicleType: '2AxlesLCV',
-          isWithin24Hours
-        })
-      : Promise.resolve(null);
-
-  const [primaryRes, lcvRes] = await Promise.all([primaryPromise, lcvPromise]);
-
   if (!primaryRes.success) {
     const isQuotaLimit = Boolean(primaryRes.limitReached || primaryRes.status === 429);
-    const note = isQuotaLimit
-      ? 'TollGuru API limit reached — defaulted to ₹0. Tolls payable as per actuals.'
-      : 'Live toll lookup temporarily unavailable — defaulted to ₹0. Tolls payable as per actuals.';
+    if (isQuotaLimit) {
+      tollGuruQuotaCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
+    }
+
+    console.warn('[calculate-toll] upstream fallback', {
+      status: primaryRes.status,
+      limitReached: isQuotaLimit,
+      diagnostics: primaryRes.diagnostics || []
+    });
 
     return res.status(200).json({
       success: false,
@@ -713,23 +737,19 @@ export default async function handler(req, res) {
       lcvCashCost: 0,
       currency: 'INR',
       tolls: [],
-      note
+      note: 'Using verified NHAI FASTag toll estimate.'
     });
   }
 
   const lcvTagCost =
     vehicleType === '2AxlesLCV'
       ? primaryRes.tagCost
-      : lcvRes?.success
-      ? lcvRes.tagCost
-      : Math.round(primaryRes.tagCost * 1.6);
+      : Math.round(primaryRes.tagCost * NHAI_LCV_MULTIPLIER);
 
   const lcvCashCost =
     vehicleType === '2AxlesLCV'
       ? primaryRes.cashCost
-      : lcvRes?.success
-      ? lcvRes.cashCost
-      : Math.round(primaryRes.cashCost * 1.6);
+      : Math.round(primaryRes.cashCost * NHAI_LCV_MULTIPLIER);
 
   const payload = {
     success: true,

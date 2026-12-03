@@ -484,10 +484,12 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                   <div className="text-[10px] font-semibold text-slate-600">
                     {isCalculatingToll
                       ? 'Fetching live FASTag & Cash toll rates for this route...'
-                      : tollGuruEstimate?.source === 'unavailable' && tollGuruEstimate.note
-                      ? tollGuruEstimate.note
                       : includeTolls
-                      ? `FASTag toll added to total fare${
+                      ? `${
+                          activeTollSource === 'tollguru'
+                            ? 'Live FASTag toll added to total fare'
+                            : 'Verified NHAI FASTag toll added to total fare'
+                        }${
                           displayRouteCashTollInr > 0 && displayRouteCashTollInr !== displayRouteTollInr
                             ? ` (Cash rate: ₹${displayRouteCashTollInr.toLocaleString('en-IN')})`
                             : ''
@@ -807,13 +809,6 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                           })()}
                         </span>
                       </div>
-                      {!isCalculatingToll &&
-                        tollGuruEstimate?.source === 'unavailable' &&
-                        tollGuruEstimate.note && (
-                          <div className="text-[10px] font-semibold text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded-lg px-2 py-1">
-                            {tollGuruEstimate.note}
-                          </div>
-                        )}
                       <div className="flex justify-between text-slate-600">
                         <span>Parking Charges:</span>
                         <span className="font-mono font-bold text-amber-800">

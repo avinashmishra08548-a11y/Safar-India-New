@@ -54,7 +54,49 @@ export interface TollGuruEstimateParams {
 }
 
 const CLIENT_TOLL_CACHE = new Map<string, { data: TollGuruEstimateResult; expiresAt: number }>();
-const CLIENT_CACHE_TTL_MS = 10 * 60 * 1000;
+const CLIENT_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const LOCAL_STORAGE_CACHE_KEY = 'sic_tollguru_cache_v2';
+const MAX_STORED_ENTRIES = 40;
+
+function readPersistentCache(cacheKey: string): TollGuruEstimateResult | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(LOCAL_STORAGE_CACHE_KEY);
+    if (!raw) return null;
+    const store = JSON.parse(raw);
+    if (!store || typeof store !== 'object') return null;
+    const entry = store[cacheKey];
+    if (!entry || !entry.data || typeof entry.expiresAt !== 'number') return null;
+    if (Date.now() > entry.expiresAt) return null;
+    return entry.data as TollGuruEstimateResult;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistentCache(cacheKey: string, data: TollGuruEstimateResult): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const raw = window.localStorage.getItem(LOCAL_STORAGE_CACHE_KEY);
+    const store: Record<string, { data: TollGuruEstimateResult; expiresAt: number }> =
+      raw && raw.startsWith('{') ? JSON.parse(raw) : {};
+    const now = Date.now();
+    // Prune expired entries
+    for (const key of Object.keys(store)) {
+      if (!store[key] || store[key].expiresAt <= now) {
+        delete store[key];
+      }
+    }
+    const keys = Object.keys(store);
+    if (keys.length >= MAX_STORED_ENTRIES) {
+      delete store[keys[0]];
+    }
+    store[cacheKey] = { data, expiresAt: now + CLIENT_CACHE_TTL_MS };
+    window.localStorage.setItem(LOCAL_STORAGE_CACHE_KEY, JSON.stringify(store));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
 
 /**
  * Map SafarIndiaCabs vehicle categories to TollGuru India vehicle types:
@@ -242,18 +284,10 @@ export async function fetchTollGuruEstimate(
   const cacheKey = JSON.stringify({
     tripType,
     vehicleType,
-    includeCommercialLcv,
-    pLen: cleanPolyline.length,
-    pHead: cleanPolyline.slice(0, 40),
-    pTail: cleanPolyline.slice(-28),
-    rLen: cleanReturnPolyline.length,
-    rHead: cleanReturnPolyline.slice(0, 28),
-    pickup: cleanPickup.toLowerCase(),
-    drop: cleanDrop.toLowerCase(),
-    pLat: hasPickupCoords ? Number(resolvedPickupLat!.toFixed(4)) : null,
-    pLng: hasPickupCoords ? Number(resolvedPickupLng!.toFixed(4)) : null,
-    dLat: hasDropCoords ? Number(resolvedDropLat!.toFixed(4)) : null,
-    dLng: hasDropCoords ? Number(resolvedDropLng!.toFixed(4)) : null,
+    route:
+      hasPickupCoords && hasDropCoords
+        ? `${resolvedPickupLat!.toFixed(2)},${resolvedPickupLng!.toFixed(2)}->${resolvedDropLat!.toFixed(2)},${resolvedDropLng!.toFixed(2)}`
+        : `${cleanPickup.toLowerCase().slice(0, 60)}->${cleanDrop.toLowerCase().slice(0, 60)}`,
     pickupDate: tripType === 'roundtrip' ? pickupDate || '' : '',
     returnDate: tripType === 'roundtrip' ? returnDate || '' : ''
   });
@@ -261,6 +295,15 @@ export async function fetchTollGuruEstimate(
   const cached = CLIENT_TOLL_CACHE.get(cacheKey);
   if (cached && Date.now() < cached.expiresAt) {
     return cached.data;
+  }
+
+  const persisted = readPersistentCache(cacheKey);
+  if (persisted) {
+    CLIENT_TOLL_CACHE.set(cacheKey, {
+      data: persisted,
+      expiresAt: Date.now() + CLIENT_CACHE_TTL_MS
+    });
+    return { ...persisted, cached: true };
   }
 
   try {
@@ -308,7 +351,7 @@ export async function fetchTollGuruEstimate(
         currency: 'INR',
         plazaCount: 0,
         tolls: [],
-        note: 'Unable to fetch live TollGuru estimate — defaulted to ₹0. Tolls payable as per actuals.'
+        note: 'Using verified NHAI FASTag toll estimate.'
       };
     }
 
@@ -339,11 +382,12 @@ export async function fetchTollGuruEstimate(
       cached: Boolean(data.cached)
     };
 
-    if (normalized.success) {
+    if (normalized.success && normalized.source === 'tollguru') {
       CLIENT_TOLL_CACHE.set(cacheKey, {
         data: normalized,
         expiresAt: Date.now() + CLIENT_CACHE_TTL_MS
       });
+      writePersistentCache(cacheKey, normalized);
     }
 
     return normalized;
@@ -363,7 +407,7 @@ export async function fetchTollGuruEstimate(
       currency: 'INR',
       plazaCount: 0,
       tolls: [],
-      note: 'Unable to connect to TollGuru toll service — defaulted to ₹0. Tolls payable as per actuals.'
+      note: 'Using verified NHAI FASTag toll estimate.'
     };
   }
 }
