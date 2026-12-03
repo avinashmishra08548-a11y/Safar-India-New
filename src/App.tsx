@@ -759,7 +759,26 @@ export default function App() {
     const effectivePolyline =
       routeEncodedPolyline || encodeLngLatPairsToPolyline(routeGeometry);
 
-    if (routeRequiresManualQuote || (!effectivePolyline && (cleanPickup.length < 3 || cleanDrop.length < 3))) {
+    const effectivePickupCoords: Coordinates | null =
+      pickupCoords ||
+      (Array.isArray(routeGeometry) && routeGeometry.length >= 2
+        ? { lat: routeGeometry[0][1], lng: routeGeometry[0][0] }
+        : null);
+    const effectiveDropCoords: Coordinates | null =
+      dropCoords ||
+      (Array.isArray(routeGeometry) && routeGeometry.length >= 2
+        ? {
+            lat: routeGeometry[routeGeometry.length - 1][1],
+            lng: routeGeometry[routeGeometry.length - 1][0]
+          }
+        : null);
+
+    if (
+      routeRequiresManualQuote ||
+      (!effectivePolyline &&
+        !(effectivePickupCoords && effectiveDropCoords) &&
+        (cleanPickup.length < 3 || cleanDrop.length < 3))
+    ) {
       setIsCalculatingToll(false);
       return;
     }
@@ -772,13 +791,18 @@ export default function App() {
       try {
         const result = await fetchTollGuruEstimate({
           tripType,
+          vehicleType: '2AxlesAuto',
           includeCommercialLcv: true,
           polyline: effectivePolyline,
           returnPolyline: tripType === 'roundtrip' ? returnRouteEncodedPolyline : '',
+          pickupLat: effectivePickupCoords?.lat,
+          pickupLng: effectivePickupCoords?.lng,
+          dropLat: effectiveDropCoords?.lat,
+          dropLng: effectiveDropCoords?.lng,
           pickupAddress: cleanPickup,
           dropAddress: cleanDrop,
-          pickupCoords,
-          dropCoords,
+          pickupCoords: effectivePickupCoords,
+          dropCoords: effectiveDropCoords,
           pickupDate,
           pickupTime,
           returnDate: tripType === 'roundtrip' || tripType === 'multiday' ? returnDate : undefined,

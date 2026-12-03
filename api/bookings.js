@@ -331,15 +331,56 @@ export const SERVER_BIHAR_JHARKHAND_FIXED_ROUTES = {
   'deoghar-giridih': { routeKey: 'deoghar-giridih', corridorName: 'Deoghar ↔ Giridih / Parasnath Corridor', km: 68, tollRule: 'toll_free', tollPolicyNote: 'Zero-Toll Regional Corridor (0 Toll Plazas · ₹0 Highway Toll)', marketBeat: 170, rates: { hatchback: 1150, sedan: 1280, exec_sedan: 1440, suv: 1660, innova: 2060, tempo: 2820 } }
 };
 
+const SERVER_NON_BIHAR_JHARKHAND_STATE_TOKENS = new Set([
+  'uttarakhand',
+  'uttarpradesh',
+  'himachalpradesh',
+  'maharashtra',
+  'rajasthan',
+  'haryana',
+  'gujarat',
+  'karnataka',
+  'tamilnadu',
+  'madhyapradesh',
+  'westbengal',
+  'punjab',
+  'chandigarh',
+  'delhi',
+  'newdelhi',
+  'ncr',
+  'delhincr',
+  'jammukashmir',
+  'ladakh',
+  'telangana',
+  'andhrapradesh',
+  'kerala',
+  'odisha',
+  'chhattisgarh',
+  'assam',
+  'goa'
+]);
+
 function extractServerRegionalCanonicalCity(locationStr) {
   if (!locationStr) return null;
-  const parts = String(locationStr)
+  const rawParts = String(locationStr)
     .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (rawParts.length === 0) return null;
+
+  const normalizedParts = rawParts
     .map((p) => p.toLowerCase().replace(/[^a-z]/g, ''))
     .filter(Boolean);
-  if (parts.length === 0) return null;
+  if (normalizedParts.length === 0) return null;
 
-  for (const part of parts) {
+  if (
+    normalizedParts.some((p) => SERVER_NON_BIHAR_JHARKHAND_STATE_TOKENS.has(p)) &&
+    !normalizedParts.some((p) => p === 'bihar' || p === 'jharkhand')
+  ) {
+    return null;
+  }
+
+  for (const part of normalizedParts) {
     for (const entry of SERVER_REGIONAL_CITY_TOKEN_MAP) {
       if (entry.tokens.some((tok) => part === tok)) {
         return entry.key;
@@ -347,10 +388,21 @@ function extractServerRegionalCanonicalCity(locationStr) {
     }
   }
 
-  for (const part of parts) {
-    if (part.length < 3) continue;
+  const words = rawParts
+    .flatMap((p) => p.toLowerCase().split(/[^a-z]+/))
+    .filter(Boolean);
+  for (const word of words) {
     for (const entry of SERVER_REGIONAL_CITY_TOKEN_MAP) {
-      if (entry.tokens.some((tok) => part.includes(tok))) {
+      if (entry.tokens.some((tok) => word === tok)) {
+        return entry.key;
+      }
+    }
+  }
+
+  for (const part of normalizedParts) {
+    if (part.length < 6 || SERVER_NON_BIHAR_JHARKHAND_STATE_TOKENS.has(part)) continue;
+    for (const entry of SERVER_REGIONAL_CITY_TOKEN_MAP) {
+      if (entry.tokens.some((tok) => tok.length >= 6 && part.includes(tok))) {
         return entry.key;
       }
     }
@@ -383,6 +435,9 @@ export function isServerBiharJharkhandRegionalTrip(pickupCity, dropCity, originS
     destState === 'Jharkhand'
   ) {
     return true;
+  }
+  if (originState && destState) {
+    return false;
   }
   return Boolean(
     extractServerRegionalCanonicalCity(pickupCity) || extractServerRegionalCanonicalCity(dropCity)

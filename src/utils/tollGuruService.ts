@@ -12,7 +12,7 @@ export interface TollGuruPlazaItem {
 export interface TollGuruEstimateResult {
   success: boolean;
   source: 'tollguru' | 'local_default' | 'unavailable';
-  endpointUsed?: 'polyline' | 'origin_destination';
+  endpointUsed?: 'polyline' | 'origin_destination' | 'origin_destination_coords' | 'origin_destination_address';
   tripType: TripType;
   vehicleType: TollGuruVehicleType;
   tagCost: number;
@@ -40,6 +40,10 @@ export interface TollGuruEstimateParams {
   returnPolyline?: string;
   pickupAddress?: string;
   dropAddress?: string;
+  pickupLat?: number;
+  pickupLng?: number;
+  dropLat?: number;
+  dropLng?: number;
   pickupCoords?: Coordinates | null;
   dropCoords?: Coordinates | null;
   pickupDate?: string;
@@ -151,6 +155,10 @@ export async function fetchTollGuruEstimate(
     returnPolyline = '',
     pickupAddress = '',
     dropAddress = '',
+    pickupLat,
+    pickupLng,
+    dropLat,
+    dropLng,
     pickupCoords,
     dropCoords,
     pickupDate,
@@ -161,6 +169,34 @@ export async function fetchTollGuruEstimate(
   } = params;
 
   const vehicleType = explicitVehicleType || mapCabIdToTollGuruVehicleType(cabId);
+
+  const resolvedPickupLat =
+    typeof pickupLat === 'number' && Number.isFinite(pickupLat)
+      ? pickupLat
+      : typeof pickupCoords?.lat === 'number' && Number.isFinite(pickupCoords.lat)
+      ? pickupCoords.lat
+      : undefined;
+  const resolvedPickupLng =
+    typeof pickupLng === 'number' && Number.isFinite(pickupLng)
+      ? pickupLng
+      : typeof pickupCoords?.lng === 'number' && Number.isFinite(pickupCoords.lng)
+      ? pickupCoords.lng
+      : undefined;
+  const resolvedDropLat =
+    typeof dropLat === 'number' && Number.isFinite(dropLat)
+      ? dropLat
+      : typeof dropCoords?.lat === 'number' && Number.isFinite(dropCoords.lat)
+      ? dropCoords.lat
+      : undefined;
+  const resolvedDropLng =
+    typeof dropLng === 'number' && Number.isFinite(dropLng)
+      ? dropLng
+      : typeof dropCoords?.lng === 'number' && Number.isFinite(dropCoords.lng)
+      ? dropCoords.lng
+      : undefined;
+
+  const hasPickupCoords = resolvedPickupLat !== undefined && resolvedPickupLng !== undefined;
+  const hasDropCoords = resolvedDropLat !== undefined && resolvedDropLng !== undefined;
 
   // Local rental always defaults to ₹0 with "Payable as per actuals"
   if (tripType === 'local') {
@@ -186,7 +222,7 @@ export async function fetchTollGuruEstimate(
   const cleanPickup = (pickupAddress || '').trim();
   const cleanDrop = (dropAddress || '').trim();
 
-  if (!cleanPolyline && !(cleanPickup && cleanDrop) && !(pickupCoords && dropCoords)) {
+  if (!cleanPolyline && !(cleanPickup && cleanDrop) && !(hasPickupCoords && hasDropCoords)) {
     return {
       success: false,
       source: 'unavailable',
@@ -212,8 +248,12 @@ export async function fetchTollGuruEstimate(
     pTail: cleanPolyline.slice(-28),
     rLen: cleanReturnPolyline.length,
     rHead: cleanReturnPolyline.slice(0, 28),
-    pickup: cleanPolyline ? '' : cleanPickup.toLowerCase(),
-    drop: cleanPolyline ? '' : cleanDrop.toLowerCase(),
+    pickup: cleanPickup.toLowerCase(),
+    drop: cleanDrop.toLowerCase(),
+    pLat: hasPickupCoords ? Number(resolvedPickupLat!.toFixed(4)) : null,
+    pLng: hasPickupCoords ? Number(resolvedPickupLng!.toFixed(4)) : null,
+    dLat: hasDropCoords ? Number(resolvedDropLat!.toFixed(4)) : null,
+    dLng: hasDropCoords ? Number(resolvedDropLng!.toFixed(4)) : null,
     pickupDate: tripType === 'roundtrip' ? pickupDate || '' : '',
     returnDate: tripType === 'roundtrip' ? returnDate || '' : ''
   });
@@ -235,10 +275,18 @@ export async function fetchTollGuruEstimate(
         includeCommercialLcv,
         polyline: cleanPolyline || undefined,
         returnPolyline: cleanReturnPolyline || undefined,
+        pickupLat: resolvedPickupLat,
+        pickupLng: resolvedPickupLng,
+        dropLat: resolvedDropLat,
+        dropLng: resolvedDropLng,
+        pickupCoords: hasPickupCoords
+          ? { lat: resolvedPickupLat!, lng: resolvedPickupLng! }
+          : undefined,
+        dropCoords: hasDropCoords
+          ? { lat: resolvedDropLat!, lng: resolvedDropLng! }
+          : undefined,
         pickupAddress: cleanPickup || undefined,
         dropAddress: cleanDrop || undefined,
-        pickupCoords: pickupCoords || undefined,
-        dropCoords: dropCoords || undefined,
         pickupDate,
         pickupTime,
         returnDate,

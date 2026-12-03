@@ -1,10 +1,15 @@
 /**
  * SafarIndiaCabs — Secure TollGuru Toll API v2 Serverless Endpoint (/api/calculate-toll)
  *
+ * Dual-Fallback Strategy:
+ * 1. Primary: Google Maps Encoded Polyline -> POST https://apis.tollguru.com/toll/v2/complete-polyline-from-mapping-service
+ * 2. Automatic Secondary Fallback: Origin-Destination Coordinates (or Addresses) ->
+ *    POST https://apis.tollguru.com/toll/v2/origin-destination-waypoints
+ *
  * Security:
  * - Reads TOLLGURU_API_KEY strictly from server-side process.env (never exposed to browser).
  * - Uses hardcoded allowlisted TollGuru API v2 endpoints (zero SSRF risk).
- * - Validates and bounds all request inputs (polyline, addresses, coordinates, tripType, vehicleType).
+ * - Validates and bounds all request inputs (polyline, coordinates, addresses, tripType, vehicleType).
  * - Protects TollGuru quota via in-memory TTL caching and per-IP rate limiting.
  */
 
@@ -13,6 +18,7 @@ const TOLLGURU_POLYLINE_URL =
 const TOLLGURU_OD_URL =
   'https://apis.tollguru.com/toll/v2/origin-destination-waypoints';
 
+const FETCH_TIMEOUT_MS = 12000;
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 300;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -95,17 +101,25 @@ function mapToTollGuruVehicleType(vehicleType, cabId) {
   return '2AxlesAuto';
 }
 
-function sanitizeCoords(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const lat = Number(raw.lat ?? raw.latitude);
-  const lng = Number(raw.lng ?? raw.longitude);
+function sanitizeCoords(raw, explicitLat, explicitLng) {
+  const latRaw = explicitLat ?? raw?.lat ?? raw?.latitude;
+  const lngRaw = explicitLng ?? raw?.lng ?? raw?.longitude;
+  if (latRaw === undefined || latRaw === null || lngRaw === undefined || lngRaw === null) {
+    return null;
+  }
+  if (String(latRaw).trim() === '' || String(lngRaw).trim() === '') {
+    return null;
+  }
+  const lat = Number(latRaw);
+  const lng = Number(lngRaw);
   if (
     !Number.isFinite(lat) ||
     !Number.isFinite(lng) ||
     lat < -90 ||
     lat > 90 ||
     lng < -180 ||
-    lng > 180
+    lng > 180 ||
+    (lat === 0 && lng === 0)
   ) {
     return null;
   }
@@ -153,47 +167,140 @@ function parseIsoTimestamp(dateStr, timeStr, isoFallback) {
   return Number.isFinite(dt.getTime()) ? dt.toISOString() : '';
 }
 
-function parseTollGuruResponse(jsonData) {
-  const routeObj =
-    jsonData?.route ||
-    (Array.isArray(jsonData?.routes) && jsonData.routes.length > 0 ? jsonData.routes[0] : null);
+function parseNumericCost(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.round(num);
+}
 
-  if (!routeObj || typeof routeObj !== 'object') {
+/**
+ * Extract FASTag & Cash toll costs defensively across TollGuru v2 response variants:
+ * - Polyline endpoint: `{ summary, route: { hasTolls, costs: { tag, cash, ... }, tolls: [...] } }`
+ * - Origin-Destination endpoint: `{ summary, routes: [{ summary: { hasTolls }, costs: { tag, cash, ... }, tolls: [...] }] }`
+ * - Toll-free routes: `summary.hasTolls === false` or `route.hasTolls === false` -> valid `₹0` (not an error!)
+ */
+function parseTollGuruResponse(jsonData) {
+  if (!jsonData || typeof jsonData !== 'object') {
     return null;
   }
 
-  const costs = routeObj.costs || {};
-  const rawTag = costs.tag ?? costs.tagAndCash ?? costs.minimumTollCost ?? 0;
-  const rawCash = costs.cash ?? costs.tag ?? costs.maximumTollCost ?? rawTag;
+  // Reject explicit TollGuru error payloads even if wrapped in JSON
+  if (jsonData.status === 'ERROR' || jsonData.error || jsonData.code === 'INPUT_ERROR') {
+    return null;
+  }
 
-  const tagCost = Number.isFinite(Number(rawTag)) ? Math.max(0, Math.round(Number(rawTag))) : 0;
-  const cashCost = Number.isFinite(Number(rawCash)) ? Math.max(0, Math.round(Number(rawCash))) : tagCost;
+  const summaryObj = jsonData.summary && typeof jsonData.summary === 'object' ? jsonData.summary : null;
+  const currency = String(summaryObj?.currency || 'INR').toUpperCase();
+
+  let routeObj = null;
+  if (jsonData.route && typeof jsonData.route === 'object') {
+    routeObj = jsonData.route;
+  } else if (Array.isArray(jsonData.routes) && jsonData.routes.length > 0) {
+    routeObj =
+      jsonData.routes.find((r) => r && typeof r === 'object' && r.costs) ||
+      jsonData.routes[0];
+  }
+
+  // If TollGuru explicitly reports no tolls in summary even without a populated route object
+  if (!routeObj) {
+    if (summaryObj?.hasTolls === false) {
+      return {
+        hasTolls: false,
+        tagCost: 0,
+        cashCost: 0,
+        currency,
+        tolls: []
+      };
+    }
+    return null;
+  }
+
+  const routeSummary = routeObj.summary && typeof routeObj.summary === 'object' ? routeObj.summary : null;
+  const explicitNoTolls =
+    routeObj.hasTolls === false ||
+    routeSummary?.hasTolls === false ||
+    summaryObj?.hasTolls === false;
 
   const rawTolls = Array.isArray(routeObj.tolls) ? routeObj.tolls : [];
   const tolls = rawTolls
     .slice(0, 40)
     .map((t) => {
       const name = String(t?.name || t?.start?.name || t?.road || 'Toll Plaza').trim();
-      const tTag = Number(t?.tagCost ?? t?.tagPriCost ?? t?.cashCost ?? 0);
-      const tCash = Number(t?.cashCost ?? t?.tagCost ?? 0);
-      return {
-        name,
-        tagCost: Number.isFinite(tTag) ? Math.max(0, Math.round(tTag)) : 0,
-        cashCost: Number.isFinite(tCash) ? Math.max(0, Math.round(tCash)) : 0
-      };
+      const tTag = parseNumericCost(t?.tagCost ?? t?.tagPriCost ?? t?.cashCost) ?? 0;
+      const tCash = parseNumericCost(t?.cashCost ?? t?.tagCost) ?? tTag;
+      return { name, tagCost: tTag, cashCost: tCash };
     })
     .filter((t) => t.name.length > 0);
 
+  const costs = routeObj.costs && typeof routeObj.costs === 'object' ? routeObj.costs : {};
+
+  // Check multiple possible cost fields in priority order: tag -> tagAndCash -> minimumTollCost -> cash -> plaza sum
+  const tagCandidate =
+    parseNumericCost(costs.tag) ??
+    parseNumericCost(costs.tagAndCash) ??
+    parseNumericCost(costs.minimumTollCost) ??
+    parseNumericCost(costs.cash);
+
+  const cashCandidate =
+    parseNumericCost(costs.cash) ??
+    parseNumericCost(costs.maximumTollCost) ??
+    parseNumericCost(costs.tag) ??
+    tagCandidate;
+
+  const summedPlazaTag = tolls.reduce((acc, item) => acc + item.tagCost, 0);
+  const summedPlazaCash = tolls.reduce((acc, item) => acc + item.cashCost, 0);
+
+  const tagCost =
+    tagCandidate !== null
+      ? tagCandidate
+      : summedPlazaTag > 0
+      ? summedPlazaTag
+      : 0;
+  const cashCost =
+    cashCandidate !== null
+      ? cashCandidate
+      : summedPlazaCash > 0
+      ? summedPlazaCash
+      : tagCost;
+
+  if (explicitNoTolls && tagCost === 0 && cashCost === 0) {
+    return {
+      hasTolls: false,
+      tagCost: 0,
+      cashCost: 0,
+      currency,
+      tolls: []
+    };
+  }
+
+  // Valid route object returned by TollGuru (with costs or tolls or explicit hasTolls flag)
+  const hasValidStructure =
+    routeObj.costs !== undefined ||
+    routeObj.hasTolls !== undefined ||
+    routeSummary?.hasTolls !== undefined ||
+    summaryObj?.hasTolls !== undefined ||
+    Array.isArray(routeObj.tolls);
+
+  if (!hasValidStructure) {
+    return null;
+  }
+
   return {
-    hasTolls: Boolean(routeObj.hasTolls ?? (tagCost > 0 || cashCost > 0 || tolls.length > 0)),
+    hasTolls: Boolean(
+      routeObj.hasTolls ??
+        routeSummary?.hasTolls ??
+        summaryObj?.hasTolls ??
+        (tagCost > 0 || cashCost > 0 || tolls.length > 0)
+    ),
     tagCost,
     cashCost,
-    currency: String(jsonData?.summary?.currency || 'INR').toUpperCase(),
+    currency,
     tolls
   };
 }
 
-async function fetchJsonWithTimeout(url, apiKey, payload, timeoutMs = 8000) {
+async function fetchJsonWithTimeout(url, apiKey, payload, timeoutMs = FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -233,62 +340,98 @@ async function computeSingleLegTollGuru({
   toAddress,
   fromCoords,
   toCoords,
-  vehicleType,
-  departureTime
+  vehicleType
 }) {
   let limitReached = false;
   let lastStatus = 0;
 
-  // 1. Primary: Google Maps Encoded Polyline endpoint
+  // 1. Primary Method: Complete Polyline from Google Maps
   if (polyline) {
-    const polyPayload = {
-      source: 'gmaps',
-      polyline,
-      vehicle: { type: vehicleType },
-      country: 'IND',
-      ...(departureTime ? { departureTime } : {})
-    };
-    const polyRes = await fetchJsonWithTimeout(TOLLGURU_POLYLINE_URL, apiKey, polyPayload);
-    lastStatus = polyRes.status;
-    if (polyRes.status === 429) {
-      limitReached = true;
-    }
-    if (polyRes.ok && polyRes.data) {
-      const parsed = parseTollGuruResponse(polyRes.data);
-      if (parsed) {
-        return { success: true, endpointUsed: 'polyline', ...parsed };
+    try {
+      const polyPayload = {
+        source: 'gmaps',
+        polyline,
+        vehicle: { type: vehicleType },
+        country: 'IND'
+      };
+      const polyRes = await fetchJsonWithTimeout(
+        TOLLGURU_POLYLINE_URL,
+        apiKey,
+        polyPayload,
+        FETCH_TIMEOUT_MS
+      );
+      lastStatus = polyRes.status;
+      if (polyRes.status === 429) {
+        limitReached = true;
       }
+      if (polyRes.ok && polyRes.data) {
+        const parsed = parseTollGuruResponse(polyRes.data);
+        if (parsed) {
+          return { success: true, endpointUsed: 'polyline', ...parsed };
+        }
+      }
+    } catch {
+      // Immediately proceed to Origin-Destination automatic fallback
     }
   }
 
-  // 2. Fallback: Origin-Destination endpoint when polyline is unavailable or rejected
-  if (!limitReached && ((fromAddress && toAddress) || (fromCoords && toCoords))) {
-    const fromObj = fromCoords
-      ? { lat: fromCoords.lat, lng: fromCoords.lng, ...(fromAddress ? { address: fromAddress } : {}) }
-      : { address: fromAddress };
-    const toObj = toCoords
-      ? { lat: toCoords.lat, lng: toCoords.lng, ...(toAddress ? { address: toAddress } : {}) }
-      : { address: toAddress };
-
-    const odPayload = {
-      from: fromObj,
-      to: toObj,
-      serviceProvider: 'gmaps',
-      vehicle: { type: vehicleType },
-      country: 'IND',
-      ...(departureTime ? { departureTime } : {})
-    };
-
-    const odRes = await fetchJsonWithTimeout(TOLLGURU_OD_URL, apiKey, odPayload);
-    lastStatus = odRes.status;
-    if (odRes.status === 429) {
-      limitReached = true;
-    }
-    if (odRes.ok && odRes.data) {
-      const parsed = parseTollGuruResponse(odRes.data);
-      if (parsed) {
-        return { success: true, endpointUsed: 'origin_destination', ...parsed };
+  // 2. Automatic Secondary Fallback: Origin-Destination Coordinates (preferred)
+  if (!limitReached && fromCoords && toCoords) {
+    try {
+      const odCoordsPayload = {
+        from: { lat: fromCoords.lat, lng: fromCoords.lng },
+        to: { lat: toCoords.lat, lng: toCoords.lng },
+        vehicle: { type: vehicleType },
+        country: 'IND'
+      };
+      const odCoordsRes = await fetchJsonWithTimeout(
+        TOLLGURU_OD_URL,
+        apiKey,
+        odCoordsPayload,
+        FETCH_TIMEOUT_MS
+      );
+      lastStatus = odCoordsRes.status;
+      if (odCoordsRes.status === 429) {
+        limitReached = true;
       }
+      if (odCoordsRes.ok && odCoordsRes.data) {
+        const parsed = parseTollGuruResponse(odCoordsRes.data);
+        if (parsed) {
+          return { success: true, endpointUsed: 'origin_destination_coords', ...parsed };
+        }
+      }
+    } catch {
+      // Proceed to address fallback if available
+    }
+  }
+
+  // 3. Tertiary Fallback: Origin-Destination Full Address Strings (when coords unavailable or rejected)
+  if (!limitReached && fromAddress && toAddress) {
+    try {
+      const odAddressPayload = {
+        from: { address: fromAddress },
+        to: { address: toAddress },
+        vehicle: { type: vehicleType },
+        country: 'IND'
+      };
+      const odAddrRes = await fetchJsonWithTimeout(
+        TOLLGURU_OD_URL,
+        apiKey,
+        odAddressPayload,
+        FETCH_TIMEOUT_MS
+      );
+      lastStatus = odAddrRes.status;
+      if (odAddrRes.status === 429) {
+        limitReached = true;
+      }
+      if (odAddrRes.ok && odAddrRes.data) {
+        const parsed = parseTollGuruResponse(odAddrRes.data);
+        if (parsed) {
+          return { success: true, endpointUsed: 'origin_destination_address', ...parsed };
+        }
+      }
+    } catch {
+      // Both primary and fallback calls failed
     }
   }
 
@@ -312,8 +455,6 @@ async function computeTripTollForVehicle({
   pickupCoords,
   dropCoords,
   vehicleType,
-  departureTime,
-  returnDepartureTime,
   isWithin24Hours
 }) {
   // One-Way / Airport / Multi-Day / Custom -> Single-direction Pickup -> Drop
@@ -324,8 +465,7 @@ async function computeTripTollForVehicle({
     toAddress: dropAddress,
     fromCoords: pickupCoords,
     toCoords: dropCoords,
-    vehicleType,
-    departureTime
+    vehicleType
   });
 
   if (!outbound.success) {
@@ -355,12 +495,10 @@ async function computeTripTollForVehicle({
     toAddress: pickupAddress,
     fromCoords: dropCoords,
     toCoords: pickupCoords,
-    vehicleType,
-    departureTime: returnDepartureTime || departureTime
+    vehicleType
   });
 
   if (returnLeg.success) {
-    // Apply Indian NHAI 24-hour FASTag return journey concession (~50% on return leg) if same-day return
     const effectiveReturnTag = isWithin24Hours
       ? Math.round(returnLeg.tagCost * 0.5)
       : returnLeg.tagCost;
@@ -380,7 +518,7 @@ async function computeTripTollForVehicle({
     };
   }
 
-  // Graceful fallback if outbound succeeded but return leg errored/timed out
+  // Graceful return-leg fallback when outbound already succeeded
   const fallbackReturnTag = isWithin24Hours
     ? Math.round(outbound.tagCost * 0.5)
     : outbound.tagCost;
@@ -456,8 +594,8 @@ export default async function handler(req, res) {
   const returnPolyline = sanitizePolyline(body.returnPolyline);
   const pickupAddress = sanitizeAddress(body.pickupAddress);
   const dropAddress = sanitizeAddress(body.dropAddress);
-  const pickupCoords = sanitizeCoords(body.pickupCoords);
-  const dropCoords = sanitizeCoords(body.dropCoords);
+  const pickupCoords = sanitizeCoords(body.pickupCoords, body.pickupLat, body.pickupLng);
+  const dropCoords = sanitizeCoords(body.dropCoords, body.dropLat, body.dropLng);
 
   if (!polyline && !(pickupAddress && dropAddress) && !(pickupCoords && dropCoords)) {
     return res.status(400).json({
@@ -514,10 +652,10 @@ export default async function handler(req, res) {
     pTail: polyline.slice(-32),
     rLen: returnPolyline.length,
     rHead: returnPolyline.slice(0, 32),
-    pickupAddress: polyline ? '' : pickupAddress.toLowerCase(),
-    dropAddress: polyline ? '' : dropAddress.toLowerCase(),
-    pickupCoords: polyline ? null : pickupCoords,
-    dropCoords: polyline ? null : dropCoords,
+    pickupAddress: pickupAddress.toLowerCase(),
+    dropAddress: dropAddress.toLowerCase(),
+    pickupCoords,
+    dropCoords,
     isWithin24Hours
   });
 
@@ -536,8 +674,6 @@ export default async function handler(req, res) {
     pickupCoords,
     dropCoords,
     vehicleType,
-    departureTime,
-    returnDepartureTime,
     isWithin24Hours
   });
 
@@ -553,8 +689,6 @@ export default async function handler(req, res) {
           pickupCoords,
           dropCoords,
           vehicleType: '2AxlesLCV',
-          departureTime,
-          returnDepartureTime,
           isWithin24Hours
         })
       : Promise.resolve(null);

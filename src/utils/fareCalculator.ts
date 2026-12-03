@@ -1644,15 +1644,58 @@ export const BIHAR_JHARKHAND_FIXED_ROUTES: Record<string, RegionalFixedRouteEntr
   }
 };
 
+const NON_BIHAR_JHARKHAND_STATE_TOKENS = new Set([
+  'uttarakhand',
+  'uttarpradesh',
+  'himachalpradesh',
+  'maharashtra',
+  'rajasthan',
+  'haryana',
+  'gujarat',
+  'karnataka',
+  'tamilnadu',
+  'madhyapradesh',
+  'westbengal',
+  'punjab',
+  'chandigarh',
+  'delhi',
+  'newdelhi',
+  'ncr',
+  'delhincr',
+  'jammukashmir',
+  'ladakh',
+  'telangana',
+  'andhrapradesh',
+  'kerala',
+  'odisha',
+  'chhattisgarh',
+  'assam',
+  'goa'
+]);
+
 export function extractRegionalCanonicalCity(locationStr?: string): string | null {
   if (!locationStr) return null;
-  const parts = locationStr
+  const rawParts = locationStr
     .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (rawParts.length === 0) return null;
+
+  const normalizedParts = rawParts
     .map((p) => p.toLowerCase().replace(/[^a-z]/g, ''))
     .filter(Boolean);
-  if (parts.length === 0) return null;
+  if (normalizedParts.length === 0) return null;
 
-  for (const part of parts) {
+  // If the location explicitly specifies a non-Bihar/non-Jharkhand state (e.g., Dehradun, Uttarakhand), never match Bihar/Jharkhand
+  if (
+    normalizedParts.some((p) => NON_BIHAR_JHARKHAND_STATE_TOKENS.has(p)) &&
+    !normalizedParts.some((p) => p === 'bihar' || p === 'jharkhand')
+  ) {
+    return null;
+  }
+
+  // 1. Exact comma-segment match
+  for (const part of normalizedParts) {
     for (const entry of REGIONAL_CITY_TOKEN_MAP) {
       if (entry.tokens.some((tok) => part === tok)) {
         return entry.key;
@@ -1660,10 +1703,23 @@ export function extractRegionalCanonicalCity(locationStr?: string): string | nul
     }
   }
 
-  for (const part of parts) {
-    if (part.length < 3) continue;
+  // 2. Exact word-boundary match (prevents 'ara' from matching inside 'uttarakhand', 'varanasi', 'maharashtra', etc.)
+  const words = rawParts
+    .flatMap((p) => p.toLowerCase().split(/[^a-z]+/))
+    .filter(Boolean);
+  for (const word of words) {
     for (const entry of REGIONAL_CITY_TOKEN_MAP) {
-      if (entry.tokens.some((tok) => part.includes(tok))) {
+      if (entry.tokens.some((tok) => word === tok)) {
+        return entry.key;
+      }
+    }
+  }
+
+  // 3. Substring match ONLY for distinctive long tokens (>= 6 chars)
+  for (const part of normalizedParts) {
+    if (part.length < 6 || NON_BIHAR_JHARKHAND_STATE_TOKENS.has(part)) continue;
+    for (const entry of REGIONAL_CITY_TOKEN_MAP) {
+      if (entry.tokens.some((tok) => tok.length >= 6 && part.includes(tok))) {
         return entry.key;
       }
     }
@@ -1705,6 +1761,10 @@ export function isBiharJharkhandRegionalTrip(
     destState === 'Jharkhand'
   ) {
     return true;
+  }
+  // If both states were explicitly detected and neither is Bihar or Jharkhand, it is NOT a Bihar-Jharkhand regional trip
+  if (originState && destState) {
+    return false;
   }
   return Boolean(
     extractRegionalCanonicalCity(pickupCity) || extractRegionalCanonicalCity(dropCity)
