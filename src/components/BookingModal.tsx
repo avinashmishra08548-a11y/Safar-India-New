@@ -26,6 +26,10 @@ import {
 } from '../utils/fareCalculator';
 import { Coordinates } from '../utils/googleMapsService';
 import {
+  getVehicleTollFromEstimate,
+  TollGuruEstimateResult
+} from '../utils/tollGuruService';
+import {
   sendDualBookingNotifications,
   sanitize10DigitPhone,
   markBookingNotificationDispatched
@@ -69,6 +73,8 @@ interface BookingModalProps {
   includeTolls?: boolean;
   setIncludeTolls?: (val: boolean) => void;
   estimatedTollInr?: number;
+  tollGuruEstimate?: TollGuruEstimateResult | null;
+  isCalculatingToll?: boolean;
   parkingExtra?: boolean;
   setParkingExtra?: (val: boolean) => void;
   promoCode?: string;
@@ -124,6 +130,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   includeTolls: externalIncludeTolls,
   setIncludeTolls: setExternalIncludeTolls,
   estimatedTollInr: externalEstimatedTollInr,
+  tollGuruEstimate = null,
+  isCalculatingToll = false,
   parkingExtra: externalParkingExtra,
   setParkingExtra: setExternalParkingExtra,
   promoCode: externalPromoCode,
@@ -152,11 +160,26 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [gstNumber, setGstNumber] = useState(currentUser?.gstNumber || '');
   const [gstCompanyName, setGstCompanyName] = useState(currentUser?.companyName || '');
 
-  // Customer-selectable Highway Toll Tax option (Google Routes API v2)
+  // Customer-selectable Highway Toll Tax option (TollGuru FASTag + Cash mapped by vehicle category)
+  const vehicleTollInfo = getVehicleTollFromEstimate(tollGuruEstimate, cab.id);
+  const modalTollSource =
+    tripType === 'local'
+      ? 'local_default'
+      : tollGuruEstimate?.source || fareDetails.tollSource || undefined;
   const routeEstimatedTollInr =
     tripType === 'local'
       ? 0
+      : modalTollSource === 'tollguru'
+      ? vehicleTollInfo.tagCost
+      : modalTollSource === 'unavailable' || modalTollSource === 'local_default'
+      ? 0
       : Math.max(0, Math.round(Number(externalEstimatedTollInr ?? fareDetails.estimatedTollInr ?? 0)));
+  const routeEstimatedCashTollInr =
+    tripType === 'local'
+      ? 0
+      : modalTollSource === 'tollguru'
+      ? vehicleTollInfo.cashCost
+      : Math.max(0, Math.round(Number(fareDetails.estimatedCashTollInr ?? 0)));
   const [includeTollsState, setIncludeTollsState] = useState<boolean>(
     Boolean(externalIncludeTolls ?? (fareDetails.highwayToll > 0))
   );
@@ -325,6 +348,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     localPackageId,
     includeTolls: includeTollsState,
     estimatedTollInr: routeEstimatedTollInr,
+    estimatedCashTollInr: routeEstimatedCashTollInr,
+    tollSource: modalTollSource,
     addonCarrier,
     addonPet,
     addonAssuredModel,
@@ -339,6 +364,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     tripType === 'local'
       ? 0
       : Math.max(0, Math.round(Number(activeFare.estimatedTollInr ?? routeEstimatedTollInr ?? 0)));
+  const resolvedModalCashTollInr =
+    tripType === 'local'
+      ? 0
+      : Math.max(0, Math.round(Number(activeFare.estimatedCashTollInr ?? routeEstimatedCashTollInr ?? 0)));
 
   const payableNowAmount = paymentMode === 'advance_20' ? activeFare.advanceFare : activeFare.totalFare;
   const balanceDueAmount = paymentMode === 'advance_20' ? activeFare.balanceDue : 0;
@@ -696,6 +725,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         localPackageId,
         includeTolls: includeTollsState,
         estimatedTollInr: resolvedModalTollInr,
+        tollSource: activeFare.tollSource,
         addonCarrier,
         addonPet,
         addonAssuredModel,
@@ -833,6 +863,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       localPackageId,
       includeTolls: includeTollsState,
       estimatedTollInr: resolvedModalTollInr,
+      tollSource: activeFare.tollSource,
       addonCarrier,
       addonPet,
       addonAssuredModel,
@@ -1070,24 +1101,49 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   </span>
                 </div>
               )}
-              {tripType !== 'local' && (
+              {tripType === 'local' ? (
+                <div className="flex justify-between text-slate-600">
+                  <span>Estimated Toll Charges (FASTag):</span>
+                  <span className="font-mono font-bold text-slate-700">
+                    ₹0 · Payable as per actuals
+                  </span>
+                </div>
+              ) : (
                 <>
-                  <div className="flex justify-between text-slate-600">
-                    <span>Highway Toll (FASTag):</span>
+                  <div className="flex justify-between items-center gap-2 text-slate-600">
+                    <span>Estimated Toll Charges (FASTag):</span>
                     <span
-                      className={`font-mono font-bold ${
+                      className={`font-mono font-bold inline-flex items-center gap-1 ${
                         includeTollsState ? 'text-emerald-700' : 'text-amber-800'
                       }`}
                     >
-                      {includeTollsState
-                        ? resolvedModalTollInr > 0
-                          ? `${formatINR(resolvedModalTollInr)} (Included)`
-                          : '₹0 (Toll-Free)'
-                        : resolvedModalTollInr > 0
-                        ? `Extra (~${formatINR(resolvedModalTollInr)} est.)`
-                        : 'Extra (As per actuals)'}
+                      {isCalculatingToll ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin text-sky-600" />
+                          <span className="text-sky-700">Calculating...</span>
+                        </>
+                      ) : includeTollsState ? (
+                        `${formatINR(resolvedModalTollInr)} (Included)${
+                          resolvedModalCashTollInr > 0 && resolvedModalCashTollInr !== resolvedModalTollInr
+                            ? ` · Cash ${formatINR(resolvedModalCashTollInr)}`
+                            : ''
+                        }`
+                      ) : (
+                        `${formatINR(resolvedModalTollInr)} · Paid at Toll Plaza${
+                          resolvedModalCashTollInr > 0 && resolvedModalCashTollInr !== resolvedModalTollInr
+                            ? ` (Cash ${formatINR(resolvedModalCashTollInr)})`
+                            : ''
+                        }`
+                      )}
                     </span>
                   </div>
+                  {!isCalculatingToll &&
+                    tollGuruEstimate?.source === 'unavailable' &&
+                    tollGuruEstimate.note && (
+                      <div className="text-[10px] font-semibold text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded-lg px-2 py-1">
+                        {tollGuruEstimate.note}
+                      </div>
+                    )}
                   <div className="flex justify-between text-slate-600">
                     <span>Parking Charges:</span>
                     <span className="font-mono font-bold text-amber-800">
@@ -1215,28 +1271,35 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   <div className="min-w-0">
                     <div className="font-extrabold">
                       {includeTollsState
-                        ? 'Highway Toll Included in Total Fare'
-                        : 'Include Highway Toll Tax in Total Fare?'}
+                        ? 'Toll Charges Included in Total Fare'
+                        : 'Paid Separately by Customer at Toll Plaza'}
                     </div>
                     <div className="text-[10px] font-semibold text-slate-600">
-                      {includeTollsState
-                        ? 'Estimated highway toll added · Parking extra as per actuals'
-                        : 'Off: Toll & Parking extra as per actuals during trip'}
+                      {isCalculatingToll
+                        ? 'Calculating live FASTag & Cash tolls...'
+                        : includeTollsState
+                        ? `Estimated FASTag toll added (${vehicleTollInfo.vehicleType === '2AxlesLCV' ? 'Tempo/LCV' : 'Car'} rate) · Parking extra`
+                        : 'Switch ON to include FASTag toll in total fare · Parking extra as per actuals'}
                     </div>
                   </div>
                 </div>
                 <span
-                  className={`font-mono font-black px-2 py-1 rounded-lg whitespace-nowrap shrink-0 ${
+                  className={`font-mono font-black px-2 py-1 rounded-lg whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
                     includeTollsState
                       ? 'bg-emerald-100 text-emerald-800'
                       : 'bg-white text-sky-900 border border-sky-200'
                   }`}
                 >
-                  {resolvedModalTollInr > 0
-                    ? `${includeTollsState ? '' : '+'}${formatINR(resolvedModalTollInr)}`
-                    : includeTollsState
-                    ? '₹0 (Toll-Free)'
-                    : 'Extra'}
+                  {isCalculatingToll ? (
+                    <>
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>...</span>
+                    </>
+                  ) : resolvedModalTollInr > 0 ? (
+                    `${includeTollsState ? '' : '+'}${formatINR(resolvedModalTollInr)}`
+                  ) : (
+                    '₹0'
+                  )}
                 </span>
               </button>
             </div>

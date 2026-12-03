@@ -34,6 +34,8 @@ export interface FareCalculationResult {
   nightCharges: number;
   highwayToll: number;
   estimatedTollInr?: number;
+  estimatedCashTollInr?: number;
+  tollSource?: 'tollguru' | 'local_default' | 'unavailable' | 'fallback';
   statePermitTax: number;
   stateRoutePath: string[];
   statePermitBreakdown: StatePermitBreakdownItem[];
@@ -3002,6 +3004,8 @@ export function computeTripFare(params: {
   localPackageId?: string;
   includeTolls?: boolean;
   estimatedTollInr?: number;
+  estimatedCashTollInr?: number;
+  tollSource?: 'tollguru' | 'local_default' | 'unavailable' | 'fallback';
   addonCarrier?: boolean;
   addonPet?: boolean;
   addonAssuredModel?: boolean;
@@ -3028,6 +3032,8 @@ export function computeTripFare(params: {
     localPackageId = '8h_80k',
     includeTolls = false,
     estimatedTollInr = 0,
+    estimatedCashTollInr = 0,
+    tollSource,
     addonCarrier = false,
     addonPet = false,
     addonAssuredModel = false,
@@ -3315,9 +3321,10 @@ export function computeTripFare(params: {
   const sliderExtraFare = Math.round(cleanExtraKm * extraKmRateUsed);
   const extraHourRate = Number(vehicleCfg?.waitingChargePerHour || 120);
 
-  // Customer-selected Highway Toll Tax (Google Routes API v2 FASTag with NHAI plaza fallback)
+  // Customer-selected Highway Toll Tax (TollGuru FASTag primary; graceful ₹0 on API limit/local)
   // State Tax / Border Permit logic remains completely untouched.
-  const rawGoogleTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedTollInr || 0))));
+  const rawExternalTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedTollInr || 0))));
+  const rawExternalCashTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedCashTollInr || 0))));
   const fallbackRouteTollInr =
     tripType === 'roundtrip'
       ? Math.round(Math.max(0, tollInfo.baseTollOneWay || 0) * 2)
@@ -3333,17 +3340,31 @@ export function computeTripFare(params: {
   );
 
   let resolvedEstimatedTollInr = 0;
-  if (tripType !== 'local') {
-    if (rawGoogleTollInr > 0) {
-      resolvedEstimatedTollInr =
-        rawGoogleTollInr <= maxSaneFastagTollInr
-          ? rawGoogleTollInr
-          : fallbackRouteTollInr > 0
-          ? fallbackRouteTollInr
-          : Math.round(effectiveTollDistanceKm * 1.5 * vehicleTollCapMultiplier);
-    } else {
-      resolvedEstimatedTollInr = fallbackRouteTollInr;
-    }
+  let resolvedCashTollInr = 0;
+  let resolvedTollSource: 'tollguru' | 'local_default' | 'unavailable' | 'fallback' =
+    tripType === 'local' ? 'local_default' : tollSource || 'fallback';
+
+  if (tripType === 'local') {
+    resolvedEstimatedTollInr = 0;
+    resolvedCashTollInr = 0;
+    resolvedTollSource = 'local_default';
+  } else if (tollSource === 'tollguru') {
+    resolvedEstimatedTollInr = rawExternalTollInr;
+    resolvedCashTollInr = rawExternalCashTollInr > 0 ? rawExternalCashTollInr : rawExternalTollInr;
+  } else if (tollSource === 'unavailable') {
+    resolvedEstimatedTollInr = 0;
+    resolvedCashTollInr = 0;
+  } else if (rawExternalTollInr > 0) {
+    resolvedEstimatedTollInr =
+      rawExternalTollInr <= maxSaneFastagTollInr
+        ? rawExternalTollInr
+        : fallbackRouteTollInr > 0
+        ? fallbackRouteTollInr
+        : Math.round(effectiveTollDistanceKm * 1.5 * vehicleTollCapMultiplier);
+    resolvedCashTollInr = rawExternalCashTollInr > 0 ? rawExternalCashTollInr : resolvedEstimatedTollInr;
+  } else {
+    resolvedEstimatedTollInr = fallbackRouteTollInr;
+    resolvedCashTollInr = fallbackRouteTollInr;
   }
 
   const isTollIncludedByCustomer = Boolean(includeTolls) && tripType !== 'local';
@@ -3396,6 +3417,8 @@ export function computeTripFare(params: {
     nightCharges,
     highwayToll: appliedHighwayToll,
     estimatedTollInr: resolvedEstimatedTollInr,
+    estimatedCashTollInr: resolvedCashTollInr,
+    tollSource: resolvedTollSource,
     statePermitTax: intel.statePermitTax || 0,
     stateRoutePath: (intel.stateRoutePath as string[]) || [originState],
     statePermitBreakdown: (intel.statePermitBreakdown as StatePermitBreakdownItem[]) || [],

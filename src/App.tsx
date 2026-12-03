@@ -32,6 +32,11 @@ import {
   syncAdminPricingFromServer,
   getGoogleMapsApiKey
 } from './utils/googleMapsService';
+import {
+  encodeLngLatPairsToPolyline,
+  fetchTollGuruEstimate,
+  TollGuruEstimateResult
+} from './utils/tollGuruService';
 import { sanitize10DigitPhone } from './utils/smsService';
 import { OFFICIAL_SAFAR_LOGO_DATA_URL } from './utils/officialSignatureData';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from './utils/whatsapp';
@@ -440,7 +445,13 @@ export default function App() {
   const [localPackageId, setLocalPackageId] = useState('8h_80k');
   const [airportMode, setAirportMode] = useState<'pickup' | 'drop'>('drop');
   const [airportTerminal, setAirportTerminal] = useState('');
-  const [includeTolls, setIncludeTolls] = useState(false);
+  const [includeTolls, setIncludeTolls] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('safar_admin_toll_included_default') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [parkingExtra, setParkingExtra] = useState(true);
   const [extraKm, setExtraKm] = useState(0);
   const [waitingMinutes, setWaitingMinutes] = useState(0);
@@ -471,9 +482,11 @@ export default function App() {
 
   const effectiveDropCity = dropCity;
 
-  // Distance, Estimated Highway Toll (INR), Geometry, Encoded Polyline, Alternatives & Live Traffic Duration via Google Routes API v2
+  // Distance, Estimated Highway Toll (TollGuru FASTag & Cash INR), Encoded Polylines & Live Traffic Duration
   const [distanceKm, setDistanceKm] = useState(230);
   const [estimatedTollInr, setEstimatedTollInr] = useState<number>(0);
+  const [tollGuruEstimate, setTollGuruEstimate] = useState<TollGuruEstimateResult | null>(null);
+  const [isCalculatingToll, setIsCalculatingToll] = useState<boolean>(false);
   const [travelDuration, setTravelDuration] = useState('');
   const [isExactGoogleDistance, setIsExactGoogleDistance] = useState(false);
   const [routeRequiresManualQuote, setRouteRequiresManualQuote] = useState(false);
@@ -482,6 +495,7 @@ export default function App() {
   const [dropCoords, setDropCoords] = useState<Coordinates | null>(null);
   const [roundTripLegs, setRoundTripLegs] = useState<Array<{ from: string; to: string; distanceKm: number }>>([]);
   const [routeEncodedPolyline, setRouteEncodedPolyline] = useState<string>('');
+  const [returnRouteEncodedPolyline, setReturnRouteEncodedPolyline] = useState<string>('');
   const [routeGeometry, setRouteGeometry] = useState<Array<[number, number]>>([]);
   const [routeAlternatives, setRouteAlternatives] = useState<RouteAlternative[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState<string>('');
@@ -522,6 +536,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const handleAdminTollPolicyChange = (evt: Event) => {
+      const customEvt = evt as CustomEvent<{ includeTollsByDefault?: boolean }>;
+      if (typeof customEvt.detail?.includeTollsByDefault === 'boolean') {
+        setIncludeTolls(customEvt.detail.includeTollsByDefault);
+      }
+    };
+    window.addEventListener('safar_toll_policy_updated', handleAdminTollPolicyChange);
+    return () => window.removeEventListener('safar_toll_policy_updated', handleAdminTollPolicyChange);
+  }, []);
+
+  useEffect(() => {
     let isCancelled = false;
 
     const timer = setTimeout(async () => {
@@ -534,6 +559,7 @@ export default function App() {
           setTravelDuration(localPackageId === '4h_40k' ? '4 hrs' : localPackageId === '12h_120k' ? '12 hrs' : '8 hrs');
           setIsExactGoogleDistance(false);
           setRouteEncodedPolyline('');
+          setReturnRouteEncodedPolyline('');
           setRouteRequiresManualQuote(false);
           setRouteErrorMessage('');
         }
@@ -565,6 +591,9 @@ export default function App() {
           let totalMinutes = 0;
           let manualQuoteNeeded = false;
           let failMsg = '';
+          let outboundPoly = '';
+          let returnPoly = '';
+          let outboundGeom: Array<[number, number]> = [];
           const computedLegs: Array<{ from: string; to: string; distanceKm: number }> = [];
 
           for (let i = 0; i < circuitPoints.length - 1; i++) {
@@ -577,6 +606,15 @@ export default function App() {
               manualQuoteNeeded = true;
               failMsg = legRes.errorMessage || `Could not determine road distance for ${fromLoc} → ${toLoc}.`;
               break;
+            }
+            if (i === 0) {
+              outboundPoly = legRes.encodedPolyline || encodeLngLatPairsToPolyline(legRes.geometry);
+              if (Array.isArray(legRes.geometry) && legRes.geometry.length >= 2) {
+                outboundGeom = legRes.geometry;
+              }
+            }
+            if (i === circuitPoints.length - 2) {
+              returnPoly = legRes.encodedPolyline || encodeLngLatPairsToPolyline(legRes.geometry);
             }
             totalCircuitKm += legRes.distanceKm;
             totalCircuitTollInr += Math.max(0, Math.round(Number(legRes.estimatedTollInr || 0)));
@@ -594,6 +632,8 @@ export default function App() {
               setRouteErrorMessage(failMsg);
               setDistanceKm(0);
               setEstimatedTollInr(0);
+              setRouteEncodedPolyline('');
+              setReturnRouteEncodedPolyline('');
               setRoundTripLegs([]);
               setIsExactGoogleDistance(false);
             } else {
@@ -602,6 +642,11 @@ export default function App() {
               setRouteErrorMessage('');
               setDistanceKm(Math.max(40, totalCircuitKm / 2));
               setEstimatedTollInr(totalCircuitTollInr);
+              setRouteEncodedPolyline(outboundPoly);
+              setReturnRouteEncodedPolyline(returnPoly);
+              if (outboundGeom.length >= 2) {
+                setRouteGeometry(outboundGeom);
+              }
               setRoundTripLegs(computedLegs);
               const hrs = Math.max(2, Math.round(totalMinutes / 60));
               setTravelDuration(
@@ -649,6 +694,7 @@ export default function App() {
           setTravelDuration('Manual Quote Required');
           setIsExactGoogleDistance(false);
           setRouteEncodedPolyline('');
+          setReturnRouteEncodedPolyline('');
           setRouteGeometry([]);
           setRouteAlternatives([]);
         } else {
@@ -659,7 +705,8 @@ export default function App() {
           setRoundTripLegs([]);
           setTravelDuration(res.durationText);
           setIsExactGoogleDistance(res.source === 'google_routes_exact');
-          setRouteEncodedPolyline(res.encodedPolyline || '');
+          setRouteEncodedPolyline(res.encodedPolyline || encodeLngLatPairsToPolyline(res.geometry));
+          setReturnRouteEncodedPolyline('');
           setRouteGeometry(res.geometry || []);
           setRouteAlternatives(res.alternatives || []);
           setSelectedRouteId(res.alternatives?.[0]?.routeId || 'route_primary');
@@ -684,13 +731,105 @@ export default function App() {
     };
   }, [pickupCity, dropCity, roundTripStops, pickupCoords, dropCoords, tripType, localPackageId]);
 
+  // Live TollGuru FASTag & Cash Toll Calculation whenever route polyline, trip type, or travel dates update
+  useEffect(() => {
+    if (tripType === 'local') {
+      setIsCalculatingToll(false);
+      setEstimatedTollInr(0);
+      setTollGuruEstimate({
+        success: true,
+        source: 'local_default',
+        tripType: 'local',
+        vehicleType: '2AxlesAuto',
+        tagCost: 0,
+        cashCost: 0,
+        lcvTagCost: 0,
+        lcvCashCost: 0,
+        currency: 'INR',
+        plazaCount: 0,
+        tolls: [],
+        label: 'Payable as per actuals',
+        note: ''
+      });
+      return;
+    }
+
+    const cleanPickup = (pickupCity || '').trim();
+    const cleanDrop = (effectiveDropCity || '').trim();
+    const effectivePolyline =
+      routeEncodedPolyline || encodeLngLatPairsToPolyline(routeGeometry);
+
+    if (routeRequiresManualQuote || (!effectivePolyline && (cleanPickup.length < 3 || cleanDrop.length < 3))) {
+      setIsCalculatingToll(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let isCancelled = false;
+
+    const timer = setTimeout(async () => {
+      setIsCalculatingToll(true);
+      try {
+        const result = await fetchTollGuruEstimate({
+          tripType,
+          includeCommercialLcv: true,
+          polyline: effectivePolyline,
+          returnPolyline: tripType === 'roundtrip' ? returnRouteEncodedPolyline : '',
+          pickupAddress: cleanPickup,
+          dropAddress: cleanDrop,
+          pickupCoords,
+          dropCoords,
+          pickupDate,
+          pickupTime,
+          returnDate: tripType === 'roundtrip' || tripType === 'multiday' ? returnDate : undefined,
+          returnTime: tripType === 'roundtrip' || tripType === 'multiday' ? returnTime : undefined,
+          signal: controller.signal
+        });
+
+        if (!isCancelled) {
+          setTollGuruEstimate(result);
+          if (result.source === 'tollguru') {
+            setEstimatedTollInr(result.tagCost);
+          } else if (result.source === 'unavailable' || result.source === 'local_default') {
+            setEstimatedTollInr(0);
+          }
+          setIsCalculatingToll(false);
+        }
+      } catch (err: any) {
+        if (!isCancelled && err?.name !== 'AbortError') {
+          setIsCalculatingToll(false);
+        }
+      }
+    }, 240);
+
+    return () => {
+      isCancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    tripType,
+    pickupCity,
+    effectiveDropCity,
+    routeEncodedPolyline,
+    returnRouteEncodedPolyline,
+    routeGeometry,
+    pickupCoords,
+    dropCoords,
+    pickupDate,
+    pickupTime,
+    returnDate,
+    returnTime,
+    routeRequiresManualQuote
+  ]);
+
   const handleSelectAlternativeRoute = (alt: RouteAlternative) => {
     setSelectedRouteId(alt.routeId);
     setDistanceKm(alt.distanceKm);
     setEstimatedTollInr(Math.max(0, Math.round(Number(alt.estimatedTollInr || 0))));
     setTravelDuration(alt.durationText);
     setRouteSummary(alt.summary);
-    setRouteEncodedPolyline(alt.encodedPolyline || '');
+    setRouteEncodedPolyline(alt.encodedPolyline || encodeLngLatPairsToPolyline(alt.geometry));
     if (Array.isArray(alt.geometry) && alt.geometry.length >= 2) {
       setRouteGeometry(alt.geometry);
     }
@@ -1618,6 +1757,7 @@ export default function App() {
               localPackageId={localPackageId}
               includeTolls={includeTolls}
               estimatedTollInr={estimatedTollInr}
+              tollGuruEstimate={tollGuruEstimate}
               routeRequiresManualQuote={routeRequiresManualQuote}
               onSelectCab={handleSelectCab}
               onExploreAllCabs={handleOpenAvailableCabs}
@@ -1842,6 +1982,8 @@ export default function App() {
               routeErrorMessage={routeErrorMessage}
               distanceKm={distanceKm}
               estimatedTollInr={estimatedTollInr}
+              tollGuruEstimate={tollGuruEstimate}
+              isCalculatingToll={isCalculatingToll}
               extraKm={extraKm}
               setExtraKm={setExtraKm}
               days={roundTripDays}
@@ -1898,6 +2040,8 @@ export default function App() {
             includeTolls={includeTolls}
             setIncludeTolls={setIncludeTolls}
             estimatedTollInr={estimatedTollInr}
+            tollGuruEstimate={tollGuruEstimate}
+            isCalculatingToll={isCalculatingToll}
             parkingExtra={parkingExtra}
             setParkingExtra={setParkingExtra}
             promoCode={promoCode}

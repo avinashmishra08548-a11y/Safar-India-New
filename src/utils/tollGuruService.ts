@@ -1,0 +1,321 @@
+import { CabCategoryId, TripType } from '../types';
+import { Coordinates } from './googleMapsService';
+
+export type TollGuruVehicleType = '2AxlesAuto' | '2AxlesLCV';
+
+export interface TollGuruPlazaItem {
+  name: string;
+  tagCost: number;
+  cashCost: number;
+}
+
+export interface TollGuruEstimateResult {
+  success: boolean;
+  source: 'tollguru' | 'local_default' | 'unavailable';
+  endpointUsed?: 'polyline' | 'origin_destination';
+  tripType: TripType;
+  vehicleType: TollGuruVehicleType;
+  tagCost: number;
+  cashCost: number;
+  outboundTagCost?: number;
+  returnTagCost?: number;
+  lcvTagCost: number;
+  lcvCashCost: number;
+  currency: string;
+  plazaCount: number;
+  tolls: TollGuruPlazaItem[];
+  label?: string;
+  note: string;
+  limitReached?: boolean;
+  returnDiscountApplied?: boolean;
+  cached?: boolean;
+}
+
+export interface TollGuruEstimateParams {
+  tripType: TripType;
+  cabId?: CabCategoryId | string;
+  vehicleType?: TollGuruVehicleType;
+  includeCommercialLcv?: boolean;
+  polyline?: string;
+  returnPolyline?: string;
+  pickupAddress?: string;
+  dropAddress?: string;
+  pickupCoords?: Coordinates | null;
+  dropCoords?: Coordinates | null;
+  pickupDate?: string;
+  pickupTime?: string;
+  returnDate?: string;
+  returnTime?: string;
+  signal?: AbortSignal;
+}
+
+const CLIENT_TOLL_CACHE = new Map<string, { data: TollGuruEstimateResult; expiresAt: number }>();
+const CLIENT_CACHE_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Map SafarIndiaCabs vehicle categories to TollGuru India vehicle types:
+ * - Hatchback, Sedan, Exec Sedan, SUV, Innova -> 2AxlesAuto
+ * - Tempo Traveller / Minibus -> 2AxlesLCV
+ */
+export function mapCabIdToTollGuruVehicleType(cabId?: string): TollGuruVehicleType {
+  const normalized = String(cabId || '').trim().toLowerCase();
+  if (
+    normalized.includes('tempo') ||
+    normalized.includes('minibus') ||
+    normalized.includes('traveller') ||
+    normalized.includes('lcv')
+  ) {
+    return '2AxlesLCV';
+  }
+  return '2AxlesAuto';
+}
+
+/**
+ * Resolve exact FASTag and Cash toll for a specific cab category from a TollGuru route response.
+ */
+export function getVehicleTollFromEstimate(
+  estimate: TollGuruEstimateResult | null | undefined,
+  cabId: CabCategoryId | string
+): { tagCost: number; cashCost: number; vehicleType: TollGuruVehicleType } {
+  const vehicleType = mapCabIdToTollGuruVehicleType(cabId);
+  if (!estimate) {
+    return { tagCost: 0, cashCost: 0, vehicleType };
+  }
+  if (vehicleType === '2AxlesLCV') {
+    return {
+      tagCost: Math.max(0, Math.round(Number(estimate.lcvTagCost ?? estimate.tagCost ?? 0))),
+      cashCost: Math.max(0, Math.round(Number(estimate.lcvCashCost ?? estimate.cashCost ?? 0))),
+      vehicleType
+    };
+  }
+  return {
+    tagCost: Math.max(0, Math.round(Number(estimate.tagCost ?? 0))),
+    cashCost: Math.max(0, Math.round(Number(estimate.cashCost ?? 0))),
+    vehicleType
+  };
+}
+
+/**
+ * Encode [lng, lat] pairs into Google Maps Encoded Polyline format so routes computed via
+ * JS SDK or geometry fallback can still be sent cleanly to TollGuru's polyline endpoint.
+ */
+export function encodeLngLatPairsToPolyline(coords?: Array<[number, number]>): string {
+  if (!Array.isArray(coords) || coords.length < 2) return '';
+
+  const encodeSigned = (value: number): string => {
+    let sgnNum = value << 1;
+    if (value < 0) sgnNum = ~sgnNum;
+    let encoded = '';
+    while (sgnNum >= 0x20) {
+      encoded += String.fromCharCode((0x20 | (sgnNum & 0x1f)) + 63);
+      sgnNum >>= 5;
+    }
+    encoded += String.fromCharCode(sgnNum + 63);
+    return encoded;
+  };
+
+  let lastLat = 0;
+  let lastLng = 0;
+  let result = '';
+
+  // Sample to keep encoded polyline compact if geometry is very dense
+  const step = Math.max(1, Math.floor(coords.length / 220));
+  for (let i = 0; i < coords.length; i++) {
+    if (i !== 0 && i !== coords.length - 1 && i % step !== 0) continue;
+    const [lngRaw, latRaw] = coords[i];
+    if (!Number.isFinite(latRaw) || !Number.isFinite(lngRaw)) continue;
+    const lat = Math.round(latRaw * 1e5);
+    const lng = Math.round(lngRaw * 1e5);
+    result += encodeSigned(lat - lastLat);
+    result += encodeSigned(lng - lastLng);
+    lastLat = lat;
+    lastLng = lng;
+  }
+
+  return result;
+}
+
+/**
+ * Fetch accurate FASTag & Cash highway toll charges via secure backend `/api/calculate-toll`
+ * (powered by TollGuru v2 API on server — API key never touches the browser).
+ */
+export async function fetchTollGuruEstimate(
+  params: TollGuruEstimateParams
+): Promise<TollGuruEstimateResult> {
+  const {
+    tripType,
+    cabId = 'sedan',
+    vehicleType: explicitVehicleType,
+    includeCommercialLcv = true,
+    polyline = '',
+    returnPolyline = '',
+    pickupAddress = '',
+    dropAddress = '',
+    pickupCoords,
+    dropCoords,
+    pickupDate,
+    pickupTime,
+    returnDate,
+    returnTime,
+    signal
+  } = params;
+
+  const vehicleType = explicitVehicleType || mapCabIdToTollGuruVehicleType(cabId);
+
+  // Local rental always defaults to ₹0 with "Payable as per actuals"
+  if (tripType === 'local') {
+    return {
+      success: true,
+      source: 'local_default',
+      tripType: 'local',
+      vehicleType,
+      tagCost: 0,
+      cashCost: 0,
+      lcvTagCost: 0,
+      lcvCashCost: 0,
+      currency: 'INR',
+      plazaCount: 0,
+      tolls: [],
+      label: 'Payable as per actuals',
+      note: ''
+    };
+  }
+
+  const cleanPolyline = (polyline || '').trim();
+  const cleanReturnPolyline = (returnPolyline || '').trim();
+  const cleanPickup = (pickupAddress || '').trim();
+  const cleanDrop = (dropAddress || '').trim();
+
+  if (!cleanPolyline && !(cleanPickup && cleanDrop) && !(pickupCoords && dropCoords)) {
+    return {
+      success: false,
+      source: 'unavailable',
+      tripType,
+      vehicleType,
+      tagCost: 0,
+      cashCost: 0,
+      lcvTagCost: 0,
+      lcvCashCost: 0,
+      currency: 'INR',
+      plazaCount: 0,
+      tolls: [],
+      note: 'Select pickup and drop locations to calculate live FASTag tolls.'
+    };
+  }
+
+  const cacheKey = JSON.stringify({
+    tripType,
+    vehicleType,
+    includeCommercialLcv,
+    pLen: cleanPolyline.length,
+    pHead: cleanPolyline.slice(0, 40),
+    pTail: cleanPolyline.slice(-28),
+    rLen: cleanReturnPolyline.length,
+    rHead: cleanReturnPolyline.slice(0, 28),
+    pickup: cleanPolyline ? '' : cleanPickup.toLowerCase(),
+    drop: cleanPolyline ? '' : cleanDrop.toLowerCase(),
+    pickupDate: tripType === 'roundtrip' ? pickupDate || '' : '',
+    returnDate: tripType === 'roundtrip' ? returnDate || '' : ''
+  });
+
+  const cached = CLIENT_TOLL_CACHE.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.data;
+  }
+
+  try {
+    const response = await fetch('/api/calculate-toll', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify({
+        tripType,
+        cabId,
+        vehicleType,
+        includeCommercialLcv,
+        polyline: cleanPolyline || undefined,
+        returnPolyline: cleanReturnPolyline || undefined,
+        pickupAddress: cleanPickup || undefined,
+        dropAddress: cleanDrop || undefined,
+        pickupCoords: pickupCoords || undefined,
+        dropCoords: dropCoords || undefined,
+        pickupDate,
+        pickupTime,
+        returnDate,
+        returnTime
+      })
+    });
+
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) {
+      return {
+        success: false,
+        source: 'unavailable',
+        tripType,
+        vehicleType,
+        tagCost: 0,
+        cashCost: 0,
+        lcvTagCost: 0,
+        lcvCashCost: 0,
+        currency: 'INR',
+        plazaCount: 0,
+        tolls: [],
+        note: 'Unable to fetch live TollGuru estimate — defaulted to ₹0. Tolls payable as per actuals.'
+      };
+    }
+
+    const normalized: TollGuruEstimateResult = {
+      success: Boolean(data.success),
+      source:
+        data.source === 'tollguru'
+          ? 'tollguru'
+          : data.source === 'local_default'
+          ? 'local_default'
+          : 'unavailable',
+      endpointUsed: data.endpointUsed,
+      tripType,
+      vehicleType,
+      tagCost: Math.max(0, Math.round(Number(data.tagCost || 0))),
+      cashCost: Math.max(0, Math.round(Number(data.cashCost || 0))),
+      outboundTagCost: Math.max(0, Math.round(Number(data.outboundTagCost ?? data.tagCost ?? 0))),
+      returnTagCost: Math.max(0, Math.round(Number(data.returnTagCost || 0))),
+      lcvTagCost: Math.max(0, Math.round(Number(data.lcvTagCost ?? data.tagCost ?? 0))),
+      lcvCashCost: Math.max(0, Math.round(Number(data.lcvCashCost ?? data.cashCost ?? 0))),
+      currency: String(data.currency || 'INR'),
+      plazaCount: Math.max(0, Math.round(Number(data.plazaCount || (Array.isArray(data.tolls) ? data.tolls.length : 0)))),
+      tolls: Array.isArray(data.tolls) ? data.tolls : [],
+      label: typeof data.label === 'string' ? data.label : undefined,
+      note: typeof data.note === 'string' ? data.note : '',
+      limitReached: Boolean(data.limitReached),
+      returnDiscountApplied: Boolean(data.returnDiscountApplied),
+      cached: Boolean(data.cached)
+    };
+
+    if (normalized.success) {
+      CLIENT_TOLL_CACHE.set(cacheKey, {
+        data: normalized,
+        expiresAt: Date.now() + CLIENT_CACHE_TTL_MS
+      });
+    }
+
+    return normalized;
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw err;
+    }
+    return {
+      success: false,
+      source: 'unavailable',
+      tripType,
+      vehicleType,
+      tagCost: 0,
+      cashCost: 0,
+      lcvTagCost: 0,
+      lcvCashCost: 0,
+      currency: 'INR',
+      plazaCount: 0,
+      tolls: [],
+      note: 'Unable to connect to TollGuru toll service — defaulted to ₹0. Tolls payable as per actuals.'
+    };
+  }
+}

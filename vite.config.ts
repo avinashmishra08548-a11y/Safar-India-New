@@ -68,6 +68,8 @@ export default defineConfig(({ command }) => {
                   handlerMod = await import('./api/payment-gateway.js');
                 } else if (urlPath === '/api/maps') {
                   handlerMod = await import('./api/maps.js');
+                } else if (urlPath === '/api/calculate-toll') {
+                  handlerMod = await import('./api/calculate-toll.js');
                 }
                 if (handlerMod && handlerMod.default) {
                   let body = '';

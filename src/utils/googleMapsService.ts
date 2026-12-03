@@ -1101,6 +1101,38 @@ async function tryComputeRouteViaGoogleJsSdk(
 
     const summary = `Google Maps Traffic-Aware Route: ${pickupLocation.split(',')[0]} → ${dropLocation.split(',')[0]}`;
 
+    const encodePathPolyline = (pts: Array<[number, number]>): string => {
+      if (!Array.isArray(pts) || pts.length < 2) return '';
+      const enc = (val: number) => {
+        let v = val < 0 ? ~(val << 1) : val << 1;
+        let out = '';
+        while (v >= 0x20) {
+          out += String.fromCharCode((0x20 | (v & 0x1f)) + 63);
+          v >>= 5;
+        }
+        return out + String.fromCharCode(v + 63);
+      };
+      let prevLat = 0;
+      let prevLng = 0;
+      let encoded = '';
+      const step = Math.max(1, Math.floor(pts.length / 220));
+      for (let i = 0; i < pts.length; i++) {
+        if (i !== 0 && i !== pts.length - 1 && i % step !== 0) continue;
+        const [lngR, latR] = pts[i];
+        const latI = Math.round(latR * 1e5);
+        const lngI = Math.round(lngR * 1e5);
+        encoded += enc(latI - prevLat) + enc(lngI - prevLng);
+        prevLat = latI;
+        prevLng = lngI;
+      }
+      return encoded;
+    };
+
+    const encodedPolyline =
+      typeof first?.polyline?.encodedPolyline === 'string' && first.polyline.encodedPolyline
+        ? first.polyline.encodedPolyline
+        : encodePathPolyline(pathGeometry);
+
     return {
       distanceKm,
       durationMinutes,
@@ -1111,6 +1143,7 @@ async function tryComputeRouteViaGoogleJsSdk(
       validated: true,
       requiresManualQuote: false,
       routeSummary: summary,
+      encodedPolyline,
       originCoords: origin,
       destCoords: dest,
       geometry: pathGeometry,
@@ -1124,6 +1157,7 @@ async function tryComputeRouteViaGoogleJsSdk(
           durationMinutes,
           durationText: formatMinutes(durationMinutes),
           estimatedTollInr: 0,
+          encodedPolyline,
           geometry: pathGeometry
         }
       ]

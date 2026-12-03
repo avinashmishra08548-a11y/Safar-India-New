@@ -27,6 +27,10 @@ import {
   formatINR
 } from '../utils/fareCalculator';
 import { getAdminPricingConfigSync } from '../utils/googleMapsService';
+import {
+  getVehicleTollFromEstimate,
+  TollGuruEstimateResult
+} from '../utils/tollGuruService';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from '../utils/whatsapp';
 import { SAFAR_CONTACT_INFO } from './AboutAndHelpViews';
 import { loadStoredReviews, Review } from './CustomerReviews';
@@ -302,6 +306,7 @@ interface HomeFleetPreviewStripProps {
   localPackageId: string;
   includeTolls?: boolean;
   estimatedTollInr?: number;
+  tollGuruEstimate?: TollGuruEstimateResult | null;
   routeRequiresManualQuote: boolean;
   onSelectCab: (cab: CabVehicle, fare: FareCalculationResult) => void;
   onExploreAllCabs: () => void;
@@ -319,6 +324,7 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
   localPackageId,
   includeTolls = false,
   estimatedTollInr = 0,
+  tollGuruEstimate = null,
   routeRequiresManualQuote,
   onSelectCab,
   onExploreAllCabs
@@ -343,7 +349,10 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
   }, [pricingRevision]);
 
   const fareMap = useMemo(() => {
+    const activeTollSource =
+      tripType === 'local' ? 'local_default' : tollGuruEstimate?.source || undefined;
     return featuredCabs.map((cab) => {
+      const vehicleToll = getVehicleTollFromEstimate(tollGuruEstimate, cab.id);
       const fare = computeTripFare({
         tripType,
         cabId: cab.id,
@@ -356,7 +365,15 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
         returnDate: tripType === 'roundtrip' || tripType === 'multiday' ? returnDate : undefined,
         localPackageId,
         includeTolls,
-        estimatedTollInr,
+        estimatedTollInr:
+          activeTollSource === 'tollguru'
+            ? vehicleToll.tagCost
+            : activeTollSource === 'unavailable' || activeTollSource === 'local_default'
+            ? 0
+            : estimatedTollInr,
+        estimatedCashTollInr:
+          activeTollSource === 'tollguru' ? vehicleToll.cashCost : 0,
+        tollSource: activeTollSource,
         routeVerified: !routeRequiresManualQuote
       });
       return { cab, fare };
@@ -374,6 +391,7 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
     localPackageId,
     includeTolls,
     estimatedTollInr,
+    tollGuruEstimate,
     routeRequiresManualQuote
   ]);
 

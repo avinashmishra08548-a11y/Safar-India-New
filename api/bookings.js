@@ -1454,6 +1454,7 @@ export function computeServerTripFare({
   localPackageId = '8h_80k',
   includeTolls = false,
   estimatedTollInr = 0,
+  tollSource = '',
   addonCarrier = false,
   addonPet = false,
   addonAssuredModel = false,
@@ -1655,9 +1656,9 @@ export function computeServerTripFare({
   );
   const expresswayName = regionalCorridorName || tollInfo.expresswayName || 'National Highway Corridor';
 
-  // Optional Highway Toll Tax (Google Routes API v2 FASTag with NHAI plaza fallback) when customer selects "Include Toll Tax"
+  // Optional Highway Toll Tax (TollGuru FASTag primary; graceful ₹0 on API limit/local)
   // Existing State Tax / Border Permit rules remain untouched.
-  const rawGoogleTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedTollInr || 0))));
+  const rawExternalTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedTollInr || 0))));
   const fallbackRouteTollInr =
     tripType === 'roundtrip'
       ? Math.round(Math.max(0, tollInfo.baseTollOneWay || 0) * 2)
@@ -1672,18 +1673,21 @@ export function computeServerTripFare({
     Math.round(effectiveTollDistanceKm * 2.6 * vehicleTollCapMultiplier)
   );
 
+  const cleanTollSource = String(tollSource || '').trim().toLowerCase();
   let safeEstimatedTollInr = 0;
-  if (tripType !== 'local') {
-    if (rawGoogleTollInr > 0) {
-      safeEstimatedTollInr =
-        rawGoogleTollInr <= maxSaneFastagTollInr
-          ? rawGoogleTollInr
-          : fallbackRouteTollInr > 0
-          ? fallbackRouteTollInr
-          : Math.round(effectiveTollDistanceKm * 1.5 * vehicleTollCapMultiplier);
-    } else {
-      safeEstimatedTollInr = fallbackRouteTollInr;
-    }
+  if (tripType === 'local' || cleanTollSource === 'local_default' || cleanTollSource === 'unavailable') {
+    safeEstimatedTollInr = 0;
+  } else if (cleanTollSource === 'tollguru') {
+    safeEstimatedTollInr = rawExternalTollInr;
+  } else if (rawExternalTollInr > 0) {
+    safeEstimatedTollInr =
+      rawExternalTollInr <= maxSaneFastagTollInr
+        ? rawExternalTollInr
+        : fallbackRouteTollInr > 0
+        ? fallbackRouteTollInr
+        : Math.round(effectiveTollDistanceKm * 1.5 * vehicleTollCapMultiplier);
+  } else {
+    safeEstimatedTollInr = fallbackRouteTollInr;
   }
 
   const appliedHighwayToll = Boolean(includeTolls) && tripType !== 'local' ? safeEstimatedTollInr : 0;

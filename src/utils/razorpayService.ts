@@ -332,6 +332,7 @@ export interface CreateOrderRequestPayload {
   localPackageId?: string;
   includeTolls: boolean;
   estimatedTollInr?: number;
+  tollSource?: string;
   addonCarrier?: boolean;
   addonPet?: boolean;
   addonAssuredModel?: boolean;
@@ -436,6 +437,7 @@ export interface RazorpayCheckoutOptions {
   localPackageId?: string;
   includeTolls?: boolean;
   estimatedTollInr?: number;
+  tollSource?: string;
   addonCarrier?: boolean;
   addonPet?: boolean;
   addonAssuredModel?: boolean;
@@ -915,6 +917,7 @@ export async function launchRazorpayStandardCheckout(
         localPackageId: checkoutParams.localPackageId || '8h_80k',
         includeTolls,
         estimatedTollInr,
+        tollSource: checkoutParams.tollSource,
         addonCarrier: Boolean(checkoutParams.addonCarrier),
         addonPet: Boolean(checkoutParams.addonPet),
         addonAssuredModel: Boolean(checkoutParams.addonAssuredModel),

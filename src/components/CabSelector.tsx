@@ -8,10 +8,15 @@ import {
   Calendar,
   Tag,
   Sparkles,
-  AlertCircle
+  AlertCircle,
+  Loader2
 } from 'lucide-react';
 import { buildDynamicFleetList } from '../data/cabsFleet';
 import { getAdminPricingConfigSync, submitManualQuoteRequest } from '../utils/googleMapsService';
+import {
+  getVehicleTollFromEstimate,
+  TollGuruEstimateResult
+} from '../utils/tollGuruService';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from '../utils/whatsapp';
 import { CabVehicle, CustomerUser, TripType } from '../types';
 import {
@@ -47,6 +52,8 @@ interface CabSelectorProps {
   includeTolls: boolean;
   setIncludeTolls: (val: boolean) => void;
   estimatedTollInr?: number;
+  tollGuruEstimate?: TollGuruEstimateResult | null;
+  isCalculatingToll?: boolean;
   parkingExtra?: boolean;
   setParkingExtra?: (val: boolean) => void;
   promoCode?: string;
@@ -85,6 +92,8 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
   includeTolls,
   setIncludeTolls,
   estimatedTollInr = 0,
+  tollGuruEstimate = null,
+  isCalculatingToll = false,
   parkingExtra: externalParkingExtra,
   setParkingExtra: setExternalParkingExtra,
   promoCode: externalPromoCode,
@@ -166,6 +175,16 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
 
   const promoDiscountValue = activePromoApplied ? PROMO_DISCOUNT_AMOUNT : 0;
 
+  const sedanVehicleToll = useMemo(
+    () => getVehicleTollFromEstimate(tollGuruEstimate, 'sedan'),
+    [tollGuruEstimate]
+  );
+
+  const activeTollSource =
+    tripType === 'local'
+      ? 'local_default'
+      : tollGuruEstimate?.source || undefined;
+
   const sampleFare = useMemo(
     () =>
       computeTripFare({
@@ -184,7 +203,15 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
         returnTime,
         localPackageId,
         includeTolls,
-        estimatedTollInr: safeEstimatedTollInr,
+        estimatedTollInr:
+          activeTollSource === 'tollguru'
+            ? sedanVehicleToll.tagCost
+            : activeTollSource === 'unavailable' || activeTollSource === 'local_default'
+            ? 0
+            : safeEstimatedTollInr,
+        estimatedCashTollInr:
+          activeTollSource === 'tollguru' ? sedanVehicleToll.cashCost : 0,
+        tollSource: activeTollSource,
         promoDiscount: promoDiscountValue,
         routeGeometry,
         routeVerified: !requiresManualQuote
@@ -200,6 +227,8 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       waitingMinutes,
       includeTolls,
       safeEstimatedTollInr,
+      sedanVehicleToll,
+      activeTollSource,
       pickupDate,
       pickupTime,
       returnDate,
@@ -215,9 +244,15 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       ? 0
       : Math.max(0, Math.round(Number(sampleFare.estimatedTollInr ?? safeEstimatedTollInr ?? 0)));
 
+  const displayRouteCashTollInr =
+    tripType === 'local'
+      ? 0
+      : Math.max(0, Math.round(Number(sampleFare.estimatedCashTollInr ?? sedanVehicleToll.cashCost ?? 0)));
+
   const computedFleetFares = useMemo(
     () =>
       dynamicFleet.map((cab) => {
+        const vehicleToll = getVehicleTollFromEstimate(tollGuruEstimate, cab.id);
         const fare = computeTripFare({
           tripType,
           cabId: cab.id,
@@ -234,12 +269,20 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
           returnTime,
           localPackageId,
           includeTolls,
-          estimatedTollInr: safeEstimatedTollInr,
+          estimatedTollInr:
+            activeTollSource === 'tollguru'
+              ? vehicleToll.tagCost
+              : activeTollSource === 'unavailable' || activeTollSource === 'local_default'
+              ? 0
+              : safeEstimatedTollInr,
+          estimatedCashTollInr:
+            activeTollSource === 'tollguru' ? vehicleToll.cashCost : 0,
+          tollSource: activeTollSource,
           promoDiscount: promoDiscountValue,
           routeGeometry,
           routeVerified: !requiresManualQuote
         });
-        return { cab, activeFare: fare };
+        return { cab, activeFare: fare, vehicleToll };
       }),
     [
       dynamicFleet,
@@ -253,6 +296,8 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       waitingMinutes,
       includeTolls,
       safeEstimatedTollInr,
+      tollGuruEstimate,
+      activeTollSource,
       pickupDate,
       pickupTime,
       returnDate,
@@ -411,26 +456,47 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                   <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
                 </span>
                 <div className="min-w-0">
-                  <div className="text-xs font-extrabold tracking-tight flex items-center gap-1.5">
-                    <span>Include Toll Tax</span>
+                  <div className="text-xs font-extrabold tracking-tight flex items-center gap-1.5 flex-wrap">
+                    <span>
+                      {includeTolls
+                        ? 'Toll Charges Included in Total Fare'
+                        : 'Paid Separately at Toll Plaza'}
+                    </span>
                     <span
-                      className={`text-[10px] font-mono font-black px-1.5 py-0.5 rounded-md ${
+                      className={`text-[10px] font-mono font-black px-1.5 py-0.5 rounded-md inline-flex items-center gap-1 ${
                         includeTolls
                           ? 'bg-emerald-100 text-emerald-800'
                           : 'bg-sky-100/80 text-sky-900'
                       }`}
                     >
-                      {displayRouteTollInr > 0
-                        ? `${includeTolls ? '' : '+'}₹${displayRouteTollInr.toLocaleString('en-IN')}`
-                        : includeTolls
-                        ? '₹0 (Toll-Free)'
-                        : 'Extra'}
+                      {isCalculatingToll ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Calculating...</span>
+                        </>
+                      ) : displayRouteTollInr > 0 ? (
+                        `${includeTolls ? '' : '+'}₹${displayRouteTollInr.toLocaleString('en-IN')} FASTag`
+                      ) : (
+                        '₹0'
+                      )}
                     </span>
                   </div>
                   <div className="text-[10px] font-semibold text-slate-600">
-                    {includeTolls
-                      ? 'Total fare includes highway toll · Parking extra'
-                      : 'Toll & Parking extra as per actuals'}
+                    {isCalculatingToll
+                      ? 'Fetching live FASTag & Cash toll rates for this route...'
+                      : tollGuruEstimate?.source === 'unavailable' && tollGuruEstimate.note
+                      ? tollGuruEstimate.note
+                      : includeTolls
+                      ? `FASTag toll added to total fare${
+                          displayRouteCashTollInr > 0 && displayRouteCashTollInr !== displayRouteTollInr
+                            ? ` (Cash rate: ₹${displayRouteCashTollInr.toLocaleString('en-IN')})`
+                            : ''
+                        } · Parking extra`
+                      : `Toggle ON to include FASTag toll in total fare${
+                          displayRouteCashTollInr > 0 && displayRouteCashTollInr !== displayRouteTollInr
+                            ? ` · Cash: ₹${displayRouteCashTollInr.toLocaleString('en-IN')}`
+                            : ''
+                        }`}
                   </div>
                 </div>
               </div>
@@ -696,31 +762,58 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                       </span>
                     </div>
                   )}
-                  {tripType !== 'local' && (
+                  {tripType === 'local' ? (
+                    <div className="flex justify-between text-slate-600">
+                      <span>Estimated Toll Charges (FASTag):</span>
+                      <span className="font-mono font-bold text-slate-700">
+                        ₹0 · Payable as per actuals
+                      </span>
+                    </div>
+                  ) : (
                     <>
-                      <div className="flex justify-between text-slate-600">
-                        <span>Highway Toll (FASTag):</span>
+                      <div className="flex justify-between items-center gap-2 text-slate-600">
+                        <span>Estimated Toll Charges (FASTag):</span>
                         <span
-                          className={`font-mono font-bold ${
+                          className={`font-mono font-bold inline-flex items-center gap-1 ${
                             includeTolls ? 'text-emerald-700' : 'text-amber-800'
                           }`}
                         >
-                          {(() => {
+                          {isCalculatingToll ? (
+                            <>
+                              <Loader2 className="w-3 h-3 animate-spin text-sky-600" />
+                              <span className="text-sky-700">Calculating...</span>
+                            </>
+                          ) : (() => {
                             const cardTollInr = Math.max(
                               0,
-                              Math.round(Number(activeFare.estimatedTollInr ?? displayRouteTollInr ?? 0))
+                              Math.round(Number(activeFare.estimatedTollInr ?? 0))
                             );
+                            const cardCashInr = Math.max(
+                              0,
+                              Math.round(Number(activeFare.estimatedCashTollInr ?? 0))
+                            );
+                            const cashSuffix =
+                              cardCashInr > 0 && cardCashInr !== cardTollInr
+                                ? ` (Cash ₹${cardCashInr.toLocaleString('en-IN')})`
+                                : '';
                             if (includeTolls) {
                               return cardTollInr > 0
-                                ? `₹${cardTollInr.toLocaleString('en-IN')} (Included)`
-                                : '₹0 (Toll-Free)';
+                                ? `₹${cardTollInr.toLocaleString('en-IN')} (Included)${cashSuffix}`
+                                : '₹0 (Included)';
                             }
                             return cardTollInr > 0
-                              ? `Extra (~₹${cardTollInr.toLocaleString('en-IN')})`
-                              : 'Extra (As per actuals)';
+                              ? `₹${cardTollInr.toLocaleString('en-IN')} · Paid at Plaza${cashSuffix}`
+                              : '₹0 · Paid at Plaza';
                           })()}
                         </span>
                       </div>
+                      {!isCalculatingToll &&
+                        tollGuruEstimate?.source === 'unavailable' &&
+                        tollGuruEstimate.note && (
+                          <div className="text-[10px] font-semibold text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded-lg px-2 py-1">
+                            {tollGuruEstimate.note}
+                          </div>
+                        )}
                       <div className="flex justify-between text-slate-600">
                         <span>Parking Charges:</span>
                         <span className="font-mono font-bold text-amber-800">
@@ -794,23 +887,28 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                         }`}
                       />
                       <span>
-                        {includeTolls ? 'TOLL INCLUDED · PARKING EXTRA' : 'TOLL & PARKING EXTRA'}
+                        {includeTolls
+                          ? 'TOLL INCLUDED IN TOTAL FARE'
+                          : 'PAID SEPARATELY AT TOLL PLAZA'}
                       </span>
                     </span>
-                    <span className="text-[10px] font-bold whitespace-nowrap">
-                      {(() => {
+                    <span className="text-[10px] font-bold whitespace-nowrap inline-flex items-center gap-1">
+                      {isCalculatingToll ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Calculating...</span>
+                        </>
+                      ) : (() => {
                         const cardTollInr = Math.max(
                           0,
-                          Math.round(Number(activeFare.estimatedTollInr ?? displayRouteTollInr ?? 0))
+                          Math.round(Number(activeFare.estimatedTollInr ?? 0))
                         );
                         if (includeTolls) {
-                          return cardTollInr > 0
-                            ? `₹${cardTollInr.toLocaleString('en-IN')}`
-                            : '₹0 (Toll-Free)';
+                          return `₹${cardTollInr.toLocaleString('en-IN')} FASTag`;
                         }
                         return cardTollInr > 0
                           ? `+₹${cardTollInr.toLocaleString('en-IN')} to include`
-                          : 'As Per Actuals';
+                          : '₹0 · As Per Actuals';
                       })()}
                     </span>
                   </button>
