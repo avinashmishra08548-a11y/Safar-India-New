@@ -9,7 +9,7 @@
  * - ADMIN_PASSCODE / ADMIN_SESSION_SECRET / CRON_SECRET
  */
 
-export const GRAPH_API_VERSION = (Deno.env.get('WHATSAPP_GRAPH_VERSION') || 'v22.0').trim();
+export const GRAPH_API_VERSION = (Deno.env.get('WHATSAPP_GRAPH_VERSION') || 'v21.0').trim();
 
 const ALLOWED_ORIGINS = new Set([
   'https://safarindiacabs.com',
@@ -182,9 +182,9 @@ export function getMetaConfig() {
   const phoneNumberId = (Deno.env.get('WHATSAPP_PHONE_NUMBER_ID') || '').trim();
   const wabaId = (Deno.env.get('WHATSAPP_WABA_ID') || '').trim();
   const adminPhone = sanitize10DigitPhone(
-    Deno.env.get('ADMIN_WHATSAPP_NUMBER') || '8796313829'
+    Deno.env.get('ADMIN_WHATSAPP_NUMBER') || '9570571516'
   );
-  const safeVersion = /^v\d+\.\d+$/.test(GRAPH_API_VERSION) ? GRAPH_API_VERSION : 'v22.0';
+  const safeVersion = /^v\d+\.\d+$/.test(GRAPH_API_VERSION) ? GRAPH_API_VERSION : 'v21.0';
 
   return {
     accessToken,

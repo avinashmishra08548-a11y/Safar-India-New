@@ -446,7 +446,7 @@ export class WhatsAppService {
   }
 
   /**
-   * 3️⃣ NEW BOOKING ALERT TO ADMIN (Complete Details → Admin WhatsApp 8796313829)
+   * 3️⃣ NEW BOOKING ALERT TO ADMIN (Complete Details → Admin WhatsApp 9570571516)
    */
   public sendNewBookingAlertToAdmin(
     adminPhone: string,
@@ -458,7 +458,7 @@ export class WhatsAppService {
     details?: WhatsAppBookingDetails & { totalFare?: number | string },
     callback?: WhatsAppCallback
   ): Promise<boolean> {
-    const phone = this.formatPhoneNumber(adminPhone || '8796313829');
+    const phone = this.formatPhoneNumber(adminPhone || '9570571516');
     const cleanId = String(bookingId).replace(/^#/, '');
     const formattedDate = formatWhatsAppDateTime(details?.travelDateTime);
     const formattedCab = formatCabCategoryFull(details?.cabClass);

@@ -14,10 +14,14 @@ export const supabaseClient: SupabaseClient = supabase;
 export interface SupabaseBookingRow {
   id?: string;
   booking_id: string;
+  booking_code?: string;
   customer_name: string;
   customer_phone: string;
   pickup_location: string;
   drop_location: string;
+  pickup?: string;
+  drop?: string;
+  pickup_datetime?: string;
   trip_type: string;
   vehicle_type: string;
   trip_date: string;
@@ -25,10 +29,12 @@ export interface SupabaseBookingRow {
   total_fare: number;
   advance_paid: number;
   remaining_balance: number;
+  balance_due?: number;
   toll_charges: number;
   state_tax: number;
   driver_name: string | null;
   driver_phone: string | null;
+  vehicle_model?: string | null;
   vehicle_number: string | null;
   status: string;
   created_at: string;
@@ -240,37 +246,44 @@ export function mapBookingToSupabaseRow(booking: BookingRecord): SupabaseBooking
   );
   const stateTax = Math.max(0, Math.round(Number(booking.statePermitTax || 0)));
 
-  // Determine canonical Supabase status ('Pending' by default on new booking, 'Confirmed' if driver allotted, 'Completed' when completed, 'Cancelled' when cancelled)
-  let supabaseStatus = 'Pending';
+  // Determine canonical Supabase status ('CONFIRMED' on new paid booking, 'Completed' when completed, 'Cancelled' when cancelled)
+  let supabaseStatus = 'CONFIRMED';
   if (booking.status === 'completed' || String(booking.supabaseStatus).toLowerCase() === 'completed') {
     supabaseStatus = 'Completed';
   } else if (booking.status === 'cancelled' || String(booking.supabaseStatus).toLowerCase() === 'cancelled') {
     supabaseStatus = 'Cancelled';
-  } else if (
-    booking.driverName ||
-    String(booking.supabaseStatus).toLowerCase() === 'confirmed'
-  ) {
-    supabaseStatus = 'Confirmed';
   }
+
+  const tripDate = String(booking.pickupDate || new Date().toISOString().slice(0, 10));
+  const tripTime = String(booking.pickupTime || '08:00 AM');
+  const pickupDatetime = `${tripDate} @ ${tripTime}`;
 
   return {
     booking_id: cleanId,
+    booking_code: cleanId,
     customer_name: String(booking.customerName || 'Verified Passenger').trim(),
     customer_phone: cleanPhone,
     pickup_location: pickupLocation,
     drop_location: dropLocation,
+    pickup: pickupLocation,
+    drop: dropLocation,
+    pickup_datetime: pickupDatetime,
     trip_type: String(booking.tripType || 'oneway'),
     vehicle_type: vehicleType,
-    trip_date: String(booking.pickupDate || new Date().toISOString().slice(0, 10)),
-    trip_time: String(booking.pickupTime || '08:00 AM'),
+    trip_date: tripDate,
+    trip_time: tripTime,
     total_fare: totalFare,
     advance_paid: advancePaid,
     remaining_balance: remainingBalance,
+    balance_due: remainingBalance,
     toll_charges: tollCharges,
     state_tax: stateTax,
     driver_name: booking.driverName ? String(booking.driverName).trim() : null,
     driver_phone: booking.driverPhone
       ? String(booking.driverPhone).replace(/\D/g, '').slice(-10)
+      : null,
+    vehicle_model: booking.driverVehicleModel
+      ? String(booking.driverVehicleModel).trim()
       : null,
     vehicle_number: booking.driverVehicleNo
       ? String(booking.driverVehicleNo).trim().toUpperCase()
@@ -290,12 +303,12 @@ export function normalizeFirestoreDocToBooking(
 ): BookingRecord | null {
   if (!rawData || typeof rawData !== 'object') return null;
 
-  // Support both Supabase snake_case (`booking_id`) and camelCase (`id`, `bookingId`)
+  // Support both `booking_code`, `booking_id`, and camelCase (`id`, `bookingId`)
   const rawId = String(
-    rawData.booking_id ||
+    rawData.booking_code ||
+      rawData.booking_id ||
       rawData.bookingId ||
       rawData.bookingReference ||
-      // Only use rawData.id if it's not a UUID (or if booking_id is absent and rawData.id starts with SIC)
       (typeof rawData.id === 'string' && !rawData.id.includes('-') ? rawData.id : '') ||
       (typeof rawData.id === 'string' && rawData.id.toUpperCase().startsWith('SIC') ? rawData.id : '') ||
       fallbackDocId ||
@@ -379,14 +392,16 @@ export function normalizeFirestoreDocToBooking(
       : Math.max(0, Math.round(Number(rawData.tolls_and_taxes ?? rawData.tollsAndTaxes ?? existingLocal?.tollsAndTaxes ?? 0)));
 
   const pickupLocation = String(
-    rawData.pickup_location ||
+    rawData.pickup ||
+      rawData.pickup_location ||
       rawData.pickupCity ||
       rawData.pickup_city ||
       existingLocal?.pickupCity ||
       'Delhi NCR'
   );
   const dropLocation = String(
-    rawData.drop_location ||
+    rawData.drop ||
+      rawData.drop_location ||
       rawData.dropCity ||
       rawData.drop_city ||
       existingLocal?.dropCity ||
@@ -628,28 +643,54 @@ export async function saveBookingToCloudDatabase(booking: BookingRecord): Promis
     } catch {}
   }
 
-  // 1. Persist to Supabase `bookings` table
+  // 1. Persist to Supabase `bookings` table (supports both exact 17-column `booking_code` schema and extended `booking_id` schema)
   const supabasePayload = mapBookingToSupabaseRow(normalizedBooking);
+  const exactBookingCodePayload = {
+    booking_code: supabasePayload.booking_code || cleanId,
+    customer_name: supabasePayload.customer_name,
+    customer_phone: supabasePayload.customer_phone,
+    pickup: supabasePayload.pickup || supabasePayload.pickup_location,
+    drop: supabasePayload.drop || supabasePayload.drop_location,
+    pickup_datetime:
+      supabasePayload.pickup_datetime || `${supabasePayload.trip_date} @ ${supabasePayload.trip_time}`,
+    trip_type: supabasePayload.trip_type,
+    vehicle_type: supabasePayload.vehicle_type,
+    total_fare: supabasePayload.total_fare,
+    advance_paid: supabasePayload.advance_paid,
+    balance_due: supabasePayload.balance_due ?? supabasePayload.remaining_balance,
+    driver_name: supabasePayload.driver_name,
+    driver_phone: supabasePayload.driver_phone,
+    vehicle_model: supabasePayload.vehicle_model || null,
+    vehicle_number: supabasePayload.vehicle_number,
+    status: 'CONFIRMED',
+    created_at: supabasePayload.created_at
+  };
+
   try {
-    const { error: upsertErr } = await supabase
+    const { error: exactUpsertErr } = await supabase
       .from('bookings')
-      .upsert(supabasePayload, { onConflict: 'booking_id' });
+      .upsert(exactBookingCodePayload, { onConflict: 'booking_code' });
 
-    if (upsertErr) {
-      // Fallback: check if record exists by booking_id, then update or insert
-      const { data: existingRows } = await supabase
+    if (exactUpsertErr) {
+      const { error: upsertErr } = await supabase
         .from('bookings')
-        .select('booking_id')
-        .eq('booking_id', cleanId)
-        .limit(1);
+        .upsert(supabasePayload, { onConflict: 'booking_id' });
 
-      if (Array.isArray(existingRows) && existingRows.length > 0) {
-        await supabase
+      if (upsertErr) {
+        const { data: existingRows } = await supabase
           .from('bookings')
-          .update(supabasePayload)
-          .eq('booking_id', cleanId);
-      } else {
-        await supabase.from('bookings').insert([supabasePayload]);
+          .select('booking_id')
+          .eq('booking_id', cleanId)
+          .limit(1);
+
+        if (Array.isArray(existingRows) && existingRows.length > 0) {
+          await supabase
+            .from('bookings')
+            .update(supabasePayload)
+            .eq('booking_id', cleanId);
+        } else {
+          await supabase.from('bookings').insert([exactBookingCodePayload]);
+        }
       }
     }
   } catch (err) {

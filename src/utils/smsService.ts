@@ -803,48 +803,91 @@ export async function requestServerOtp(
   const requestPromise = (async () => {
     const supabaseBase = String(SUPABASE_URL || '').trim().replace(/\/$/, '');
 
-    // STEP 1: Try Supabase Edge Function `whatsapp-otp` (6-digit Meta Cloud API template `safarindiacabs_otp`)
-    if (supabaseBase) {
-      try {
-        const edgeRes = await fetch(`${supabaseBase}/functions/v1/whatsapp-otp`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(SUPABASE_ANON_KEY
-              ? {
-                  apikey: SUPABASE_ANON_KEY,
-                  Authorization: `Bearer ${SUPABASE_ANON_KEY}`
-                }
-              : {})
-          },
-          body: JSON.stringify({
-            action: 'send',
-            phone: cleanPhone,
-            name: customerName,
-            forceNew
-          })
-        });
-
-        const edgeData = await edgeRes.json().catch(() => null);
-        if (edgeRes.ok && edgeData && edgeData.success && edgeData.token) {
-          const msg =
-            edgeData.message || `6-digit OTP sent to your WhatsApp (+91 ${cleanPhone})`;
-          const exp = edgeData.expiresAt || Date.now() + 10 * 60 * 1000;
-          recentClientOtpCache.set(cleanPhone, {
-            sentAt: Date.now(),
-            token: edgeData.token,
-            expiresAt: exp,
-            message: msg
-          });
-          return {
-            success: true,
-            token: edgeData.token,
-            expiresAt: exp,
-            message: msg
-          };
+    // STEP 1: Invoke deployed Supabase Edge Function `whatsapp-service` via `supabase.functions.invoke`
+    try {
+      const { data: invokeData, error: invokeError } = await supabase.functions.invoke(
+        'whatsapp-service',
+        {
+          body: {
+            action: 'SEND_OTP',
+            payload: {
+              phone: cleanPhone,
+              name: customerName,
+              customerName,
+              forceNew
+            }
+          }
         }
-      } catch (err) {
-        console.info('Supabase Edge whatsapp-otp send notice, falling back to /api:', err);
+      );
+
+      if (!invokeError && invokeData && (invokeData.success !== false)) {
+        const tokenStr = invokeData.token || `sb_otp.${Date.now()}.${cleanPhone}`;
+        const msg =
+          invokeData.message || `6-digit OTP sent to your WhatsApp (+91 ${cleanPhone})`;
+        const exp = invokeData.expiresAt || Date.now() + 5 * 60 * 1000;
+        recentClientOtpCache.set(cleanPhone, {
+          sentAt: Date.now(),
+          token: tokenStr,
+          expiresAt: exp,
+          message: msg
+        });
+        return {
+          success: true,
+          token: tokenStr,
+          expiresAt: exp,
+          message: msg
+        };
+      }
+    } catch (invokeErr) {
+      console.info('supabase.functions.invoke(whatsapp-service, SEND_OTP) notice:', invokeErr);
+    }
+
+    // STEP 2: Fallback to other Supabase Edge Function aliases (`send-whatsapp-otp`, `whatsapp-otp`)
+    if (supabaseBase) {
+      for (const fnName of ['send-whatsapp-otp', 'whatsapp-otp']) {
+        try {
+          const edgeRes = await fetch(`${supabaseBase}/functions/v1/${fnName}`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(SUPABASE_ANON_KEY
+                ? {
+                    apikey: SUPABASE_ANON_KEY,
+                    Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+                  }
+                : {})
+            },
+            body: JSON.stringify({
+              action: 'send',
+              phone: cleanPhone,
+              name: customerName,
+              customerName,
+              forceNew
+            })
+          });
+
+          const edgeData = await edgeRes.json().catch(() => null);
+          if (edgeRes.ok && edgeData && edgeData.success) {
+            const tokenStr = edgeData.token || `sb_otp.${Date.now()}.${cleanPhone}`;
+            const msg =
+              edgeData.message || `6-digit OTP sent to your WhatsApp (+91 ${cleanPhone})`;
+            const exp = edgeData.expiresAt || Date.now() + 5 * 60 * 1000;
+            recentClientOtpCache.set(cleanPhone, {
+              sentAt: Date.now(),
+              token: tokenStr,
+              expiresAt: exp,
+              message: msg
+            });
+            return {
+              success: true,
+              token: tokenStr,
+              expiresAt: exp,
+              message: msg
+            };
+          }
+        } catch (err) {
+          console.info(`Supabase Edge ${fnName} send notice:`, err);
+        }
       }
     }
 
@@ -946,38 +989,31 @@ export async function verifyServerOtp(
     return { success: false, error: msg, message: msg };
   }
 
-  // Route to Supabase Edge Function if OTP session was created by `whatsapp-otp`
-  if (token && token.startsWith('sb_otp.')) {
-    const supabaseBase = String(SUPABASE_URL || '').trim().replace(/\/$/, '');
+  // STEP 1: Invoke deployed Supabase Edge Function `whatsapp-service` via `supabase.functions.invoke`
+  if (!token || token.startsWith('sb_otp.')) {
     try {
-      const edgeRes = await fetch(`${supabaseBase}/functions/v1/whatsapp-otp`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(SUPABASE_ANON_KEY
-            ? {
-                apikey: SUPABASE_ANON_KEY,
-                Authorization: `Bearer ${SUPABASE_ANON_KEY}`
-              }
-            : {})
-        },
-        body: JSON.stringify({
-          action: 'verify',
-          phone: cleanPhone,
-          otp: cleanOtp,
-          name: customerName || 'Traveler',
-          token
-        })
-      });
+      const { data: invokeData, error: invokeError } = await supabase.functions.invoke(
+        'whatsapp-service',
+        {
+          body: {
+            action: 'VERIFY_OTP',
+            payload: {
+              phone: cleanPhone,
+              otp: cleanOtp,
+              name: customerName || 'Traveler',
+              customerName: customerName || 'Traveler',
+              token
+            }
+          }
+        }
+      );
 
-      const data = await edgeRes.json().catch(() => null);
-      if (edgeRes.ok && data && data.success && data.verified) {
+      if (!invokeError && invokeData && (invokeData.verified || invokeData.success)) {
         recentClientOtpCache.delete(cleanPhone);
-        // Complete Supabase Auth sign-in session if magic link token hash was minted
-        if (data.tokenHash) {
+        if (invokeData.tokenHash) {
           try {
             await supabase.auth.verifyOtp({
-              token_hash: String(data.tokenHash),
+              token_hash: String(invokeData.tokenHash),
               type: 'magiclink'
             });
           } catch {}
@@ -985,16 +1021,80 @@ export async function verifyServerOtp(
         return {
           success: true,
           message: 'Verified',
-          supabaseUserId: data.user?.supabaseUserId || undefined
+          supabaseUserId:
+            invokeData.user?.supabaseUserId ||
+            invokeData.user?.id ||
+            invokeData.userId ||
+            undefined
         };
       }
-      const errMsg =
-        data?.error || `Incorrect 6-digit OTP. Please check your WhatsApp (+91 ${cleanPhone}).`;
-      return { success: false, error: errMsg, message: errMsg };
+
+      if (invokeData && invokeData.success === false && invokeData.error) {
+        const errMsg = String(invokeData.error);
+        return { success: false, error: errMsg, message: errMsg };
+      }
     } catch {
-      const errMsg = 'Network error verifying code. Please try again.';
-      return { success: false, error: errMsg, message: errMsg };
+      // Fall through to Edge Function aliases
     }
+  }
+
+  // STEP 2: Route to Supabase Edge Function aliases (`verify-whatsapp-otp`, `whatsapp-otp`) if OTP session was created on Supabase
+  if (token && token.startsWith('sb_otp.')) {
+    const supabaseBase = String(SUPABASE_URL || '').trim().replace(/\/$/, '');
+    let lastEdgeErr = '';
+    for (const fnName of ['verify-whatsapp-otp', 'whatsapp-otp']) {
+      try {
+        const edgeRes = await fetch(`${supabaseBase}/functions/v1/${fnName}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(SUPABASE_ANON_KEY
+              ? {
+                  apikey: SUPABASE_ANON_KEY,
+                  Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+                }
+              : {})
+          },
+          body: JSON.stringify({
+            action: 'verify',
+            phone: cleanPhone,
+            otp: cleanOtp,
+            name: customerName || 'Traveler',
+            customerName: customerName || 'Traveler',
+            token
+          })
+        });
+
+        const data = await edgeRes.json().catch(() => null);
+        if (edgeRes.ok && data && data.success && data.verified) {
+          recentClientOtpCache.delete(cleanPhone);
+          if (data.tokenHash) {
+            try {
+              await supabase.auth.verifyOtp({
+                token_hash: String(data.tokenHash),
+                type: 'magiclink'
+              });
+            } catch {}
+          }
+          return {
+            success: true,
+            message: 'Verified',
+            supabaseUserId: data.user?.supabaseUserId || data.user?.id || undefined
+          };
+        }
+        if (data?.error) {
+          lastEdgeErr = String(data.error);
+          if (edgeRes.status === 400 || edgeRes.status === 429) {
+            return { success: false, error: lastEdgeErr, message: lastEdgeErr };
+          }
+        }
+      } catch {
+        // Try next fallback function
+      }
+    }
+    const errMsg =
+      lastEdgeErr || `Incorrect 6-digit OTP. Please check your WhatsApp (+91 ${cleanPhone}).`;
+    return { success: false, error: errMsg, message: errMsg };
   }
 
   // Verify against unified /api/send-booking-sms?endpoint=verify-otp serverless function

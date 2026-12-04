@@ -1242,6 +1242,7 @@ export default function App() {
         tripType: 'oneway',
         pickupCity: route.from,
         dropCity: route.to,
+        vehicleType: 'Sedan AC (Dzire / Etios)',
         pickupDate,
         distanceKm: route.distanceKm,
         estimatedFare: route.startingPrice
@@ -1373,6 +1374,7 @@ export default function App() {
           tripType,
           pickupCity: pickupCity.trim(),
           dropCity: targetDrop,
+          vehicleType: sampleCab.name || 'Sedan AC',
           pickupDate,
           distanceKm,
           estimatedFare: estFare

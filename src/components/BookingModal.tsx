@@ -49,6 +49,10 @@ import {
   peekNextSequentialBookingId,
   saveBookingToCloudDatabase
 } from '../lib/bookingDatabase';
+import {
+  markCustomerSearchBooked,
+  notifyBookingConfirmedViaEdge
+} from '../utils/whatsappAutomationService';
 
 interface BookingModalProps {
   isOpen: boolean;
@@ -541,6 +545,34 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       } catch (dbErr) {
         console.warn('Cloud booking database persistence notice:', dbErr);
       }
+
+      // Mark open ride_searches as BOOKED and invoke Supabase Edge Function `notify-booking-confirmed`
+      const cleanBookingCode = String(finalConfirmedBooking.id || '')
+        .replace(/^#/, '')
+        .trim()
+        .toUpperCase();
+      markCustomerSearchBooked(finalConfirmedBooking.customerPhone, cleanBookingCode).catch(
+        () => {}
+      );
+      notifyBookingConfirmedViaEdge({
+        booking_code: cleanBookingCode,
+        customer_name: finalConfirmedBooking.customerName || 'Traveler',
+        customer_phone: finalConfirmedBooking.customerPhone,
+        pickup:
+          finalConfirmedBooking.pickupAddress ||
+          finalConfirmedBooking.pickupCity ||
+          'Pickup',
+        drop:
+          finalConfirmedBooking.dropAddress ||
+          finalConfirmedBooking.dropCity ||
+          'Drop',
+        pickup_datetime: `${finalConfirmedBooking.pickupDate} @ ${finalConfirmedBooking.pickupTime}`,
+        trip_type: finalConfirmedBooking.tripType || 'oneway',
+        vehicle_type: finalConfirmedBooking.cabName || 'Sedan AC',
+        total_fare: Math.round(Number(finalConfirmedBooking.totalFare || 0)),
+        advance_paid: Math.round(Number(finalConfirmedBooking.advancePaid || 0)),
+        balance_due: Math.round(Number(finalConfirmedBooking.balanceDue || 0))
+      }).catch(() => {});
 
       if (serverNotificationsDispatched) {
         markBookingNotificationDispatched(finalConfirmedBooking.id);

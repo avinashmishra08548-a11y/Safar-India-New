@@ -30,7 +30,7 @@ export const ADMIN_PHONE_NUMBER =
 export const TARGET_REVIEW_EMAIL =
   process.env.REVIEW_ALERT_EMAIL || 'safarindiacabs01@gmail.com';
 export const ADMIN_WHATSAPP_NUMBER =
-  process.env.ADMIN_WHATSAPP_NUMBER || '8796313829';
+  process.env.ADMIN_WHATSAPP_NUMBER || process.env.WHATSAPP_API_NUMBER || process.env.ADMIN_PHONE_NUMBER || '9570571516';
 
 // ============================================================================
 // TRACCAR LOCAL + CLOUD SMS GATEWAY (/api/send-sms) — Env Vars Only
@@ -2496,45 +2496,65 @@ async function handleTrackRideSearch(req, res, body) {
   };
 
   if (body?.action === 'mark_booked') {
-    const bookingId = String(body?.bookingId || '').replace(/^#/, '').trim().toUpperCase();
+    await fetch(
+      `${sb.url}/rest/v1/ride_searches?phone=eq.${encodeURIComponent(cleanPhone)}&status=eq.SEARCHED`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ status: 'BOOKED' })
+      }
+    ).catch(() => null);
     await fetch(
       `${sb.url}/rest/v1/ride_searches?customer_phone=eq.${encodeURIComponent(cleanPhone)}&status=eq.SEARCHED`,
       {
         method: 'PATCH',
         headers,
-        body: JSON.stringify({
-          status: 'BOOKED',
-          booking_id: bookingId || null,
-          updated_at: new Date().toISOString()
-        })
+        body: JSON.stringify({ status: 'BOOKED' })
       }
     ).catch(() => null);
     return res.status(200).json({ success: true, markedBooked: true });
   }
 
-  const pickupCity = String(body?.pickupCity || '').trim().slice(0, 120);
-  const dropCity = String(body?.dropCity || '').trim().slice(0, 120);
+  const pickupCity = String(body?.pickup || body?.pickupCity || '').trim().slice(0, 120);
+  const dropCity = String(body?.drop || body?.dropCity || '').trim().slice(0, 120);
   if (!pickupCity || !dropCity) {
-    return res.status(400).json({ success: false, error: 'pickupCity and dropCity are required' });
+    return res.status(400).json({ success: false, error: 'pickup and drop are required' });
   }
 
-  const payload = {
-    customer_phone: cleanPhone,
-    customer_name: String(body?.customerName || 'Traveler').trim().slice(0, 80) || 'Traveler',
-    trip_type: String(body?.tripType || 'oneway').slice(0, 30),
-    pickup_city: pickupCity,
-    drop_city: dropCity,
-    pickup_date: body?.pickupDate ? String(body.pickupDate).slice(0, 30) : null,
-    distance_km: Math.max(0, Math.round(Number(body?.distanceKm || 0))),
-    estimated_fare: Math.max(0, Math.round(Number(body?.estimatedFare || 0))),
+  const customerName = String(body?.customerName || body?.customer_name || 'Traveler').trim().slice(0, 80) || 'Traveler';
+  const tripType = String(body?.tripType || body?.trip_type || 'oneway').slice(0, 30);
+  const vehicleType = String(body?.vehicleType || body?.vehicle_type || 'Sedan AC').slice(0, 60);
+  const estimatedFare = Math.max(0, Math.round(Number(body?.estimatedFare || body?.estimated_fare || 0)));
+
+  const exactPayload = {
+    customer_name: customerName,
+    phone: cleanPhone,
+    pickup: pickupCity,
+    drop: dropCity,
+    trip_type: tripType,
+    vehicle_type: vehicleType,
+    estimated_fare: estimatedFare,
     status: 'SEARCHED'
   };
 
-  const insertRes = await fetch(`${sb.url}/rest/v1/ride_searches`, {
+  let insertRes = await fetch(`${sb.url}/rest/v1/ride_searches`, {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload)
+    body: JSON.stringify(exactPayload)
   }).catch(() => null);
+
+  if (!insertRes?.ok) {
+    insertRes = await fetch(`${sb.url}/rest/v1/ride_searches`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        ...exactPayload,
+        customer_phone: cleanPhone,
+        pickup_city: pickupCity,
+        drop_city: dropCity
+      })
+    }).catch(() => null);
+  }
 
   return res.status(200).json({
     success: Boolean(insertRes?.ok),
