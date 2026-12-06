@@ -812,9 +812,9 @@ export default function App() {
 
         if (!isCancelled) {
           setTollGuruEstimate(result);
-          if (result.source === 'tollguru') {
+          if (result.source === 'tollguru' || result.source === 'google_routes') {
             setEstimatedTollInr(result.tagCost);
-          } else if (result.source === 'unavailable' || result.source === 'local_default') {
+          } else if (result.source === 'local_default') {
             setEstimatedTollInr(0);
           }
           setIsCalculatingToll(false);

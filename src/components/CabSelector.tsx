@@ -185,6 +185,9 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       ? 'local_default'
       : tollGuruEstimate?.source || undefined;
 
+  const isLiveServerToll =
+    activeTollSource === 'tollguru' || activeTollSource === 'google_routes';
+
   const sampleFare = useMemo(
     () =>
       computeTripFare({
@@ -203,14 +206,12 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
         returnTime,
         localPackageId,
         includeTolls,
-        estimatedTollInr:
-          activeTollSource === 'tollguru'
-            ? sedanVehicleToll.tagCost
-            : activeTollSource === 'unavailable' || activeTollSource === 'local_default'
-            ? 0
-            : safeEstimatedTollInr,
-        estimatedCashTollInr:
-          activeTollSource === 'tollguru' ? sedanVehicleToll.cashCost : 0,
+        estimatedTollInr: isLiveServerToll
+          ? sedanVehicleToll.tagCost
+          : activeTollSource === 'local_default'
+          ? 0
+          : safeEstimatedTollInr,
+        estimatedCashTollInr: isLiveServerToll ? sedanVehicleToll.cashCost : 0,
         tollSource: activeTollSource,
         promoDiscount: promoDiscountValue,
         routeGeometry,
@@ -269,14 +270,14 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
           returnTime,
           localPackageId,
           includeTolls,
-          estimatedTollInr:
-            activeTollSource === 'tollguru'
-              ? vehicleToll.tagCost
-              : activeTollSource === 'unavailable' || activeTollSource === 'local_default'
-              ? 0
-              : safeEstimatedTollInr,
-          estimatedCashTollInr:
-            activeTollSource === 'tollguru' ? vehicleToll.cashCost : 0,
+          estimatedTollInr: isLiveServerToll
+            ? vehicleToll.tagCost
+            : activeTollSource === 'local_default'
+            ? 0
+            : cab.id === 'tempo'
+            ? Math.round(safeEstimatedTollInr * 1.65)
+            : safeEstimatedTollInr,
+          estimatedCashTollInr: isLiveServerToll ? vehicleToll.cashCost : 0,
           tollSource: activeTollSource,
           promoDiscount: promoDiscountValue,
           routeGeometry,
@@ -486,15 +487,23 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                       ? 'Fetching live FASTag & Cash toll rates for this route...'
                       : includeTolls
                       ? `${
-                          activeTollSource === 'tollguru'
-                            ? 'Live FASTag toll added to total fare'
-                            : 'Verified NHAI FASTag toll added to total fare'
+                          sampleFare.tollSource === 'tollguru'
+                            ? 'Live TollGuru FASTag toll added to total fare'
+                            : sampleFare.tollSource === 'google_routes'
+                            ? 'Live Google Maps FASTag toll added to total fare'
+                            : '2026 NHAI FASTag toll added to total fare'
                         }${
                           displayRouteCashTollInr > 0 && displayRouteCashTollInr !== displayRouteTollInr
                             ? ` (Cash rate: ₹${displayRouteCashTollInr.toLocaleString('en-IN')})`
                             : ''
                         } · Parking extra`
-                      : `Toggle ON to include FASTag toll in total fare${
+                      : `Toggle ON to include ${
+                          sampleFare.tollSource === 'tollguru'
+                            ? 'Live TollGuru'
+                            : sampleFare.tollSource === 'google_routes'
+                            ? 'Live Google Maps'
+                            : '2026 NHAI'
+                        } FASTag toll in total fare${
                           displayRouteCashTollInr > 0 && displayRouteCashTollInr !== displayRouteTollInr
                             ? ` · Cash: ₹${displayRouteCashTollInr.toLocaleString('en-IN')}`
                             : ''

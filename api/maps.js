@@ -790,32 +790,40 @@ export default async function handler(req, res) {
       const allWaypoints = [resolvedOrigin, ...resolvedStopCoords, resolvedDest];
       const osrmCoordString = allWaypoints.map((pt) => `${pt.lng},${pt.lat}`).join(';');
 
-      // Helper to extract Google Routes API v2 estimated toll amount in INR (route-level or summed across legs)
-      const sumInrPriceList = (prices) => {
+      // Helper to extract Google Routes API v2 estimated FASTag toll in INR (never double-sum multiple price variants)
+      const pickMinInrPrice = (prices) => {
         if (!Array.isArray(prices) || prices.length === 0) return 0;
-        let sumInr = 0;
+        let minInr = Infinity;
         for (const item of prices) {
           if (item && String(item.currencyCode || '').toUpperCase() === 'INR') {
             const units = Number(item.units || 0);
             const nanos = Number(item.nanos || 0) / 1e9;
-            if (Number.isFinite(units)) sumInr += units;
-            if (Number.isFinite(nanos)) sumInr += nanos;
+            const total = (Number.isFinite(units) ? units : 0) + (Number.isFinite(nanos) ? nanos : 0);
+            if (total > 0 && total < minInr) minInr = total;
           }
         }
-        return sumInr;
+        return Number.isFinite(minInr) ? Math.round(minInr) : 0;
       };
 
       const extractGoogleEstimatedTollInr = (routeObj) => {
+        const distMeters = Number(routeObj?.distanceMeters || 0);
+        const distKm = Number.isFinite(distMeters) && distMeters > 0 ? Math.max(5, Math.round(distMeters / 1000)) : 200;
+        const maxSaneToll = Math.min(8500, Math.max(260, Math.round(distKm * 2.95)));
+
         const routePrices = routeObj?.travelAdvisory?.tollInfo?.estimatedPrice;
-        const routeSum = sumInrPriceList(routePrices);
-        if (routeSum > 0) return Math.max(0, Math.round(routeSum));
+        const routeToll = pickMinInrPrice(routePrices);
+        if (routeToll > 0) {
+          return routeToll <= maxSaneToll ? routeToll : 0;
+        }
 
         if (Array.isArray(routeObj?.legs) && routeObj.legs.length > 0) {
           let legsSum = 0;
           for (const leg of routeObj.legs) {
-            legsSum += sumInrPriceList(leg?.travelAdvisory?.tollInfo?.estimatedPrice);
+            legsSum += pickMinInrPrice(leg?.travelAdvisory?.tollInfo?.estimatedPrice);
           }
-          if (legsSum > 0) return Math.max(0, Math.round(legsSum));
+          if (legsSum > 0) {
+            return legsSum <= maxSaneToll ? legsSum : 0;
+          }
         }
         return 0;
       };

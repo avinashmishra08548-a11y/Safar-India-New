@@ -920,30 +920,38 @@ async function resolveLocationCoordsViaProxy(locationName: string): Promise<Coor
  * Compute road route via Google Maps JS SDK `routes` library (`Route.computeRoutes`)
  * when browser SDK is loaded and server proxy did not return a Google Routes v2 result.
  */
-function sumGoogleInrPrices(prices: unknown): number {
+function pickMinGoogleInrPrice(prices: unknown): number {
   if (!Array.isArray(prices) || prices.length === 0) return 0;
-  let sumInr = 0;
+  let minInr = Infinity;
   for (const item of prices) {
     if (item && String((item as any).currencyCode || '').toUpperCase() === 'INR') {
       const units = Number((item as any).units || 0);
       const nanos = Number((item as any).nanos || 0) / 1e9;
-      if (Number.isFinite(units)) sumInr += units;
-      if (Number.isFinite(nanos)) sumInr += nanos;
+      const total = (Number.isFinite(units) ? units : 0) + (Number.isFinite(nanos) ? nanos : 0);
+      if (total > 0 && total < minInr) minInr = total;
     }
   }
-  return sumInr;
+  return Number.isFinite(minInr) ? Math.round(minInr) : 0;
 }
 
 function extractGoogleTollInrFromRoute(routeObj: any): number {
-  const routeSum = sumGoogleInrPrices(routeObj?.travelAdvisory?.tollInfo?.estimatedPrice);
-  if (routeSum > 0) return Math.max(0, Math.round(routeSum));
+  const distMeters = Number(routeObj?.distanceMeters || 0);
+  const distKm = Number.isFinite(distMeters) && distMeters > 0 ? Math.max(5, Math.round(distMeters / 1000)) : 200;
+  const maxSaneToll = Math.min(8500, Math.max(260, Math.round(distKm * 2.95)));
+
+  const routeToll = pickMinGoogleInrPrice(routeObj?.travelAdvisory?.tollInfo?.estimatedPrice);
+  if (routeToll > 0) {
+    return routeToll <= maxSaneToll ? routeToll : 0;
+  }
 
   if (Array.isArray(routeObj?.legs) && routeObj.legs.length > 0) {
     let legsSum = 0;
     for (const leg of routeObj.legs) {
-      legsSum += sumGoogleInrPrices(leg?.travelAdvisory?.tollInfo?.estimatedPrice);
+      legsSum += pickMinGoogleInrPrice(leg?.travelAdvisory?.tollInfo?.estimatedPrice);
     }
-    if (legsSum > 0) return Math.max(0, Math.round(legsSum));
+    if (legsSum > 0) {
+      return legsSum <= maxSaneToll ? legsSum : 0;
+    }
   }
   return 0;
 }

@@ -164,24 +164,26 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [gstNumber, setGstNumber] = useState(currentUser?.gstNumber || '');
   const [gstCompanyName, setGstCompanyName] = useState(currentUser?.companyName || '');
 
-  // Customer-selectable Highway Toll Tax option (TollGuru FASTag + Cash mapped by vehicle category)
+  // Customer-selectable Highway Toll Tax option (Live TollGuru / Google Routes / 2026 NHAI FASTag)
   const vehicleTollInfo = getVehicleTollFromEstimate(tollGuruEstimate, cab.id);
   const modalTollSource =
     tripType === 'local'
       ? 'local_default'
       : tollGuruEstimate?.source || fareDetails.tollSource || undefined;
+  const isModalLiveServerToll =
+    modalTollSource === 'tollguru' || modalTollSource === 'google_routes';
   const routeEstimatedTollInr =
     tripType === 'local'
       ? 0
-      : modalTollSource === 'tollguru'
+      : isModalLiveServerToll
       ? vehicleTollInfo.tagCost
-      : modalTollSource === 'unavailable' || modalTollSource === 'local_default'
+      : modalTollSource === 'local_default'
       ? 0
       : Math.max(0, Math.round(Number(externalEstimatedTollInr ?? fareDetails.estimatedTollInr ?? 0)));
   const routeEstimatedCashTollInr =
     tripType === 'local'
       ? 0
-      : modalTollSource === 'tollguru'
+      : isModalLiveServerToll
       ? vehicleTollInfo.cashCost
       : Math.max(0, Math.round(Number(fareDetails.estimatedCashTollInr ?? 0)));
   const [includeTollsState, setIncludeTollsState] = useState<boolean>(

@@ -11,8 +11,13 @@ export interface TollGuruPlazaItem {
 
 export interface TollGuruEstimateResult {
   success: boolean;
-  source: 'tollguru' | 'local_default' | 'unavailable';
-  endpointUsed?: 'polyline' | 'origin_destination' | 'origin_destination_coords' | 'origin_destination_address';
+  source: 'tollguru' | 'google_routes' | 'local_default' | 'unavailable';
+  endpointUsed?:
+    | 'polyline'
+    | 'origin_destination'
+    | 'origin_destination_coords'
+    | 'origin_destination_address'
+    | 'google_routes_v2';
   tripType: TripType;
   vehicleType: TollGuruVehicleType;
   tagCost: number;
@@ -55,7 +60,7 @@ export interface TollGuruEstimateParams {
 
 const CLIENT_TOLL_CACHE = new Map<string, { data: TollGuruEstimateResult; expiresAt: number }>();
 const CLIENT_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
-const LOCAL_STORAGE_CACHE_KEY = 'sic_tollguru_cache_v2';
+const LOCAL_STORAGE_CACHE_KEY = 'sic_tollguru_cache_v3';
 const MAX_STORED_ENTRIES = 40;
 
 function readPersistentCache(cacheKey: string): TollGuruEstimateResult | null {
@@ -360,6 +365,8 @@ export async function fetchTollGuruEstimate(
       source:
         data.source === 'tollguru'
           ? 'tollguru'
+          : data.source === 'google_routes'
+          ? 'google_routes'
           : data.source === 'local_default'
           ? 'local_default'
           : 'unavailable',
@@ -382,7 +389,10 @@ export async function fetchTollGuruEstimate(
       cached: Boolean(data.cached)
     };
 
-    if (normalized.success && normalized.source === 'tollguru') {
+    if (
+      normalized.success &&
+      (normalized.source === 'tollguru' || normalized.source === 'google_routes')
+    ) {
       CLIENT_TOLL_CACHE.set(cacheKey, {
         data: normalized,
         expiresAt: Date.now() + CLIENT_CACHE_TTL_MS

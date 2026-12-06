@@ -351,6 +351,8 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
   const fareMap = useMemo(() => {
     const activeTollSource =
       tripType === 'local' ? 'local_default' : tollGuruEstimate?.source || undefined;
+    const isLiveServerToll =
+      activeTollSource === 'tollguru' || activeTollSource === 'google_routes';
     return featuredCabs.map((cab) => {
       const vehicleToll = getVehicleTollFromEstimate(tollGuruEstimate, cab.id);
       const fare = computeTripFare({
@@ -365,14 +367,14 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
         returnDate: tripType === 'roundtrip' || tripType === 'multiday' ? returnDate : undefined,
         localPackageId,
         includeTolls,
-        estimatedTollInr:
-          activeTollSource === 'tollguru'
-            ? vehicleToll.tagCost
-            : activeTollSource === 'unavailable' || activeTollSource === 'local_default'
-            ? 0
-            : estimatedTollInr,
-        estimatedCashTollInr:
-          activeTollSource === 'tollguru' ? vehicleToll.cashCost : 0,
+        estimatedTollInr: isLiveServerToll
+          ? vehicleToll.tagCost
+          : activeTollSource === 'local_default'
+          ? 0
+          : cab.id === 'tempo'
+          ? Math.round(estimatedTollInr * 1.65)
+          : estimatedTollInr,
+        estimatedCashTollInr: isLiveServerToll ? vehicleToll.cashCost : 0,
         tollSource: activeTollSource,
         routeVerified: !routeRequiresManualQuote
       });

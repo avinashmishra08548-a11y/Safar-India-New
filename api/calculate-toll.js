@@ -1,26 +1,30 @@
 /**
- * SafarIndiaCabs — Secure TollGuru Toll API v2 Serverless Endpoint (/api/calculate-toll)
+ * SafarIndiaCabs — Secure Multi-Layer Live Toll API Serverless Endpoint (/api/calculate-toll)
  *
- * Dual-Fallback Strategy:
- * 1. Primary: Google Maps Encoded Polyline -> POST https://apis.tollguru.com/toll/v2/complete-polyline-from-mapping-service
- * 2. Automatic Secondary Fallback: Origin-Destination Coordinates (or Addresses) ->
- *    POST https://apis.tollguru.com/toll/v2/origin-destination-waypoints
+ * 3-Tier Live Toll Resolution Strategy:
+ * 1. Primary: TollGuru API v2 (Google Maps Encoded Polyline -> complete-polyline-from-mapping-service)
+ * 2. Secondary: TollGuru API v2 (Origin-Destination Coordinates / Addresses -> origin-destination-waypoints)
+ * 3. Automatic Live Layer-2 Fallback: Google Maps Routes API v2 (extraComputations: ['TOLLS'] + IN_FASTAG)
+ *    whenever TollGuru quota is exhausted (403/429) or temporarily unavailable, with strict per-km sanity
+ *    validation so anomalous upstream spikes never inflate customer fares.
  *
  * Security:
- * - Reads TOLLGURU_API_KEY strictly from server-side process.env (never exposed to browser).
- * - Uses hardcoded allowlisted TollGuru API v2 endpoints (zero SSRF risk).
+ * - Reads TOLLGURU_API_KEY and GOOGLE_MAPS_API_KEY strictly from server-side process.env.
+ * - Uses hardcoded allowlisted upstream API URLs only (zero SSRF risk).
  * - Validates and bounds all request inputs (polyline, coordinates, addresses, tripType, vehicleType).
- * - Protects TollGuru quota via in-memory TTL caching and per-IP rate limiting.
+ * - Protects upstream quota via 6-hour in-memory TTL caching and per-IP rate limiting.
  */
 
 const TOLLGURU_POLYLINE_URL =
   'https://apis.tollguru.com/toll/v2/complete-polyline-from-mapping-service';
 const TOLLGURU_OD_URL =
   'https://apis.tollguru.com/toll/v2/origin-destination-waypoints';
+const GOOGLE_ROUTES_API_URL =
+  'https://routes.googleapis.com/directions/v2:computeRoutes';
 
 const FETCH_TIMEOUT_MS = 12000;
-const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours — protects daily TollGuru quota
-const QUOTA_COOLDOWN_MS = 3 * 60 * 1000; // 3-minute circuit breaker after daily quota exhaustion
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours — protects daily API quota
+const QUOTA_COOLDOWN_MS = 3 * 60 * 1000; // 3-minute circuit breaker after TollGuru quota exhaustion
 const MAX_CACHE_ENTRIES = 400;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 45;
@@ -165,7 +169,6 @@ function parseIsoTimestamp(dateStr, timeStr, isoFallback) {
   }
   const hh = String(Math.min(23, Math.max(0, hours))).padStart(2, '0');
   const mm = String(Math.min(59, Math.max(0, minutes))).padStart(2, '0');
-  // India Standard Time (+05:30)
   const dt = new Date(`${cleanDate}T${hh}:${mm}:00+05:30`);
   return Number.isFinite(dt.getTime()) ? dt.toISOString() : '';
 }
@@ -190,7 +193,9 @@ function isQuotaOrAuthRejection(res) {
         rawMsg.includes('exceeded') ||
         rawMsg.includes('limit') ||
         rawMsg.includes('upgrade') ||
-        rawMsg.includes('plan')));
+        rawMsg.includes('plan') ||
+        rawMsg.includes('trial') ||
+        rawMsg.includes('credit')));
   const isAuth = status === 401 || (status === 403 && !isQuota);
   return { quota: isQuota, auth: isAuth };
 }
@@ -199,19 +204,19 @@ function isQuotaOrAuthRejection(res) {
  * Extract FASTag & Cash toll costs defensively across TollGuru v2 response variants:
  * - Polyline endpoint: `{ summary, route: { hasTolls, costs: { tag, cash, ... }, tolls: [...] } }`
  * - Origin-Destination endpoint: `{ summary, routes: [{ summary: { hasTolls }, costs: { tag, cash, ... }, tolls: [...] }] }`
- * - Toll-free routes: `summary.hasTolls === false` or `route.hasTolls === false` -> valid `₹0` (not an error!)
+ * - Toll-free routes: `summary.hasTolls === false` or `route.hasTolls === false` -> valid `₹0`
  */
 function parseTollGuruResponse(jsonData) {
   if (!jsonData || typeof jsonData !== 'object') {
     return null;
   }
 
-  // Reject explicit TollGuru error payloads even if wrapped in JSON
   if (jsonData.status === 'ERROR' || jsonData.error || jsonData.code === 'INPUT_ERROR') {
     return null;
   }
 
-  const summaryObj = jsonData.summary && typeof jsonData.summary === 'object' ? jsonData.summary : null;
+  const summaryObj =
+    jsonData.summary && typeof jsonData.summary === 'object' ? jsonData.summary : null;
   const currency = String(summaryObj?.currency || 'INR').toUpperCase();
 
   let routeObj = null;
@@ -223,7 +228,6 @@ function parseTollGuruResponse(jsonData) {
       jsonData.routes[0];
   }
 
-  // If TollGuru explicitly reports no tolls in summary even without a populated route object
   if (!routeObj) {
     if (summaryObj?.hasTolls === false) {
       return {
@@ -237,7 +241,8 @@ function parseTollGuruResponse(jsonData) {
     return null;
   }
 
-  const routeSummary = routeObj.summary && typeof routeObj.summary === 'object' ? routeObj.summary : null;
+  const routeSummary =
+    routeObj.summary && typeof routeObj.summary === 'object' ? routeObj.summary : null;
   const explicitNoTolls =
     routeObj.hasTolls === false ||
     routeSummary?.hasTolls === false ||
@@ -256,7 +261,6 @@ function parseTollGuruResponse(jsonData) {
 
   const costs = routeObj.costs && typeof routeObj.costs === 'object' ? routeObj.costs : {};
 
-  // Check multiple possible cost fields in priority order: tag -> tagAndCash -> minimumTollCost -> cash -> plaza sum
   const tagCandidate =
     parseNumericCost(costs.tag) ??
     parseNumericCost(costs.tagAndCash) ??
@@ -295,7 +299,6 @@ function parseTollGuruResponse(jsonData) {
     };
   }
 
-  // Valid route object returned by TollGuru (with costs or tolls or explicit hasTolls flag)
   const hasValidStructure =
     routeObj.costs !== undefined ||
     routeObj.hasTolls !== undefined ||
@@ -334,7 +337,7 @@ function extractUpstreamErrorSummary(res) {
   return `${res.status}:${String(res.error || res.rawSnippet || 'unknown').slice(0, 140)}`;
 }
 
-async function fetchJsonWithTimeout(url, apiKey, payload, timeoutMs = FETCH_TIMEOUT_MS) {
+async function fetchJsonWithTimeout(url, headers, payload, timeoutMs = FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -342,7 +345,7 @@ async function fetchJsonWithTimeout(url, apiKey, payload, timeoutMs = FETCH_TIME
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': apiKey
+        ...headers
       },
       body: JSON.stringify(payload),
       signal: controller.signal
@@ -379,25 +382,28 @@ async function computeSingleLegTollGuru({
   toAddress,
   fromCoords,
   toCoords,
-  vehicleType
+  vehicleType,
+  departureTime
 }) {
   let limitReached = false;
   let authFailed = false;
   let lastStatus = 0;
   const diagnostics = [];
+  const headers = { 'x-api-key': apiKey };
 
-  // 1. Primary Method: Complete Polyline from Google Maps
+  // 1. Primary Method: Complete Polyline from Google Maps (TollGuru API v2 schema)
   if (polyline) {
     try {
       const polyPayload = {
+        mapProvider: 'google',
         source: 'gmaps',
         polyline,
         vehicle: { type: vehicleType },
-        country: 'IND'
+        ...(departureTime ? { departure_time: departureTime } : {})
       };
       const polyRes = await fetchJsonWithTimeout(
         TOLLGURU_POLYLINE_URL,
-        apiKey,
+        headers,
         polyPayload,
         FETCH_TIMEOUT_MS
       );
@@ -420,18 +426,19 @@ async function computeSingleLegTollGuru({
     }
   }
 
-  // 2. Automatic Secondary Fallback: Origin-Destination Coordinates (skip if quota/auth already rejected)
+  // 2. Automatic Secondary Fallback: Origin-Destination Coordinates (skip if quota/auth rejected)
   if (!limitReached && !authFailed && fromCoords && toCoords) {
     try {
       const odCoordsPayload = {
         from: { lat: fromCoords.lat, lng: fromCoords.lng },
         to: { lat: toCoords.lat, lng: toCoords.lng },
+        serviceProvider: 'gmaps',
         vehicle: { type: vehicleType },
-        country: 'IND'
+        ...(departureTime ? { departure_time: departureTime } : {})
       };
       const odCoordsRes = await fetchJsonWithTimeout(
         TOLLGURU_OD_URL,
-        apiKey,
+        headers,
         odCoordsPayload,
         FETCH_TIMEOUT_MS
       );
@@ -454,18 +461,19 @@ async function computeSingleLegTollGuru({
     }
   }
 
-  // 3. Tertiary Fallback: Origin-Destination Full Address Strings (skip if quota/auth already rejected)
+  // 3. Tertiary Fallback: Origin-Destination Full Address Strings (skip if quota/auth rejected)
   if (!limitReached && !authFailed && fromAddress && toAddress) {
     try {
       const odAddressPayload = {
         from: { address: fromAddress },
         to: { address: toAddress },
+        serviceProvider: 'gmaps',
         vehicle: { type: vehicleType },
-        country: 'IND'
+        ...(departureTime ? { departure_time: departureTime } : {})
       };
       const odAddrRes = await fetchJsonWithTimeout(
         TOLLGURU_OD_URL,
-        apiKey,
+        headers,
         odAddressPayload,
         FETCH_TIMEOUT_MS
       );
@@ -500,64 +508,213 @@ async function computeSingleLegTollGuru({
   };
 }
 
-async function computeTripTollForVehicle({
-  apiKey,
-  tripType,
-  polyline,
-  pickupAddress,
-  dropAddress,
-  pickupCoords,
-  dropCoords,
-  vehicleType,
-  isWithin24Hours
+/**
+ * Extract INR FASTag toll cleanly from Google Routes API v2 route object without double-summing
+ * multiple price entries and with strict Indian NHAI per-km sanity bounds.
+ */
+function parseGoogleRoutesInrPrices(prices) {
+  if (!Array.isArray(prices) || prices.length === 0) return { minInr: 0, maxInr: 0 };
+  const inrValues = [];
+  for (const item of prices) {
+    if (item && String(item.currencyCode || '').toUpperCase() === 'INR') {
+      const units = Number(item.units || 0);
+      const nanos = Number(item.nanos || 0) / 1e9;
+      const total = (Number.isFinite(units) ? units : 0) + (Number.isFinite(nanos) ? nanos : 0);
+      if (total > 0) inrValues.push(Math.round(total));
+    }
+  }
+  if (inrValues.length === 0) return { minInr: 0, maxInr: 0 };
+  return {
+    minInr: Math.min(...inrValues),
+    maxInr: Math.max(...inrValues)
+  };
+}
+
+function extractSaneGoogleRouteToll(routeObj) {
+  const distMeters = Number(routeObj?.distanceMeters || 0);
+  const distanceKm = Number.isFinite(distMeters) && distMeters > 0 ? Math.max(5, Math.round(distMeters / 1000)) : 200;
+
+  let { minInr, maxInr } = parseGoogleRoutesInrPrices(
+    routeObj?.travelAdvisory?.tollInfo?.estimatedPrice
+  );
+
+  if (minInr <= 0 && Array.isArray(routeObj?.legs) && routeObj.legs.length > 0) {
+    let legsMin = 0;
+    let legsMax = 0;
+    for (const leg of routeObj.legs) {
+      const parsedLeg = parseGoogleRoutesInrPrices(leg?.travelAdvisory?.tollInfo?.estimatedPrice);
+      legsMin += parsedLeg.minInr;
+      legsMax += parsedLeg.maxInr;
+    }
+    minInr = legsMin;
+    maxInr = legsMax;
+  }
+
+  // Indian highway FASTag sanity cap: even India's costliest expressway (Yamuna Expwy) is ~₹2.95/km.
+  // Reject extreme anomalous spikes (e.g., ₹1,290 on a 250 km NH-44 corridor).
+  const maxSaneOneWayCarToll = Math.min(8500, Math.max(260, Math.round(distanceKm * 2.95)));
+  if (minInr > maxSaneOneWayCarToll) {
+    return null;
+  }
+
+  return {
+    hasTolls: minInr > 0,
+    tagCost: Math.max(0, minInr),
+    cashCost: maxInr > minInr ? maxInr : minInr,
+    distanceKm
+  };
+}
+
+/**
+ * Layer-2 Live Fallback: Google Maps Routes API v2 (TOLLS + IN_FASTAG)
+ */
+async function computeSingleLegGoogleRoutes({
+  googleMapsApiKey,
+  fromCoords,
+  toCoords,
+  fromAddress,
+  toAddress
 }) {
-  // Single TollGuru call per route (saves 50-75% daily quota on Indian symmetric highways)
-  const outbound = await computeSingleLegTollGuru({
-    apiKey,
-    polyline,
-    fromAddress: pickupAddress,
-    toAddress: dropAddress,
-    fromCoords: pickupCoords,
-    toCoords: dropCoords,
-    vehicleType
+  if (!googleMapsApiKey) return { success: false };
+  if (!(fromCoords && toCoords) && !(fromAddress && toAddress)) return { success: false };
+
+  const origin = fromCoords
+    ? { location: { latLng: { latitude: fromCoords.lat, longitude: fromCoords.lng } } }
+    : { address: fromAddress };
+  const destination = toCoords
+    ? { location: { latLng: { latitude: toCoords.lat, longitude: toCoords.lng } } }
+    : { address: toAddress };
+
+  const buildPayload = (includeFastag) => ({
+    origin,
+    destination,
+    travelMode: 'DRIVE',
+    routingPreference: 'TRAFFIC_AWARE',
+    extraComputations: ['TOLLS'],
+    routeModifiers: {
+      vehicleInfo: { emissionType: 'GASOLINE' },
+      ...(includeFastag ? { tollPasses: ['IN_FASTAG'] } : {})
+    }
   });
 
-  if (!outbound.success) {
-    return outbound;
+  const headers = {
+    'X-Goog-Api-Key': googleMapsApiKey,
+    'X-Goog-FieldMask':
+      'routes.distanceMeters,routes.travelAdvisory.tollInfo,routes.travelAdvisory.tollInfo.estimatedPrice,routes.legs.travelAdvisory.tollInfo,routes.legs.travelAdvisory.tollInfo.estimatedPrice'
+  };
+
+  let res = await fetchJsonWithTimeout(
+    GOOGLE_ROUTES_API_URL,
+    headers,
+    buildPayload(true),
+    FETCH_TIMEOUT_MS
+  );
+  if (!res.ok && res.status === 400) {
+    res = await fetchJsonWithTimeout(
+      GOOGLE_ROUTES_API_URL,
+      headers,
+      buildPayload(false),
+      FETCH_TIMEOUT_MS
+    );
+  }
+  if (!res.ok || !Array.isArray(res.data?.routes) || res.data.routes.length === 0) {
+    return { success: false, status: res.status };
   }
 
-  if (tripType !== 'roundtrip') {
-    return {
-      success: true,
-      endpointUsed: outbound.endpointUsed,
-      hasTolls: outbound.hasTolls,
-      tagCost: outbound.tagCost,
-      cashCost: outbound.cashCost,
-      outboundTagCost: outbound.tagCost,
-      returnTagCost: 0,
-      currency: outbound.currency || 'INR',
-      tolls: outbound.tolls,
-      returnDiscountApplied: false
-    };
+  const parsed = extractSaneGoogleRouteToll(res.data.routes[0]);
+  if (!parsed) {
+    return { success: false, status: 200 };
   }
 
-  // Round-Trip -> Derive symmetric return-leg toll (50% FASTag return concession within 24h on NHAI plazas)
-  const effectiveReturnTag = isWithin24Hours
-    ? Math.round(outbound.tagCost * 0.5)
-    : outbound.tagCost;
-  const effectiveReturnCash = outbound.cashCost;
+  // If Google returned ₹0 on a long intercity route (>90 km), Google may lack toll coverage on that stretch;
+  // don't falsely overwrite with ₹0 — let the 2026 NHAI corridor/plaza engine handle it.
+  if (parsed.tagCost === 0 && parsed.distanceKm > 90) {
+    return { success: false, status: 200 };
+  }
 
   return {
     success: true,
+    endpointUsed: 'google_routes_v2',
+    hasTolls: parsed.hasTolls,
+    tagCost: parsed.tagCost,
+    cashCost: parsed.cashCost,
+    currency: 'INR',
+    tolls: []
+  };
+}
+
+function finalizeTripTollResult({
+  outbound,
+  source,
+  tripType,
+  vehicleType,
+  isWithin24Hours,
+  tollGuruQuotaFallback
+}) {
+  const baseTag = Math.max(0, Math.round(Number(outbound.tagCost || 0)));
+  const baseCash = Math.max(baseTag, Math.round(Number(outbound.cashCost || baseTag)));
+
+  let totalTag = baseTag;
+  let totalCash = baseCash;
+  let returnTag = 0;
+  let returnDiscountApplied = false;
+
+  if (tripType === 'roundtrip') {
+    returnTag = isWithin24Hours ? Math.round(baseTag * 0.5) : baseTag;
+    totalTag = baseTag + returnTag;
+    totalCash = baseCash + baseCash;
+    returnDiscountApplied = Boolean(isWithin24Hours && baseTag > 0);
+  }
+
+  // Apply vehicle category scaling (Google Routes always returns 2AxlesAuto Car rate)
+  const carTag =
+    source === 'tollguru' && vehicleType === '2AxlesLCV'
+      ? Math.round(totalTag / NHAI_LCV_MULTIPLIER)
+      : totalTag;
+  const carCash =
+    source === 'tollguru' && vehicleType === '2AxlesLCV'
+      ? Math.round(totalCash / NHAI_LCV_MULTIPLIER)
+      : totalCash;
+
+  const finalTagCost =
+    source === 'google_routes' && vehicleType === '2AxlesLCV'
+      ? Math.round(totalTag * NHAI_LCV_MULTIPLIER)
+      : totalTag;
+  const finalCashCost =
+    source === 'google_routes' && vehicleType === '2AxlesLCV'
+      ? Math.round(totalCash * NHAI_LCV_MULTIPLIER)
+      : totalCash;
+
+  const lcvTagCost =
+    vehicleType === '2AxlesLCV'
+      ? finalTagCost
+      : Math.round(carTag * NHAI_LCV_MULTIPLIER);
+  const lcvCashCost =
+    vehicleType === '2AxlesLCV'
+      ? finalCashCost
+      : Math.round(carCash * NHAI_LCV_MULTIPLIER);
+
+  return {
+    success: true,
+    source,
     endpointUsed: outbound.endpointUsed,
+    tripType,
+    vehicleType,
     hasTolls: outbound.hasTolls,
-    tagCost: outbound.tagCost + effectiveReturnTag,
-    cashCost: outbound.cashCost + effectiveReturnCash,
-    outboundTagCost: outbound.tagCost,
-    returnTagCost: effectiveReturnTag,
+    tagCost: finalTagCost,
+    cashCost: finalCashCost,
+    outboundTagCost: baseTag,
+    returnTagCost: returnTag,
+    lcvTagCost,
+    lcvCashCost,
     currency: outbound.currency || 'INR',
-    tolls: outbound.tolls,
-    returnDiscountApplied: Boolean(isWithin24Hours && outbound.tagCost > 0)
+    tolls: Array.isArray(outbound.tolls) ? outbound.tolls : [],
+    plazaCount: Array.isArray(outbound.tolls) ? outbound.tolls.length : 0,
+    limitReached: Boolean(tollGuruQuotaFallback),
+    returnDiscountApplied,
+    note: returnDiscountApplied
+      ? 'Includes 24-hour FASTag return-journey concession on return tolls.'
+      : ''
   };
 }
 
@@ -587,7 +744,7 @@ export default async function handler(req, res) {
       lcvTagCost: 0,
       lcvCashCost: 0,
       tolls: [],
-      note: 'Using verified NHAI FASTag toll estimate.'
+      note: 'Using 2026 verified NHAI FASTag toll estimate.'
     });
   }
 
@@ -596,7 +753,6 @@ export default async function handler(req, res) {
   const tripType = VALID_TRIP_TYPES.has(rawTripType) ? rawTripType : 'oneway';
   const vehicleType = mapToTollGuruVehicleType(body.vehicleType, body.cabId);
 
-  // Local Rental: always default to ₹0 with "Payable as per actuals"
   if (tripType === 'local') {
     return res.status(200).json({
       success: true,
@@ -648,26 +804,13 @@ export default async function handler(req, res) {
     }
   }
 
-  const apiKey = cleanEnvValue(process.env.TOLLGURU_API_KEY);
-  if (!apiKey) {
-    return res.status(200).json({
-      success: false,
-      source: 'unavailable',
-      limitReached: false,
-      tripType,
-      vehicleType,
-      tagCost: 0,
-      cashCost: 0,
-      lcvTagCost: 0,
-      lcvCashCost: 0,
-      currency: 'INR',
-      tolls: [],
-      note: 'Using verified NHAI FASTag toll estimate.'
-    });
-  }
+  const tollGuruApiKey = cleanEnvValue(process.env.TOLLGURU_API_KEY);
+  const googleMapsApiKey = cleanEnvValue(
+    process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY
+  );
 
-  // Normalize cache key by rounded coordinates (~1 km bucket) or normalized city names so repeat searches reuse quota
   const cacheKey = JSON.stringify({
+    v: 3,
     tripType,
     vehicleType,
     isWithin24Hours,
@@ -682,97 +825,84 @@ export default async function handler(req, res) {
     return res.status(200).json({ ...cached, cached: true });
   }
 
-  // Short-circuit briefly if TollGuru recently returned daily quota exhaustion (403/429)
-  if (Date.now() < tollGuruQuotaCooldownUntil) {
-    return res.status(200).json({
-      success: false,
-      source: 'unavailable',
-      limitReached: true,
-      tripType,
+  let tollGuruQuotaHit = false;
+
+  // LAYER 1: Live TollGuru API v2 (Single call per route to maximize daily quota)
+  if (tollGuruApiKey && Date.now() >= tollGuruQuotaCooldownUntil) {
+    const tgOutbound = await computeSingleLegTollGuru({
+      apiKey: tollGuruApiKey,
+      polyline,
+      fromAddress: pickupAddress,
+      toAddress: dropAddress,
+      fromCoords: pickupCoords,
+      toCoords: dropCoords,
       vehicleType,
-      tagCost: 0,
-      cashCost: 0,
-      lcvTagCost: 0,
-      lcvCashCost: 0,
-      currency: 'INR',
-      tolls: [],
-      note: 'Using verified NHAI FASTag toll estimate.'
+      departureTime
     });
-  }
 
-  // Always make at most ONE TollGuru API call per route (derive LCV from Car rate to save 50% daily quota)
-  const primaryRes = await computeTripTollForVehicle({
-    apiKey,
-    tripType,
-    polyline,
-    pickupAddress,
-    dropAddress,
-    pickupCoords,
-    dropCoords,
-    vehicleType,
-    isWithin24Hours
-  });
-
-  if (!primaryRes.success) {
-    const isQuotaLimit = Boolean(primaryRes.limitReached || primaryRes.status === 429);
-    if (isQuotaLimit) {
-      tollGuruQuotaCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
+    if (tgOutbound.success) {
+      const payload = finalizeTripTollResult({
+        outbound: tgOutbound,
+        source: 'tollguru',
+        tripType,
+        vehicleType,
+        isWithin24Hours,
+        tollGuruQuotaFallback: false
+      });
+      setCachedValue(cacheKey, payload);
+      return res.status(200).json(payload);
     }
 
-    console.warn('[calculate-toll] upstream fallback', {
-      status: primaryRes.status,
-      limitReached: isQuotaLimit,
-      diagnostics: primaryRes.diagnostics || []
+    tollGuruQuotaHit = Boolean(tgOutbound.limitReached || tgOutbound.status === 429);
+    if (tollGuruQuotaHit) {
+      tollGuruQuotaCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
+    }
+    console.warn('[calculate-toll] TollGuru fallback triggered', {
+      status: tgOutbound.status,
+      limitReached: tollGuruQuotaHit,
+      diagnostics: tgOutbound.diagnostics || []
     });
-
-    return res.status(200).json({
-      success: false,
-      source: 'unavailable',
-      limitReached: isQuotaLimit,
-      tripType,
-      vehicleType,
-      tagCost: 0,
-      cashCost: 0,
-      lcvTagCost: 0,
-      lcvCashCost: 0,
-      currency: 'INR',
-      tolls: [],
-      note: 'Using verified NHAI FASTag toll estimate.'
-    });
+  } else if (tollGuruApiKey) {
+    tollGuruQuotaHit = true;
   }
 
-  const lcvTagCost =
-    vehicleType === '2AxlesLCV'
-      ? primaryRes.tagCost
-      : Math.round(primaryRes.tagCost * NHAI_LCV_MULTIPLIER);
+  // LAYER 2: Automatic Live Google Maps Routes API v2 (TOLLS + IN_FASTAG) Fallback
+  if (googleMapsApiKey) {
+    const googleOutbound = await computeSingleLegGoogleRoutes({
+      googleMapsApiKey,
+      fromCoords: pickupCoords,
+      toCoords: dropCoords,
+      fromAddress: pickupAddress,
+      toAddress: dropAddress
+    });
 
-  const lcvCashCost =
-    vehicleType === '2AxlesLCV'
-      ? primaryRes.cashCost
-      : Math.round(primaryRes.cashCost * NHAI_LCV_MULTIPLIER);
+    if (googleOutbound.success) {
+      const payload = finalizeTripTollResult({
+        outbound: googleOutbound,
+        source: 'google_routes',
+        tripType,
+        vehicleType,
+        isWithin24Hours,
+        tollGuruQuotaFallback: tollGuruQuotaHit
+      });
+      setCachedValue(cacheKey, payload);
+      return res.status(200).json(payload);
+    }
+  }
 
-  const payload = {
-    success: true,
-    source: 'tollguru',
-    endpointUsed: primaryRes.endpointUsed,
+  // LAYER 3: Clean signal for frontend 2026 NHAI corridor & polyline plaza engine
+  return res.status(200).json({
+    success: false,
+    source: 'unavailable',
+    limitReached: tollGuruQuotaHit,
     tripType,
     vehicleType,
-    hasTolls: primaryRes.hasTolls,
-    tagCost: primaryRes.tagCost,
-    cashCost: primaryRes.cashCost,
-    outboundTagCost: primaryRes.outboundTagCost ?? primaryRes.tagCost,
-    returnTagCost: primaryRes.returnTagCost ?? 0,
-    lcvTagCost,
-    lcvCashCost,
-    currency: primaryRes.currency || 'INR',
-    tolls: primaryRes.tolls || [],
-    plazaCount: Array.isArray(primaryRes.tolls) ? primaryRes.tolls.length : 0,
-    returnDiscountApplied: Boolean(primaryRes.returnDiscountApplied),
-    note: primaryRes.returnDiscountApplied
-      ? 'Includes 24-hour FASTag return-journey concession on return tolls.'
-      : ''
-  };
-
-  setCachedValue(cacheKey, payload);
-  return res.status(200).json(payload);
+    tagCost: 0,
+    cashCost: 0,
+    lcvTagCost: 0,
+    lcvCashCost: 0,
+    currency: 'INR',
+    tolls: [],
+    note: 'Using 2026 verified NHAI FASTag toll estimate.'
+  });
 }

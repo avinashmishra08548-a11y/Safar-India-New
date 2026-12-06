@@ -35,7 +35,7 @@ export interface FareCalculationResult {
   highwayToll: number;
   estimatedTollInr?: number;
   estimatedCashTollInr?: number;
-  tollSource?: 'tollguru' | 'local_default' | 'unavailable' | 'fallback';
+  tollSource?: 'tollguru' | 'google_routes' | 'local_default' | 'unavailable' | 'fallback';
   statePermitTax: number;
   stateRoutePath: string[];
   statePermitBreakdown: StatePermitBreakdownItem[];
@@ -231,384 +231,492 @@ export const HILL_STATION_KEYWORDS: string[] = [
   'netarhat', 'parasnath', 'mccluskieganj', 'kiriburu', 'kakolat', 'daringbadi', 'deomali'
 ];
 
-// Verified NHAI Expressway & Highway Toll Table (One-Way Car/Sedan FASTag base in INR with exact counted Toll Plazas)
+// Verified 2026 NHAI / YEIDA / UPEIDA / MSRDC Expressway & Highway Toll Table (One-Way Car/Sedan FASTag base in INR)
 const VERIFIED_EXPRESSWAY_TOLLS: Record<
   string,
   { toll: number; name: string; plazaCount: number; plazas: string[] }
 > = {
   'delhi-agra': {
-    toll: 465,
+    toll: 490,
     name: 'Yamuna Expressway FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Jewar Toll Plaza', 'Mathura Toll Plaza', 'Agra Toll Plaza']
   },
   'agra-delhi': {
-    toll: 465,
+    toll: 490,
     name: 'Yamuna Expressway FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Agra Toll Plaza', 'Mathura Toll Plaza', 'Jewar Toll Plaza']
   },
   'delhi-mathura': {
-    toll: 240,
+    toll: 275,
     name: 'Yamuna / NH-19 FASTag (2 Plazas)',
     plazaCount: 2,
-    plazas: ['Srinagar/Faridabad Toll', 'Mahuvan (Mathura) Toll Plaza']
+    plazas: ['Srinagar/Jewar Toll', 'Mahuvan (Mathura) Toll Plaza']
   },
   'mathura-delhi': {
-    toll: 240,
+    toll: 275,
     name: 'Yamuna / NH-19 FASTag (2 Plazas)',
     plazaCount: 2,
-    plazas: ['Mahuvan (Mathura) Toll Plaza', 'Srinagar/Faridabad Toll']
+    plazas: ['Mahuvan (Mathura) Toll Plaza', 'Srinagar/Jewar Toll']
   },
   'delhi-jaipur': {
-    toll: 395,
-    name: 'NH-48 / Delhi-Jaipur FASTag (3 Plazas)',
-    plazaCount: 3,
-    plazas: ['Kherki Daula Toll', 'Shahjahanpur Toll Plaza', 'Manoharpur/Daulatpur Toll']
+    toll: 435,
+    name: 'NH-48 / Delhi-Jaipur FASTag (4 Plazas)',
+    plazaCount: 4,
+    plazas: ['Kherki Daula Toll', 'Shahjahanpur Toll Plaza', 'Manoharpur Toll', 'Daulatpura Toll']
   },
   'jaipur-delhi': {
-    toll: 395,
-    name: 'NH-48 / Delhi-Jaipur FASTag (3 Plazas)',
-    plazaCount: 3,
-    plazas: ['Manoharpur/Daulatpur Toll', 'Shahjahanpur Toll Plaza', 'Kherki Daula Toll']
+    toll: 435,
+    name: 'NH-48 / Delhi-Jaipur FASTag (4 Plazas)',
+    plazaCount: 4,
+    plazas: ['Daulatpura Toll', 'Manoharpur Toll', 'Shahjahanpur Toll Plaza', 'Kherki Daula Toll']
   },
   'delhi-chandigarh': {
-    toll: 390,
+    toll: 405,
     name: 'NH-44 GT Road FASTag (4 Plazas)',
     plazaCount: 4,
-    plazas: ['Murthal/Bhalgarh Toll', 'Panipat Toll Plaza', 'Gharaunda (Karnal) Toll', 'Ghaggar (Ambala) Toll']
+    plazas: ['Murthal/Bhagan Toll', 'Panipat Toll Plaza', 'Gharaunda (Karnal) Toll', 'Ghaggar (Ambala) Toll']
   },
   'chandigarh-delhi': {
-    toll: 390,
+    toll: 405,
     name: 'NH-44 GT Road FASTag (4 Plazas)',
     plazaCount: 4,
-    plazas: ['Ghaggar (Ambala) Toll', 'Gharaunda (Karnal) Toll', 'Panipat Toll Plaza', 'Murthal/Bhalgarh Toll']
+    plazas: ['Ghaggar (Ambala) Toll', 'Gharaunda (Karnal) Toll', 'Panipat Toll Plaza', 'Murthal/Bhagan Toll']
   },
   'delhi-haridwar': {
-    toll: 310,
+    toll: 340,
     name: 'Delhi-Meerut Expwy + NH-334 (3 Plazas)',
     plazaCount: 3,
     plazas: ['Kashi (Meerut Expwy) Toll', 'Saini/Muzaffarnagar Toll', 'Bahadrabad (Haridwar) Toll']
   },
   'haridwar-delhi': {
-    toll: 310,
+    toll: 340,
     name: 'Delhi-Meerut Expwy + NH-334 (3 Plazas)',
     plazaCount: 3,
     plazas: ['Bahadrabad (Haridwar) Toll', 'Saini/Muzaffarnagar Toll', 'Kashi (Meerut Expwy) Toll']
   },
   'delhi-rishikesh': {
-    toll: 310,
+    toll: 340,
     name: 'Delhi-Meerut Expwy + NH-334 (3 Plazas)',
     plazaCount: 3,
     plazas: ['Kashi (Meerut Expwy) Toll', 'Saini/Muzaffarnagar Toll', 'Bahadrabad Toll']
   },
   'rishikesh-delhi': {
-    toll: 310,
+    toll: 340,
     name: 'Delhi-Meerut Expwy + NH-334 (3 Plazas)',
     plazaCount: 3,
     plazas: ['Bahadrabad Toll', 'Saini/Muzaffarnagar Toll', 'Kashi (Meerut Expwy) Toll']
   },
   'delhi-dehradun': {
-    toll: 335,
-    name: 'Delhi-Dehradun Highway FASTag (3 Plazas)',
+    toll: 365,
+    name: 'Delhi-Meerut Expwy + NH-334/NH-7 (3 Plazas)',
     plazaCount: 3,
     plazas: ['Kashi (Meerut Expwy) Toll', 'Saini Toll Plaza', 'Lacchiwala (Dehradun) Toll']
   },
   'dehradun-delhi': {
-    toll: 335,
-    name: 'Delhi-Dehradun Highway FASTag (3 Plazas)',
+    toll: 365,
+    name: 'Delhi-Meerut Expwy + NH-334/NH-7 (3 Plazas)',
     plazaCount: 3,
     plazas: ['Lacchiwala (Dehradun) Toll', 'Saini Toll Plaza', 'Kashi (Meerut Expwy) Toll']
   },
   'delhi-shimla': {
-    toll: 510,
+    toll: 535,
     name: 'NH-44 + Himalayan Expwy (6 Plazas)',
     plazaCount: 6,
     plazas: ['Murthal Toll', 'Panipat Toll', 'Gharaunda Toll', 'Ghaggar Toll', 'Chandimandir Toll', 'Sanwara Toll']
   },
   'shimla-delhi': {
-    toll: 510,
+    toll: 535,
     name: 'NH-44 + Himalayan Expwy (6 Plazas)',
     plazaCount: 6,
     plazas: ['Sanwara Toll', 'Chandimandir Toll', 'Ghaggar Toll', 'Gharaunda Toll', 'Panipat Toll', 'Murthal Toll']
   },
   'delhi-manali': {
-    toll: 580,
-    name: 'NH-44 + Kiratpur-Manali Expwy (6 Plazas)',
-    plazaCount: 6,
-    plazas: ['Murthal Toll', 'Panipat Toll', 'Gharaunda Toll', 'Ghaggar Toll', 'Behrampur/Kiratpur Toll', 'Takoli (Kullu) Toll']
+    toll: 645,
+    name: 'NH-44 + Kiratpur-Manali Expwy (7 Plazas)',
+    plazaCount: 7,
+    plazas: ['Murthal Toll', 'Panipat Toll', 'Gharaunda Toll', 'Ghaggar Toll', 'Solakhian Toll', 'Behrampur/Kiratpur Toll', 'Takoli (Kullu) Toll']
   },
   'manali-delhi': {
-    toll: 580,
-    name: 'NH-44 + Kiratpur-Manali Expwy (6 Plazas)',
-    plazaCount: 6,
-    plazas: ['Takoli (Kullu) Toll', 'Behrampur/Kiratpur Toll', 'Ghaggar Toll', 'Gharaunda Toll', 'Panipat Toll', 'Murthal Toll']
+    toll: 645,
+    name: 'NH-44 + Kiratpur-Manali Expwy (7 Plazas)',
+    plazaCount: 7,
+    plazas: ['Takoli (Kullu) Toll', 'Behrampur/Kiratpur Toll', 'Solakhian Toll', 'Ghaggar Toll', 'Gharaunda Toll', 'Panipat Toll', 'Murthal Toll']
   },
   'delhi-amritsar': {
-    toll: 610,
-    name: 'NH-44 Delhi-Amritsar Expwy (6 Plazas)',
-    plazaCount: 6,
-    plazas: ['Murthal Toll', 'Panipat Toll', 'Gharaunda Toll', 'Ghaggar Toll', 'Ladowal (Ludhiana) Toll', 'Nijjarpura (Amritsar) Toll']
+    toll: 795,
+    name: 'NH-44 Delhi-Amritsar Highway (7 Plazas)',
+    plazaCount: 7,
+    plazas: ['Murthal Toll', 'Panipat Toll', 'Gharaunda Toll', 'Ghaggar Toll', 'Ladowal (Ludhiana) Toll', 'Dhilwan Toll', 'Nijjarpura (Amritsar) Toll']
   },
   'amritsar-delhi': {
-    toll: 610,
-    name: 'NH-44 Delhi-Amritsar Expwy (6 Plazas)',
-    plazaCount: 6,
-    plazas: ['Nijjarpura (Amritsar) Toll', 'Ladowal (Ludhiana) Toll', 'Ghaggar Toll', 'Gharaunda Toll', 'Panipat Toll', 'Murthal Toll']
+    toll: 795,
+    name: 'NH-44 Delhi-Amritsar Highway (7 Plazas)',
+    plazaCount: 7,
+    plazas: ['Nijjarpura (Amritsar) Toll', 'Dhilwan Toll', 'Ladowal (Ludhiana) Toll', 'Ghaggar Toll', 'Gharaunda Toll', 'Panipat Toll', 'Murthal Toll']
   },
   'delhi-lucknow': {
-    toll: 780,
+    toll: 1165,
     name: 'Yamuna + Agra-Lucknow Expwy (4 Plazas)',
     plazaCount: 4,
     plazas: ['Jewar Toll', 'Mathura Toll', 'Agra Toll', 'Agra-Lucknow Expressway Toll']
   },
   'lucknow-delhi': {
-    toll: 780,
+    toll: 1165,
     name: 'Yamuna + Agra-Lucknow Expwy (4 Plazas)',
     plazaCount: 4,
     plazas: ['Agra-Lucknow Expressway Toll', 'Agra Toll', 'Mathura Toll', 'Jewar Toll']
   },
+  'delhi-kanpur': {
+    toll: 860,
+    name: 'Yamuna + Agra-Lucknow Expwy (4 Plazas)',
+    plazaCount: 4,
+    plazas: ['Jewar Toll', 'Mathura Toll', 'Agra Toll', 'Araul/Kannauj Expwy Exit']
+  },
+  'kanpur-delhi': {
+    toll: 860,
+    name: 'Yamuna + Agra-Lucknow Expwy (4 Plazas)',
+    plazaCount: 4,
+    plazas: ['Araul/Kannauj Expwy Entry', 'Agra Toll', 'Mathura Toll', 'Jewar Toll']
+  },
+  'delhi-varanasi': {
+    toll: 1485,
+    name: 'Yamuna + Agra-Lucknow + Purvanchal Expwy',
+    plazaCount: 7,
+    plazas: ['Jewar Toll', 'Mathura Toll', 'Agra Toll', 'Agra-Lucknow Expwy', 'Purvanchal Expwy']
+  },
+  'varanasi-delhi': {
+    toll: 1485,
+    name: 'Purvanchal + Agra-Lucknow + Yamuna Expwy',
+    plazaCount: 7,
+    plazas: ['Purvanchal Expwy', 'Agra-Lucknow Expwy', 'Agra Toll', 'Mathura Toll', 'Jewar Toll']
+  },
+  'delhi-patna': {
+    toll: 1680,
+    name: 'Yamuna + Agra-Lucknow + Purvanchal Expwy',
+    plazaCount: 8,
+    plazas: ['Yamuna Expwy', 'Agra-Lucknow Expwy', 'Purvanchal Expwy', 'Buxar-Patna NH-922']
+  },
+  'patna-delhi': {
+    toll: 1680,
+    name: 'Purvanchal + Agra-Lucknow + Yamuna Expwy',
+    plazaCount: 8,
+    plazas: ['Buxar-Patna NH-922', 'Purvanchal Expwy', 'Agra-Lucknow Expwy', 'Yamuna Expwy']
+  },
   'delhi-nainital': {
-    toll: 345,
+    toll: 385,
     name: 'NH-9 Hapur-Moradabad FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Chhijarsi (Pilkhuwa) Toll', 'Brijghat (Garhmukteshwar) Toll', 'Joya (Amroha) Toll']
   },
   'nainital-delhi': {
-    toll: 345,
+    toll: 385,
     name: 'NH-9 Hapur-Moradabad FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Joya (Amroha) Toll', 'Brijghat (Garhmukteshwar) Toll', 'Chhijarsi (Pilkhuwa) Toll']
   },
   'delhi-mussoorie': {
-    toll: 335,
+    toll: 365,
     name: 'Delhi-Dehradun Highway FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Kashi (Meerut Expwy) Toll', 'Saini Toll Plaza', 'Lacchiwala (Dehradun) Toll']
   },
   'mussoorie-delhi': {
-    toll: 335,
+    toll: 365,
     name: 'Delhi-Dehradun Highway FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Lacchiwala (Dehradun) Toll', 'Saini Toll Plaza', 'Kashi (Meerut Expwy) Toll']
   },
-  // Tricity (Chandigarh / Zirakpur / Mohali) to Himachal Corridors (Exact Real Plazas)
+  // Tricity (Chandigarh / Zirakpur / Mohali) Corridors
   'zirakpur-kangra': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Nangal Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Solakhian (Ropar) Toll Plaza', 'Behrampur (Kiratpur) Toll Plaza']
   },
   'kangra-zirakpur': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Nangal Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Behrampur (Kiratpur) Toll Plaza', 'Solakhian (Ropar) Toll Plaza']
   },
   'chandigarh-kangra': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Nangal Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Solakhian (Ropar) Toll Plaza', 'Behrampur (Kiratpur) Toll Plaza']
   },
   'kangra-chandigarh': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Nangal Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Behrampur (Kiratpur) Toll Plaza', 'Solakhian (Ropar) Toll Plaza']
   },
   'zirakpur-nagrota': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Kangra Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Solakhian (Ropar) Toll Plaza', 'Behrampur (Kiratpur) Toll Plaza']
   },
   'nagrota-zirakpur': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Kangra Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Behrampur (Kiratpur) Toll Plaza', 'Solakhian (Ropar) Toll Plaza']
   },
   'chandigarh-nagrota': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Kangra Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Solakhian (Ropar) Toll Plaza', 'Behrampur (Kiratpur) Toll Plaza']
   },
   'nagrota-chandigarh': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Kangra Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Behrampur (Kiratpur) Toll Plaza', 'Solakhian (Ropar) Toll Plaza']
   },
   'zirakpur-dharamshala': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Kangra Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Solakhian (Ropar) Toll Plaza', 'Behrampur (Kiratpur) Toll Plaza']
   },
   'dharamshala-zirakpur': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Kangra Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Behrampur (Kiratpur) Toll Plaza', 'Solakhian (Ropar) Toll Plaza']
   },
   'chandigarh-dharamshala': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Kangra Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Solakhian (Ropar) Toll Plaza', 'Behrampur (Kiratpur) Toll Plaza']
   },
   'dharamshala-chandigarh': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Kangra Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Behrampur (Kiratpur) Toll Plaza', 'Solakhian (Ropar) Toll Plaza']
   },
   'zirakpur-palampur': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Kangra Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Solakhian (Ropar) Toll Plaza', 'Behrampur (Kiratpur) Toll Plaza']
   },
   'palampur-zirakpur': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Kangra Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Behrampur (Kiratpur) Toll Plaza', 'Solakhian (Ropar) Toll Plaza']
   },
   'chandigarh-palampur': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Kangra Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Solakhian (Ropar) Toll Plaza', 'Behrampur (Kiratpur) Toll Plaza']
   },
   'palampur-chandigarh': {
-    toll: 135,
+    toll: 150,
     name: 'NH-503 Kiratpur-Kangra Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Behrampur (Kiratpur) Toll Plaza', 'Solakhian (Ropar) Toll Plaza']
   },
   'chandigarh-manali': {
-    toll: 210,
+    toll: 240,
     name: 'Kiratpur-Nerchowk-Manali Expwy (3 Plazas)',
     plazaCount: 3,
     plazas: ['Solakhian (Ropar) Toll', 'Behrampur (Kiratpur) Toll', 'Takoli (Kullu) Toll']
   },
   'manali-chandigarh': {
-    toll: 210,
+    toll: 240,
     name: 'Kiratpur-Nerchowk-Manali Expwy (3 Plazas)',
     plazaCount: 3,
     plazas: ['Takoli (Kullu) Toll', 'Behrampur (Kiratpur) Toll', 'Solakhian (Ropar) Toll']
   },
   'zirakpur-manali': {
-    toll: 210,
+    toll: 240,
     name: 'Kiratpur-Nerchowk-Manali Expwy (3 Plazas)',
     plazaCount: 3,
     plazas: ['Solakhian (Ropar) Toll', 'Behrampur (Kiratpur) Toll', 'Takoli (Kullu) Toll']
   },
   'manali-zirakpur': {
-    toll: 210,
+    toll: 240,
     name: 'Kiratpur-Nerchowk-Manali Expwy (3 Plazas)',
     plazaCount: 3,
     plazas: ['Takoli (Kullu) Toll', 'Behrampur (Kiratpur) Toll', 'Solakhian (Ropar) Toll']
   },
   'chandigarh-shimla': {
-    toll: 115,
+    toll: 130,
     name: 'Chandimandir-Solan Himalayan Expwy (2 Plazas)',
     plazaCount: 2,
     plazas: ['Chandimandir Toll Plaza', 'Sanwara (Solan) Toll Plaza']
   },
   'shimla-chandigarh': {
-    toll: 115,
+    toll: 130,
     name: 'Chandimandir-Solan Himalayan Expwy (2 Plazas)',
     plazaCount: 2,
     plazas: ['Sanwara (Solan) Toll Plaza', 'Chandimandir Toll Plaza']
   },
   'zirakpur-shimla': {
-    toll: 115,
+    toll: 130,
     name: 'Chandimandir-Solan Himalayan Expwy (2 Plazas)',
     plazaCount: 2,
     plazas: ['Chandimandir Toll Plaza', 'Sanwara (Solan) Toll Plaza']
   },
   'shimla-zirakpur': {
-    toll: 115,
+    toll: 130,
     name: 'Chandimandir-Solan Himalayan Expwy (2 Plazas)',
     plazaCount: 2,
     plazas: ['Sanwara (Solan) Toll Plaza', 'Chandimandir Toll Plaza']
   },
   'chandigarh-amritsar': {
-    toll: 265,
+    toll: 385,
     name: 'NH-5 / NH-44 Punjab FASTag (3 Plazas)',
     plazaCount: 3,
-    plazas: ['Ladowal (Ludhiana) Toll', 'Chiddan/Dhilwan Toll', 'Nijjarpura (Amritsar) Toll']
+    plazas: ['Ladowal (Ludhiana) Toll', 'Dhilwan Toll', 'Nijjarpura (Amritsar) Toll']
   },
   'amritsar-chandigarh': {
-    toll: 265,
+    toll: 385,
     name: 'NH-5 / NH-44 Punjab FASTag (3 Plazas)',
     plazaCount: 3,
-    plazas: ['Nijjarpura (Amritsar) Toll', 'Chiddan/Dhilwan Toll', 'Ladowal (Ludhiana) Toll']
+    plazas: ['Nijjarpura (Amritsar) Toll', 'Dhilwan Toll', 'Ladowal (Ludhiana) Toll']
+  },
+  'chandigarh-dehradun': {
+    toll: 175,
+    name: 'NH-7 Nahan-Paonta-Dehradun FASTag (2 Plazas)',
+    plazaCount: 2,
+    plazas: ['Barwala/Kala Amb Toll', 'Lacchiwala/Herbertpur Toll']
+  },
+  'dehradun-chandigarh': {
+    toll: 175,
+    name: 'NH-7 Dehradun-Paonta-Chandigarh FASTag (2 Plazas)',
+    plazaCount: 2,
+    plazas: ['Lacchiwala/Herbertpur Toll', 'Barwala/Kala Amb Toll']
+  },
+  'chandigarh-haridwar': {
+    toll: 195,
+    name: 'NH-344 Ambala-Yamunanagar-Haridwar (2 Plazas)',
+    plazaCount: 2,
+    plazas: ['Sarsawa/Yamunanagar Toll', 'Roorkee/Bahadrabad Toll']
+  },
+  'haridwar-chandigarh': {
+    toll: 195,
+    name: 'NH-344 Haridwar-Yamunanagar-Ambala (2 Plazas)',
+    plazaCount: 2,
+    plazas: ['Roorkee/Bahadrabad Toll', 'Sarsawa/Yamunanagar Toll']
+  },
+  'chandigarh-jaipur': {
+    toll: 740,
+    name: 'NH-152D Trans-Haryana Expwy + NH-48 (6 Plazas)',
+    plazaCount: 6,
+    plazas: ['NH-152D Trans-Haryana Expwy', 'Shahjahanpur Toll', 'Manoharpur Toll']
+  },
+  'jaipur-chandigarh': {
+    toll: 740,
+    name: 'NH-48 + NH-152D Trans-Haryana Expwy (6 Plazas)',
+    plazaCount: 6,
+    plazas: ['Manoharpur Toll', 'Shahjahanpur Toll', 'NH-152D Trans-Haryana Expwy']
+  },
+  'chandigarh-agra': {
+    toll: 895,
+    name: 'NH-44 + Yamuna Expressway FASTag (7 Plazas)',
+    plazaCount: 7,
+    plazas: ['Ghaggar Toll', 'Gharaunda Toll', 'Panipat Toll', 'Murthal Toll', 'Jewar Toll', 'Mathura Toll', 'Agra Toll']
+  },
+  'agra-chandigarh': {
+    toll: 895,
+    name: 'Yamuna Expressway + NH-44 FASTag (7 Plazas)',
+    plazaCount: 7,
+    plazas: ['Agra Toll', 'Mathura Toll', 'Jewar Toll', 'Murthal Toll', 'Panipat Toll', 'Gharaunda Toll', 'Ghaggar Toll']
   },
   // Bihar Verified NHAI Corridors
   'patna-muzaffarpur': {
-    toll: 110,
+    toll: 120,
     name: 'NH-22 Hajipur-Muzaffarpur Highway (1 Plaza)',
     plazaCount: 1,
     plazas: ['Goraul (Vaishali) Toll Plaza']
   },
   'muzaffarpur-patna': {
-    toll: 110,
+    toll: 120,
     name: 'NH-22 Hajipur-Muzaffarpur Highway (1 Plaza)',
     plazaCount: 1,
     plazas: ['Goraul (Vaishali) Toll Plaza']
   },
   'patna-darbhanga': {
-    toll: 195,
+    toll: 215,
     name: 'NH-22 + NH-27 Darbhanga Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Goraul Toll Plaza', 'Maithi (Muzaffarpur-Darbhanga) Toll Plaza']
   },
   'darbhanga-patna': {
-    toll: 195,
+    toll: 215,
     name: 'NH-22 + NH-27 Darbhanga Corridor (2 Plazas)',
     plazaCount: 2,
     plazas: ['Maithi (Muzaffarpur-Darbhanga) Toll Plaza', 'Goraul Toll Plaza']
   },
   'patna-gaya': {
-    toll: 85,
+    toll: 95,
     name: 'NH-22 Patna-Gaya Highway (1 Plaza)',
     plazaCount: 1,
     plazas: ['Kewali (Jehanabad) Toll Plaza']
   },
   'gaya-patna': {
-    toll: 85,
+    toll: 95,
     name: 'NH-22 Patna-Gaya Highway (1 Plaza)',
     plazaCount: 1,
     plazas: ['Kewali (Jehanabad) Toll Plaza']
   },
   'patna-biharsharif': {
-    toll: 120,
+    toll: 130,
     name: 'NH-30 / NH-20 Bakhtiyarpur Corridor (1 Plaza)',
     plazaCount: 1,
     plazas: ['Didarganj (Patna-Bakhtiyarpur) Toll Plaza']
   },
   'biharsharif-patna': {
-    toll: 120,
+    toll: 130,
     name: 'NH-30 / NH-20 Bakhtiyarpur Corridor (1 Plaza)',
     plazaCount: 1,
     plazas: ['Didarganj (Patna-Bakhtiyarpur) Toll Plaza']
   },
   'patna-rajgir': {
-    toll: 120,
+    toll: 130,
     name: 'NH-30 / NH-20 Rajgir Corridor (1 Plaza)',
     plazaCount: 1,
     plazas: ['Didarganj (Patna-Bakhtiyarpur) Toll Plaza']
   },
   'rajgir-patna': {
-    toll: 120,
+    toll: 130,
     name: 'NH-30 / NH-20 Rajgir Corridor (1 Plaza)',
     plazaCount: 1,
     plazas: ['Didarganj (Patna-Bakhtiyarpur) Toll Plaza']
+  },
+  'patna-varanasi': {
+    toll: 395,
+    name: 'NH-922 / NH-19 Patna-Varanasi FASTag (3 Plazas)',
+    plazaCount: 3,
+    plazas: ['Buxar/Koilwar Toll', 'Mohania Toll Plaza', 'Dafi (Varanasi) Toll Plaza']
+  },
+  'varanasi-patna': {
+    toll: 395,
+    name: 'NH-19 / NH-922 Varanasi-Patna FASTag (3 Plazas)',
+    plazaCount: 3,
+    plazas: ['Dafi (Varanasi) Toll Plaza', 'Mohania Toll Plaza', 'Buxar/Koilwar Toll']
+  },
+  'patna-ranchi': {
+    toll: 310,
+    name: 'NH-20 / NH-19 Patna-Ranchi FASTag (3 Plazas)',
+    plazaCount: 3,
+    plazas: ['Didarganj Toll', 'Koderma/Barhi Toll', 'Ormanjhi (Ranchi) Toll']
+  },
+  'ranchi-patna': {
+    toll: 310,
+    name: 'NH-19 / NH-20 Ranchi-Patna FASTag (3 Plazas)',
+    plazaCount: 3,
+    plazas: ['Ormanjhi (Ranchi) Toll', 'Koderma/Barhi Toll', 'Didarganj Toll']
   },
   // West, South & East India Expressways
   'mumbai-pune': {
@@ -636,220 +744,340 @@ const VERIFIED_EXPRESSWAY_TOLLS: Record<
     plazas: ['Khalapur Expressway Toll Plaza']
   },
   'mumbai-shirdi': {
-    toll: 295,
+    toll: 345,
     name: 'NH-160 / Samruddhi FASTag (3 Plazas)',
     plazaCount: 3,
-    plazas: ['Argoan/Padgha Toll', 'Ghoti Toll Plaza', 'Sinnar/Shirdi Toll']
+    plazas: ['Padgha Toll', 'Ghoti Toll Plaza', 'Sinnar/Shirdi Toll']
   },
   'shirdi-mumbai': {
-    toll: 295,
+    toll: 345,
     name: 'NH-160 / Samruddhi FASTag (3 Plazas)',
     plazaCount: 3,
-    plazas: ['Sinnar/Shirdi Toll', 'Ghoti Toll Plaza', 'Argoan/Padgha Toll']
+    plazas: ['Sinnar/Shirdi Toll', 'Ghoti Toll Plaza', 'Padgha Toll']
   },
   'mumbai-nashik': {
-    toll: 235,
+    toll: 255,
     name: 'Mumbai-Nashik NH-160 FASTag (2 Plazas)',
     plazaCount: 2,
     plazas: ['Padgha Toll Plaza', 'Ghoti Toll Plaza']
   },
   'nashik-mumbai': {
-    toll: 235,
+    toll: 255,
     name: 'Mumbai-Nashik NH-160 FASTag (2 Plazas)',
     plazaCount: 2,
     plazas: ['Ghoti Toll Plaza', 'Padgha Toll Plaza']
   },
+  'mumbai-ahmedabad': {
+    toll: 665,
+    name: 'NH-48 + NE-1 Ahmedabad-Vadodara Expwy (6 Plazas)',
+    plazaCount: 6,
+    plazas: ['Charoti Toll', 'Bagwada Toll', 'Boriach Toll', 'Bharuch Toll', 'Vadodara-Ahmedabad NE-1']
+  },
+  'ahmedabad-mumbai': {
+    toll: 665,
+    name: 'NE-1 Ahmedabad-Vadodara Expwy + NH-48 (6 Plazas)',
+    plazaCount: 6,
+    plazas: ['Vadodara-Ahmedabad NE-1', 'Bharuch Toll', 'Boriach Toll', 'Bagwada Toll', 'Charoti Toll']
+  },
+  'ahmedabad-vadodara': {
+    toll: 145,
+    name: 'NE-1 Ahmedabad-Vadodara Expressway (1 Plaza)',
+    plazaCount: 1,
+    plazas: ['Ahmedabad-Vadodara Expressway NE-1']
+  },
+  'vadodara-ahmedabad': {
+    toll: 145,
+    name: 'NE-1 Ahmedabad-Vadodara Expressway (1 Plaza)',
+    plazaCount: 1,
+    plazas: ['Ahmedabad-Vadodara Expressway NE-1']
+  },
+  'ahmedabad-surat': {
+    toll: 385,
+    name: 'NE-1 + NH-48 Bharuch-Surat FASTag (3 Plazas)',
+    plazaCount: 3,
+    plazas: ['NE-1 Expressway', 'Bharuch Toll', 'Kamrej (Surat) Toll']
+  },
+  'surat-ahmedabad': {
+    toll: 385,
+    name: 'NH-48 + NE-1 Surat-Ahmedabad FASTag (3 Plazas)',
+    plazaCount: 3,
+    plazas: ['Kamrej (Surat) Toll', 'Bharuch Toll', 'NE-1 Expressway']
+  },
   'mumbai-goa': {
-    toll: 520,
-    name: 'NH-66 / Expressway FASTag (5 Plazas)',
+    toll: 565,
+    name: 'Mumbai-Pune Expwy + NH-48 FASTag (5 Plazas)',
     plazaCount: 5,
     plazas: ['Khalapur Toll', 'Talegaon Toll', 'Khed Shivapur Toll', 'Anewadi Toll', 'Kini (Kolhapur) Toll']
   },
   'goa-mumbai': {
-    toll: 520,
-    name: 'NH-66 / Expressway FASTag (5 Plazas)',
+    toll: 565,
+    name: 'NH-48 + Mumbai-Pune Expwy FASTag (5 Plazas)',
     plazaCount: 5,
     plazas: ['Kini (Kolhapur) Toll', 'Anewadi Toll', 'Khed Shivapur Toll', 'Talegaon Toll', 'Khalapur Toll']
   },
   'mumbai-mahabaleshwar': {
-    toll: 410,
+    toll: 445,
     name: 'Mumbai-Pune Expwy + NH-48 (3 Plazas)',
     plazaCount: 3,
     plazas: ['Khalapur Toll', 'Talegaon Toll', 'Khed Shivapur Toll']
   },
   'mahabaleshwar-mumbai': {
-    toll: 410,
+    toll: 445,
     name: 'Mumbai-Pune Expwy + NH-48 (3 Plazas)',
     plazaCount: 3,
     plazas: ['Khed Shivapur Toll', 'Talegaon Toll', 'Khalapur Toll']
   },
   'pune-shirdi': {
-    toll: 195,
+    toll: 215,
     name: 'Pune-Sangamner Highway FASTag (2 Plazas)',
     plazaCount: 2,
     plazas: ['Chakan/Moshi Toll Plaza', 'Chalakhwadi (Alephata) Toll']
   },
   'shirdi-pune': {
-    toll: 195,
+    toll: 215,
     name: 'Pune-Sangamner Highway FASTag (2 Plazas)',
     plazaCount: 2,
     plazas: ['Chalakhwadi (Alephata) Toll', 'Chakan/Moshi Toll Plaza']
   },
   'pune-mahabaleshwar': {
-    toll: 135,
+    toll: 145,
     name: 'NH-48 Khed-Shivapur FASTag (1 Plaza)',
     plazaCount: 1,
     plazas: ['Khed Shivapur Toll Plaza']
   },
   'mahabaleshwar-pune': {
-    toll: 135,
+    toll: 145,
     name: 'NH-48 Khed-Shivapur FASTag (1 Plaza)',
     plazaCount: 1,
     plazas: ['Khed Shivapur Toll Plaza']
   },
   'bangalore-mysore': {
-    toll: 335,
+    toll: 340,
     name: 'Bangalore-Mysore Expressway (2 Plazas)',
     plazaCount: 2,
     plazas: ['Kaniminike Toll Plaza', 'Gananguru (Srirangapatna) Toll Plaza']
   },
   'mysore-bangalore': {
-    toll: 335,
+    toll: 340,
     name: 'Bangalore-Mysore Expressway (2 Plazas)',
     plazaCount: 2,
     plazas: ['Gananguru (Srirangapatna) Toll Plaza', 'Kaniminike Toll Plaza']
   },
   'bangalore-chennai': {
-    toll: 435,
+    toll: 485,
     name: 'NH-48 Krishnagiri-Vellore FASTag (5 Plazas)',
     plazaCount: 5,
     plazas: ['Attibele Toll', 'Krishnagiri Toll', 'Pallikonda Toll', 'Chennasamudram Toll', 'Sriperumbudur Toll']
   },
   'chennai-bangalore': {
-    toll: 435,
+    toll: 485,
     name: 'NH-48 Krishnagiri-Vellore FASTag (5 Plazas)',
     plazaCount: 5,
     plazas: ['Sriperumbudur Toll', 'Chennasamudram Toll', 'Pallikonda Toll', 'Krishnagiri Toll', 'Attibele Toll']
   },
+  'bangalore-hyderabad': {
+    toll: 795,
+    name: 'NH-44 Bangalore-Hyderabad FASTag (8 Plazas)',
+    plazaCount: 8,
+    plazas: ['Devanahalli Toll', 'Bagepalli Toll', 'Marur Toll', 'Kurnool Toll', 'Raikal Toll']
+  },
+  'hyderabad-bangalore': {
+    toll: 795,
+    name: 'NH-44 Hyderabad-Bangalore FASTag (8 Plazas)',
+    plazaCount: 8,
+    plazas: ['Raikal Toll', 'Kurnool Toll', 'Marur Toll', 'Bagepalli Toll', 'Devanahalli Toll']
+  },
+  'hyderabad-vijayawada': {
+    toll: 415,
+    name: 'NH-65 Hyderabad-Vijayawada FASTag (3 Plazas)',
+    plazaCount: 3,
+    plazas: ['Panthangi Toll Plaza', 'Korlapahad Toll Plaza', 'Chillakallu Toll Plaza']
+  },
+  'vijayawada-hyderabad': {
+    toll: 415,
+    name: 'NH-65 Vijayawada-Hyderabad FASTag (3 Plazas)',
+    plazaCount: 3,
+    plazas: ['Chillakallu Toll Plaza', 'Korlapahad Toll Plaza', 'Panthangi Toll Plaza']
+  },
   'bangalore-tirupati': {
-    toll: 265,
+    toll: 295,
     name: 'NH-75 Mulbagal-Chittoor FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Hoskote Toll Plaza', 'Mulbagal Toll Plaza', 'Gadanki (Tirupati) Toll']
   },
   'tirupati-bangalore': {
-    toll: 265,
+    toll: 295,
     name: 'NH-75 Mulbagal-Chittoor FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Gadanki (Tirupati) Toll', 'Mulbagal Toll Plaza', 'Hoskote Toll Plaza']
   },
   'bangalore-ooty': {
-    toll: 335,
+    toll: 340,
     name: 'Bangalore-Mysore Expwy (2 Plazas)',
     plazaCount: 2,
     plazas: ['Kaniminike Toll Plaza', 'Gananguru Toll Plaza']
   },
   'ooty-bangalore': {
-    toll: 335,
+    toll: 340,
     name: 'Bangalore-Mysore Expwy (2 Plazas)',
     plazaCount: 2,
     plazas: ['Gananguru Toll Plaza', 'Kaniminike Toll Plaza']
   },
   'bangalore-coorg': {
-    toll: 265,
+    toll: 340,
     name: 'Bangalore-Mysore Expwy FASTag (2 Plazas)',
     plazaCount: 2,
     plazas: ['Kaniminike Toll Plaza', 'Gananguru Toll Plaza']
   },
   'coorg-bangalore': {
-    toll: 265,
+    toll: 340,
     name: 'Bangalore-Mysore Expwy FASTag (2 Plazas)',
     plazaCount: 2,
     plazas: ['Gananguru Toll Plaza', 'Kaniminike Toll Plaza']
   },
   'chennai-pondicherry': {
-    toll: 145,
+    toll: 155,
     name: 'East Coast Road (ECR) Toll (2 Plazas)',
     plazaCount: 2,
     plazas: ['Akkarai ECR Toll Plaza', 'Mahabalipuram ECR Toll']
   },
   'pondicherry-chennai': {
-    toll: 145,
+    toll: 155,
     name: 'East Coast Road (ECR) Toll (2 Plazas)',
     plazaCount: 2,
     plazas: ['Mahabalipuram ECR Toll', 'Akkarai ECR Toll Plaza']
   },
   'ahmedabad-udaipur': {
-    toll: 295,
+    toll: 375,
     name: 'NH-48 Himatnagar-Shamlaji FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Kathpur (Himatnagar) Toll', 'Vantada (Modasa) Toll', 'Khandi Obri (Udaipur) Toll']
   },
   'udaipur-ahmedabad': {
-    toll: 295,
+    toll: 375,
     name: 'NH-48 Himatnagar-Shamlaji FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Khandi Obri (Udaipur) Toll', 'Vantada (Modasa) Toll', 'Kathpur (Himatnagar) Toll']
   },
   'jaipur-udaipur': {
-    toll: 415,
-    name: 'NH-48 Kishangarh-Bhilwara FASTag (4 Plazas)',
-    plazaCount: 4,
-    plazas: ['Thikariya (Jaipur) Toll', 'Kishangarh Toll', 'Lambiya (Bhilwara) Toll', 'Narayanpura (Udaipur) Toll']
+    toll: 545,
+    name: 'NH-48 Kishangarh-Bhilwara FASTag (5 Plazas)',
+    plazaCount: 5,
+    plazas: ['Thikariya (Jaipur) Toll', 'Kishangarh Toll', 'Lambiya (Bhilwara) Toll', 'Jojro Ka Khera Toll', 'Narayanpura (Udaipur) Toll']
   },
   'udaipur-jaipur': {
-    toll: 415,
-    name: 'NH-48 Kishangarh-Bhilwara FASTag (4 Plazas)',
-    plazaCount: 4,
-    plazas: ['Narayanpura (Udaipur) Toll', 'Lambiya (Bhilwara) Toll', 'Kishangarh Toll', 'Thikariya (Jaipur) Toll']
+    toll: 545,
+    name: 'NH-48 Kishangarh-Bhilwara FASTag (5 Plazas)',
+    plazaCount: 5,
+    plazas: ['Narayanpura (Udaipur) Toll', 'Jojro Ka Khera Toll', 'Lambiya (Bhilwara) Toll', 'Kishangarh Toll', 'Thikariya (Jaipur) Toll']
+  },
+  'jaipur-agra': {
+    toll: 345,
+    name: 'NH-21 Jaipur-Agra FASTag (3 Plazas)',
+    plazaCount: 3,
+    plazas: ['Rajadhok Toll Plaza', 'Sikandra/Mahwa Toll Plaza', 'Korai (Fatehpur Sikri) Toll Plaza']
+  },
+  'agra-jaipur': {
+    toll: 345,
+    name: 'NH-21 Agra-Jaipur FASTag (3 Plazas)',
+    plazaCount: 3,
+    plazas: ['Korai (Fatehpur Sikri) Toll Plaza', 'Sikandra/Mahwa Toll Plaza', 'Rajadhok Toll Plaza']
+  },
+  'jaipur-ajmer': {
+    toll: 145,
+    name: 'NH-48 Jaipur-Ajmer FASTag (2 Plazas)',
+    plazaCount: 2,
+    plazas: ['Thikariya Toll Plaza', 'Kishangarh Toll Plaza']
+  },
+  'ajmer-jaipur': {
+    toll: 145,
+    name: 'NH-48 Ajmer-Jaipur FASTag (2 Plazas)',
+    plazaCount: 2,
+    plazas: ['Kishangarh Toll Plaza', 'Thikariya Toll Plaza']
   },
   'jaipur-jodhpur': {
-    toll: 315,
+    toll: 365,
     name: 'NH-48 + Beawar-Pali FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Thikariya Toll', 'Kishangarh Toll', 'Raipur/Nimbol (Beawar) Toll']
   },
   'jodhpur-jaipur': {
-    toll: 315,
+    toll: 365,
     name: 'NH-48 + Beawar-Pali FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Raipur/Nimbol (Beawar) Toll', 'Kishangarh Toll', 'Thikariya Toll']
   },
   'lucknow-varanasi': {
-    toll: 375,
-    name: 'Purvanchal / NH-31 FASTag (3 Plazas)',
+    toll: 465,
+    name: 'Purvanchal / NH-731 FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Dakhina Shekhpur Toll', 'Asoga (Sultanpur) Toll', 'Hauz (Jaunpur) Toll']
   },
   'varanasi-lucknow': {
-    toll: 375,
-    name: 'Purvanchal / NH-31 FASTag (3 Plazas)',
+    toll: 465,
+    name: 'Purvanchal / NH-731 FASTag (3 Plazas)',
     plazaCount: 3,
     plazas: ['Hauz (Jaunpur) Toll', 'Asoga (Sultanpur) Toll', 'Dakhina Shekhpur Toll']
   },
   'lucknow-ayodhya': {
-    toll: 195,
+    toll: 215,
     name: 'NH-27 Barabanki-Ayodhya FASTag (2 Plazas)',
     plazaCount: 2,
     plazas: ['Ahmadpur (Barabanki) Toll Plaza', 'Ronahi (Ayodhya) Toll Plaza']
   },
   'ayodhya-lucknow': {
-    toll: 195,
+    toll: 215,
     name: 'NH-27 Barabanki-Ayodhya FASTag (2 Plazas)',
     plazaCount: 2,
     plazas: ['Ronahi (Ayodhya) Toll Plaza', 'Ahmadpur (Barabanki) Toll Plaza']
   },
+  'lucknow-prayagraj': {
+    toll: 285,
+    name: 'NH-30 Raebareli-Prayagraj FASTag (2 Plazas)',
+    plazaCount: 2,
+    plazas: ['Dakkhinwara (Raebareli) Toll', 'Andhiyari (Prayagraj) Toll']
+  },
+  'prayagraj-lucknow': {
+    toll: 285,
+    name: 'NH-30 Prayagraj-Raebareli FASTag (2 Plazas)',
+    plazaCount: 2,
+    plazas: ['Andhiyari (Prayagraj) Toll', 'Dakkhinwara (Raebareli) Toll']
+  },
   'varanasi-ayodhya': {
-    toll: 225,
+    toll: 255,
     name: 'NH-31 / NH-27 Ayodhya FASTag (2 Plazas)',
     plazaCount: 2,
     plazas: ['Hauz (Jaunpur) Toll Plaza', 'Tahapur/Akbarpur Toll Plaza']
   },
   'ayodhya-varanasi': {
-    toll: 225,
+    toll: 255,
     name: 'NH-31 / NH-27 Ayodhya FASTag (2 Plazas)',
     plazaCount: 2,
     plazas: ['Tahapur/Akbarpur Toll Plaza', 'Hauz (Jaunpur) Toll Plaza']
+  },
+  'kolkata-digha': {
+    toll: 165,
+    name: 'NH-16 / NH-116B FASTag (2 Plazas)',
+    plazaCount: 2,
+    plazas: ['Dhulagarh Toll Plaza', 'Debra/Nandakumar Toll Plaza']
+  },
+  'digha-kolkata': {
+    toll: 165,
+    name: 'NH-116B / NH-16 FASTag (2 Plazas)',
+    plazaCount: 2,
+    plazas: ['Debra/Nandakumar Toll Plaza', 'Dhulagarh Toll Plaza']
+  },
+  'kolkata-siliguri': {
+    toll: 780,
+    name: 'NH-12 Kolkata-Siliguri FASTag (7 Plazas)',
+    plazaCount: 7,
+    plazas: ['Palsit Toll', 'Dankuni Toll', 'Farakka Toll', 'Gazole Toll', 'Dalkhola Toll']
+  },
+  'siliguri-kolkata': {
+    toll: 780,
+    name: 'NH-12 Siliguri-Kolkata FASTag (7 Plazas)',
+    plazaCount: 7,
+    plazas: ['Dalkhola Toll', 'Gazole Toll', 'Farakka Toll', 'Dankuni Toll', 'Palsit Toll']
   }
 };
 
@@ -2687,60 +2915,60 @@ export interface NhaiTollPlazaPoint {
 }
 
 export const VERIFIED_NHAI_TOLL_PLAZAS: NhaiTollPlazaPoint[] = [
-  // NH-44 North (Delhi - Panipat - Karnal - Ambala - Ludhiana - Jalandhar - Amritsar)
+  // NH-44 North (Delhi - Panipat - Karnal - Ambala - Ludhiana - Jalandhar - Amritsar) — 2026 Rates
   { id: 'murthal_nh44', name: 'Murthal / Bhagan Toll Plaza', highway: 'NH-44', lat: 29.064, lng: 77.068, carRate: 105 },
-  { id: 'panipat_nh44', name: 'Panipat Elevated Toll Plaza', highway: 'NH-44', lat: 29.392, lng: 76.969, carRate: 40 },
-  { id: 'gharaunda_nh44', name: 'Gharaunda (Karnal) Toll Plaza', highway: 'NH-44', lat: 29.538, lng: 76.971, carRate: 145 },
-  { id: 'ghaggar_nh44', name: 'Ghaggar (Ambala) Toll Plaza', highway: 'NH-44', lat: 30.398, lng: 76.775, carRate: 95 },
-  { id: 'ladowal_nh44', name: 'Ladowal (Ludhiana) Toll Plaza', highway: 'NH-44', lat: 30.978, lng: 75.792, carRate: 150 },
-  { id: 'nijjarpura_nh44', name: 'Nijjarpura (Amritsar) Toll Plaza', highway: 'NH-44', lat: 31.592, lng: 75.012, carRate: 115 },
-  // Punjab - Himachal Gateways (NH-5, NH-205, NH-503)
-  { id: 'chandimandir_nh5', name: 'Chandimandir (Himalayan Expwy) Toll', highway: 'NH-5', lat: 30.752, lng: 76.895, carRate: 40 },
-  { id: 'sanwara_nh5', name: 'Sanwara (Solan) Toll Plaza', highway: 'NH-5', lat: 30.875, lng: 76.985, carRate: 75 },
-  { id: 'solakhian_nh205', name: 'Solakhian (Ropar) Toll Plaza', highway: 'NH-205', lat: 30.922, lng: 76.565, carRate: 65 },
-  { id: 'behrampur_nh205', name: 'Behrampur (Kiratpur) Toll Plaza', highway: 'NH-205', lat: 31.158, lng: 76.578, carRate: 70 },
-  { id: 'takoli_nh21', name: 'Takoli (Kullu-Manali) Toll Plaza', highway: 'NH-3', lat: 31.832, lng: 77.175, carRate: 75 },
-  // Yamuna Expressway & Agra - Lucknow
-  { id: 'jewar_yeida', name: 'Jewar (Yamuna Expwy) Toll Plaza', highway: 'Yamuna Expwy', lat: 28.148, lng: 77.588, carRate: 165 },
-  { id: 'mathura_yeida', name: 'Mathura (Yamuna Expwy) Toll Plaza', highway: 'Yamuna Expwy', lat: 27.585, lng: 77.742, carRate: 155 },
-  { id: 'agra_yeida', name: 'Agra (Yamuna Expwy) Toll Plaza', highway: 'Yamuna Expwy', lat: 27.232, lng: 78.082, carRate: 145 },
-  { id: 'mahuvan_nh19', name: 'Mahuvan (Mathura NH-19) Toll Plaza', highway: 'NH-19', lat: 27.412, lng: 77.721, carRate: 125 },
-  { id: 'fatehabad_ale', name: 'Agra-Lucknow Expressway Toll Plaza', highway: 'Agra-Lucknow Expwy', lat: 27.032, lng: 78.312, carRate: 315 },
-  // Delhi - Meerut - Haridwar - Dehradun & Delhi - Moradabad (NH-9)
-  { id: 'kashi_dme', name: 'Kashi (Delhi-Meerut Expwy) Toll', highway: 'NE-3', lat: 28.912, lng: 77.672, carRate: 155 },
-  { id: 'saini_nh334', name: 'Saini (Muzaffarnagar) Toll Plaza', highway: 'NH-334', lat: 29.365, lng: 77.715, carRate: 90 },
-  { id: 'bahadrabad_nh334', name: 'Bahadrabad (Haridwar) Toll Plaza', highway: 'NH-334', lat: 29.918, lng: 78.038, carRate: 65 },
-  { id: 'lacchiwala_nh7', name: 'Lacchiwala (Dehradun) Toll Plaza', highway: 'NH-7', lat: 30.215, lng: 78.132, carRate: 95 },
-  { id: 'chhijarsi_nh9', name: 'Chhijarsi (Pilkhuwa) Toll Plaza', highway: 'NH-9', lat: 28.705, lng: 77.612, carRate: 155 },
-  { id: 'brijghat_nh9', name: 'Brijghat (Garhmukteshwar) Toll Plaza', highway: 'NH-9', lat: 28.775, lng: 78.135, carRate: 105 },
-  { id: 'joya_nh9', name: 'Joya (Moradabad) Toll Plaza', highway: 'NH-9', lat: 28.838, lng: 78.512, carRate: 85 },
-  // Delhi - Jaipur - Udaipur - Ahmedabad (NH-48)
+  { id: 'panipat_nh44', name: 'Panipat Elevated Toll Plaza', highway: 'NH-44', lat: 29.392, lng: 76.969, carRate: 45 },
+  { id: 'gharaunda_nh44', name: 'Gharaunda (Karnal) Toll Plaza', highway: 'NH-44', lat: 29.538, lng: 76.971, carRate: 155 },
+  { id: 'ghaggar_nh44', name: 'Ghaggar (Ambala) Toll Plaza', highway: 'NH-44', lat: 30.398, lng: 76.775, carRate: 100 },
+  { id: 'ladowal_nh44', name: 'Ladowal (Ludhiana) Toll Plaza', highway: 'NH-44', lat: 30.978, lng: 75.792, carRate: 235 },
+  { id: 'nijjarpura_nh44', name: 'Nijjarpura (Amritsar) Toll Plaza', highway: 'NH-44', lat: 31.592, lng: 75.012, carRate: 120 },
+  // Punjab - Himachal Gateways (NH-5, NH-205, NH-503) — 2026 Rates
+  { id: 'chandimandir_nh5', name: 'Chandimandir (Himalayan Expwy) Toll', highway: 'NH-5', lat: 30.752, lng: 76.895, carRate: 45 },
+  { id: 'sanwara_nh5', name: 'Sanwara (Solan) Toll Plaza', highway: 'NH-5', lat: 30.875, lng: 76.985, carRate: 85 },
+  { id: 'solakhian_nh205', name: 'Solakhian (Ropar) Toll Plaza', highway: 'NH-205', lat: 30.922, lng: 76.565, carRate: 70 },
+  { id: 'behrampur_nh205', name: 'Behrampur (Kiratpur) Toll Plaza', highway: 'NH-205', lat: 31.158, lng: 76.578, carRate: 80 },
+  { id: 'takoli_nh21', name: 'Takoli (Kullu-Manali) Toll Plaza', highway: 'NH-3', lat: 31.832, lng: 77.175, carRate: 90 },
+  // Yamuna Expressway & Agra - Lucknow — 2026 Rates
+  { id: 'jewar_yeida', name: 'Jewar (Yamuna Expwy) Toll Plaza', highway: 'Yamuna Expwy', lat: 28.148, lng: 77.588, carRate: 170 },
+  { id: 'mathura_yeida', name: 'Mathura (Yamuna Expwy) Toll Plaza', highway: 'Yamuna Expwy', lat: 27.585, lng: 77.742, carRate: 165 },
+  { id: 'agra_yeida', name: 'Agra (Yamuna Expwy) Toll Plaza', highway: 'Yamuna Expwy', lat: 27.232, lng: 78.082, carRate: 155 },
+  { id: 'mahuvan_nh19', name: 'Mahuvan (Mathura NH-19) Toll Plaza', highway: 'NH-19', lat: 27.412, lng: 77.721, carRate: 135 },
+  { id: 'fatehabad_ale', name: 'Agra-Lucknow Expressway Toll Plaza', highway: 'Agra-Lucknow Expwy', lat: 27.032, lng: 78.312, carRate: 675 },
+  // Delhi - Meerut - Haridwar - Dehradun & Delhi - Moradabad (NH-9) — 2026 Rates
+  { id: 'kashi_dme', name: 'Kashi (Delhi-Meerut Expwy) Toll', highway: 'NE-3', lat: 28.912, lng: 77.672, carRate: 165 },
+  { id: 'saini_nh334', name: 'Saini (Muzaffarnagar) Toll Plaza', highway: 'NH-334', lat: 29.365, lng: 77.715, carRate: 95 },
+  { id: 'bahadrabad_nh334', name: 'Bahadrabad (Haridwar) Toll Plaza', highway: 'NH-334', lat: 29.918, lng: 78.038, carRate: 80 },
+  { id: 'lacchiwala_nh7', name: 'Lacchiwala (Dehradun) Toll Plaza', highway: 'NH-7', lat: 30.215, lng: 78.132, carRate: 105 },
+  { id: 'chhijarsi_nh9', name: 'Chhijarsi (Pilkhuwa) Toll Plaza', highway: 'NH-9', lat: 28.705, lng: 77.612, carRate: 170 },
+  { id: 'brijghat_nh9', name: 'Brijghat (Garhmukteshwar) Toll Plaza', highway: 'NH-9', lat: 28.775, lng: 78.135, carRate: 120 },
+  { id: 'joya_nh9', name: 'Joya (Moradabad) Toll Plaza', highway: 'NH-9', lat: 28.838, lng: 78.512, carRate: 95 },
+  // Delhi - Jaipur - Udaipur - Ahmedabad (NH-48) — 2026 Rates
   { id: 'kherki_nh48', name: 'Kherki Daula (Gurugram) Toll Plaza', highway: 'NH-48', lat: 28.395, lng: 76.982, carRate: 85 },
-  { id: 'shahjahanpur_nh48', name: 'Shahjahanpur (NH-48) Toll Plaza', highway: 'NH-48', lat: 27.985, lng: 76.432, carRate: 165 },
-  { id: 'manoharpur_nh48', name: 'Manoharpur (Jaipur) Toll Plaza', highway: 'NH-48', lat: 27.305, lng: 75.948, carRate: 85 },
-  { id: 'thikariya_nh48', name: 'Thikariya (Jaipur-Ajmer) Toll Plaza', highway: 'NH-48', lat: 26.822, lng: 75.612, carRate: 110 },
-  { id: 'kishangarh_nh48', name: 'Kishangarh (Ajmer) Toll Plaza', highway: 'NH-48', lat: 26.585, lng: 74.885, carRate: 95 },
-  // Bihar NHAI Plazas (Patna - Muzaffarpur - Darbhanga - Gaya - Bakhtiyarpur)
-  { id: 'goraul_nh22', name: 'Goraul (Hajipur-Muzaffarpur) Toll Plaza', highway: 'NH-22', lat: 25.925, lng: 85.325, carRate: 110 },
-  { id: 'maithi_nh27', name: 'Maithi (Muzaffarpur-Darbhanga) Toll', highway: 'NH-27', lat: 26.155, lng: 85.645, carRate: 85 },
-  { id: 'didarganj_nh30', name: 'Didarganj (Patna-Bakhtiyarpur) Toll', highway: 'NH-30', lat: 25.568, lng: 85.248, carRate: 120 },
-  { id: 'kewali_nh22', name: 'Kewali (Patna-Gaya) Toll Plaza', highway: 'NH-22', lat: 25.185, lng: 85.005, carRate: 85 },
-  // UP East (Lucknow - Ayodhya - Varanasi)
-  { id: 'ahmadpur_nh27', name: 'Ahmadpur (Barabanki) Toll Plaza', highway: 'NH-27', lat: 26.865, lng: 81.465, carRate: 105 },
-  { id: 'ronahi_nh27', name: 'Ronahi (Ayodhya) Toll Plaza', highway: 'NH-27', lat: 26.765, lng: 81.985, carRate: 90 },
-  { id: 'hauz_nh31', name: 'Hauz (Jaunpur-Varanasi) Toll Plaza', highway: 'NH-31', lat: 25.675, lng: 82.735, carRate: 115 },
-  // Maharashtra (Mumbai - Pune - Nashik - Satara)
+  { id: 'shahjahanpur_nh48', name: 'Shahjahanpur (NH-48) Toll Plaza', highway: 'NH-48', lat: 27.985, lng: 76.432, carRate: 175 },
+  { id: 'manoharpur_nh48', name: 'Manoharpur (Jaipur) Toll Plaza', highway: 'NH-48', lat: 27.305, lng: 75.948, carRate: 90 },
+  { id: 'thikariya_nh48', name: 'Thikariya (Jaipur-Ajmer) Toll Plaza', highway: 'NH-48', lat: 26.822, lng: 75.612, carRate: 120 },
+  { id: 'kishangarh_nh48', name: 'Kishangarh (Ajmer) Toll Plaza', highway: 'NH-48', lat: 26.585, lng: 74.885, carRate: 105 },
+  // Bihar NHAI Plazas — 2026 Rates
+  { id: 'goraul_nh22', name: 'Goraul (Hajipur-Muzaffarpur) Toll Plaza', highway: 'NH-22', lat: 25.925, lng: 85.325, carRate: 120 },
+  { id: 'maithi_nh27', name: 'Maithi (Muzaffarpur-Darbhanga) Toll', highway: 'NH-27', lat: 26.155, lng: 85.645, carRate: 95 },
+  { id: 'didarganj_nh30', name: 'Didarganj (Patna-Bakhtiyarpur) Toll', highway: 'NH-30', lat: 25.568, lng: 85.248, carRate: 130 },
+  { id: 'kewali_nh22', name: 'Kewali (Patna-Gaya) Toll Plaza', highway: 'NH-22', lat: 25.185, lng: 85.005, carRate: 95 },
+  // UP East (Lucknow - Ayodhya - Varanasi) — 2026 Rates
+  { id: 'ahmadpur_nh27', name: 'Ahmadpur (Barabanki) Toll Plaza', highway: 'NH-27', lat: 26.865, lng: 81.465, carRate: 115 },
+  { id: 'ronahi_nh27', name: 'Ronahi (Ayodhya) Toll Plaza', highway: 'NH-27', lat: 26.765, lng: 81.985, carRate: 100 },
+  { id: 'hauz_nh31', name: 'Hauz (Jaunpur-Varanasi) Toll Plaza', highway: 'NH-31', lat: 25.675, lng: 82.735, carRate: 130 },
+  // Maharashtra (Mumbai - Pune - Nashik - Satara) — 2026 Rates
   { id: 'khalapur_mpew', name: 'Khalapur (Mumbai-Pune Expwy) Toll', highway: 'MPEW', lat: 18.815, lng: 73.295, carRate: 240 },
   { id: 'talegaon_mpew', name: 'Talegaon (Mumbai-Pune Expwy) Toll', highway: 'MPEW', lat: 18.715, lng: 73.685, carRate: 80 },
-  { id: 'khedshivapur_nh48', name: 'Khed Shivapur (Pune-Satara) Toll', highway: 'NH-48', lat: 18.338, lng: 73.848, carRate: 135 },
-  { id: 'padgha_nh160', name: 'Padgha (Mumbai-Nashik) Toll Plaza', highway: 'NH-160', lat: 19.355, lng: 73.175, carRate: 120 },
-  { id: 'ghoti_nh160', name: 'Ghoti (Igatpuri-Nashik) Toll Plaza', highway: 'NH-160', lat: 19.725, lng: 73.625, carRate: 115 },
-  // South India (Bangalore - Mysore - Chennai - Tirupati)
-  { id: 'kaniminike_nh275', name: 'Kaniminike (Bangalore-Mysore Expwy) Toll', highway: 'NH-275', lat: 12.878, lng: 77.445, carRate: 170 },
+  { id: 'khedshivapur_nh48', name: 'Khed Shivapur (Pune-Satara) Toll', highway: 'NH-48', lat: 18.338, lng: 73.848, carRate: 145 },
+  { id: 'padgha_nh160', name: 'Padgha (Mumbai-Nashik) Toll Plaza', highway: 'NH-160', lat: 19.355, lng: 73.175, carRate: 130 },
+  { id: 'ghoti_nh160', name: 'Ghoti (Igatpuri-Nashik) Toll Plaza', highway: 'NH-160', lat: 19.725, lng: 73.625, carRate: 125 },
+  // South India (Bangalore - Mysore - Chennai - Tirupati) — 2026 Rates
+  { id: 'kaniminike_nh275', name: 'Kaniminike (Bangalore-Mysore Expwy) Toll', highway: 'NH-275', lat: 12.878, lng: 77.445, carRate: 175 },
   { id: 'gananguru_nh275', name: 'Gananguru (Srirangapatna) Toll Plaza', highway: 'NH-275', lat: 12.448, lng: 76.725, carRate: 165 },
-  { id: 'attibele_nh48', name: 'Attibele (Bangalore-Hosur) Toll Plaza', highway: 'NH-48', lat: 12.778, lng: 77.772, carRate: 35 },
-  { id: 'krishnagiri_nh48', name: 'Krishnagiri (NH-48) Toll Plaza', highway: 'NH-48', lat: 12.532, lng: 78.215, carRate: 95 },
-  { id: 'pallikonda_nh48', name: 'Pallikonda (Vellore) Toll Plaza', highway: 'NH-48', lat: 12.905, lng: 78.945, carRate: 105 }
+  { id: 'attibele_nh48', name: 'Attibele (Bangalore-Hosur) Toll Plaza', highway: 'NH-48', lat: 12.778, lng: 77.772, carRate: 40 },
+  { id: 'krishnagiri_nh48', name: 'Krishnagiri (NH-48) Toll Plaza', highway: 'NH-48', lat: 12.532, lng: 78.215, carRate: 105 },
+  { id: 'pallikonda_nh48', name: 'Pallikonda (Vellore) Toll Plaza', highway: 'NH-48', lat: 12.905, lng: 78.945, carRate: 115 }
 ];
 
 function haversineDistanceKmPoints(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -2829,9 +3057,9 @@ export function lookupRouteExpresswayToll(
 } {
   const nFrom = normalizeRouteToken(pickupCity);
   const nTo = normalizeRouteToken(dropCity);
-  const vehicleTollMultiplier = cabId === 'tempo' ? 1.45 : 1.0;
+  const vehicleTollMultiplier = cabId === 'tempo' ? 1.65 : 1.0;
 
-  // 1. Same-city or verified toll-free corridor (e.g., Patna to Hajipur via Gandhi Setu / JP Setu, NCR hops, Tricity hops, Hill-to-Hill)
+  // 1. Same-city or verified toll-free corridor
   if (nFrom && nTo) {
     if (nFrom === nTo) {
       return {
@@ -2855,7 +3083,7 @@ export function lookupRouteExpresswayToll(
     }
   }
 
-  // 2. Check Verified Expressway / National Highway Corridor Table with exact counted plazas
+  // 2. Check Verified 2026 Expressway / National Highway Corridor Table with exact counted plazas
   if (nFrom && nTo) {
     for (const [pairKey, info] of Object.entries(VERIFIED_EXPRESSWAY_TOLLS)) {
       const [c1, c2] = pairKey.split('-');
@@ -2870,8 +3098,8 @@ export function lookupRouteExpresswayToll(
     }
   }
 
-  // 3. Zero Toll on Short Inter-City Routes (<= 65 KM) without a dedicated tolled expressway
-  if (distanceKm <= 65) {
+  // 3. Zero Toll on Short Inter-City Routes (<= 60 KM) without a dedicated tolled expressway
+  if (distanceKm <= 60) {
     return {
       baseTollOneWay: 0,
       expresswayName: 'Short Inter-City Route (0 Toll Plazas · ₹0 Toll)',
@@ -2880,7 +3108,7 @@ export function lookupRouteExpresswayToll(
     };
   }
 
-  // 4. Mountain Hill-to-Hill Routes (e.g., inside Himachal, Uttarakhand, Kashmir, Sikkim): Mountain roads have 0 NHAI toll plazas
+  // 4. Mountain Hill-to-Hill Routes: Mountain roads have 0 NHAI toll plazas
   const pickupIsHill = isLocationInHillArea(pickupCity);
   const dropIsHill = isLocationInHillArea(dropCity);
   if (pickupIsHill && dropIsHill) {
@@ -2892,9 +3120,9 @@ export function lookupRouteExpresswayToll(
     };
   }
 
-  // 5. Real Polyline Spatial Check against NHAI Toll Plaza Coordinates
+  // 5. Real Polyline Spatial Check against 2026 NHAI Toll Plaza Coordinates (tight 7 KM corridor)
   if (Array.isArray(routeGeometry) && routeGeometry.length >= 2) {
-    const polyToll = countTollPlazasAlongPolyline(routeGeometry, 11);
+    const polyToll = countTollPlazasAlongPolyline(routeGeometry, 7);
     if (polyToll.plazaCount > 0) {
       return {
         baseTollOneWay: Math.round(polyToll.totalCarToll * vehicleTollMultiplier),
@@ -2905,11 +3133,10 @@ export function lookupRouteExpresswayToll(
     }
   }
 
-  // 6. Realistic Discrete Toll Plaza Counting (No blind per-KM buffer inflation!)
-  // If one end is in the hills (e.g., Plains to Hill Station), only the foothills/plains approach leg has NHAI plazas
+  // 6. Realistic 2026 Discrete Toll Plaza Counting
   if (pickupIsHill || dropIsHill) {
-    const plainsSegmentKm = Math.max(0, Math.round(distanceKm * 0.42));
-    const hillApproachPlazas = plainsSegmentKm < 60 ? 0 : Math.min(3, Math.floor(plainsSegmentKm / 65));
+    const plainsSegmentKm = Math.max(0, Math.round(distanceKm * 0.45));
+    const hillApproachPlazas = plainsSegmentKm < 55 ? 0 : Math.min(4, Math.floor(plainsSegmentKm / 65));
     if (hillApproachPlazas === 0) {
       return {
         baseTollOneWay: 0,
@@ -2918,7 +3145,7 @@ export function lookupRouteExpresswayToll(
         tollPlazas: []
       };
     }
-    const perPlazaRate = Math.round(70 * vehicleTollMultiplier);
+    const perPlazaRate = Math.round(85 * vehicleTollMultiplier);
     const plazaLabels = Array.from({ length: hillApproachPlazas }, (_, i) => `NHAI Foothill Plaza #${i + 1}`);
     return {
       baseTollOneWay: hillApproachPlazas * perPlazaRate,
@@ -2928,8 +3155,8 @@ export function lookupRouteExpresswayToll(
     };
   }
 
-  // Standard National Highway discrete plaza spacing (~1 NHAI plaza every 80 KM after initial 30 KM urban exit)
-  const countedPlazas = distanceKm < 75 ? 0 : Math.max(1, Math.floor((distanceKm - 20) / 80));
+  // Standard 2026 National Highway discrete plaza spacing (~1 NHAI plaza every 65 KM after initial 25 KM urban exit, avg ₹105/plaza)
+  const countedPlazas = distanceKm < 65 ? 0 : Math.max(1, Math.floor((distanceKm - 20) / 65));
   if (countedPlazas === 0) {
     return {
       baseTollOneWay: 0,
@@ -2939,7 +3166,7 @@ export function lookupRouteExpresswayToll(
     };
   }
 
-  const avgPlazaRate = Math.round(75 * vehicleTollMultiplier);
+  const avgPlazaRate = Math.round(105 * vehicleTollMultiplier);
   const plazaNames = Array.from({ length: countedPlazas }, (_, i) => `NHAI Highway Plaza #${i + 1}`);
   return {
     baseTollOneWay: countedPlazas * avgPlazaRate,
@@ -3065,7 +3292,7 @@ export function computeTripFare(params: {
   includeTolls?: boolean;
   estimatedTollInr?: number;
   estimatedCashTollInr?: number;
-  tollSource?: 'tollguru' | 'local_default' | 'unavailable' | 'fallback';
+  tollSource?: 'tollguru' | 'google_routes' | 'local_default' | 'unavailable' | 'fallback';
   addonCarrier?: boolean;
   addonPet?: boolean;
   addonAssuredModel?: boolean;
@@ -3396,15 +3623,15 @@ export function computeTripFare(params: {
     tripType === 'roundtrip'
       ? Math.max(distanceKm * 2, billedDistanceKm)
       : Math.max(distanceKm, billedDistanceKm);
-  const vehicleTollCapMultiplier = cabId === 'tempo' ? 1.45 : 1.0;
+  const vehicleTollCapMultiplier = cabId === 'tempo' ? 1.65 : 1.0;
   const maxSaneFastagTollInr = Math.max(
     300,
-    Math.round(effectiveTollDistanceKm * 2.6 * vehicleTollCapMultiplier)
+    Math.round(effectiveTollDistanceKm * 2.95 * vehicleTollCapMultiplier)
   );
 
   let resolvedEstimatedTollInr = 0;
   let resolvedCashTollInr = 0;
-  let resolvedTollSource: 'tollguru' | 'local_default' | 'unavailable' | 'fallback' =
+  let resolvedTollSource: 'tollguru' | 'google_routes' | 'local_default' | 'unavailable' | 'fallback' =
     tripType === 'local' ? 'local_default' : tollSource || 'fallback';
 
   if (tripType === 'local') {
@@ -3414,22 +3641,39 @@ export function computeTripFare(params: {
   } else if (tollSource === 'tollguru') {
     resolvedEstimatedTollInr = rawExternalTollInr;
     resolvedCashTollInr = rawExternalCashTollInr > 0 ? rawExternalCashTollInr : rawExternalTollInr;
+  } else if (tollSource === 'google_routes' && rawExternalTollInr > 0) {
+    resolvedEstimatedTollInr =
+      rawExternalTollInr <= maxSaneFastagTollInr
+        ? rawExternalTollInr
+        : fallbackRouteTollInr > 0
+        ? fallbackRouteTollInr
+        : Math.round(effectiveTollDistanceKm * 1.55 * vehicleTollCapMultiplier);
+    resolvedCashTollInr = rawExternalCashTollInr > 0 ? rawExternalCashTollInr : resolvedEstimatedTollInr;
+    resolvedTollSource = rawExternalTollInr <= maxSaneFastagTollInr ? 'google_routes' : 'fallback';
   } else if (tollSource === 'unavailable') {
-    // Seamless fallback to verified NHAI FASTag corridor & polyline plaza engine when TollGuru quota is exhausted
-    resolvedEstimatedTollInr = fallbackRouteTollInr;
-    resolvedCashTollInr = fallbackRouteTollInr;
-    resolvedTollSource = 'fallback';
+    // Prefer live Google Routes toll if available & sane; otherwise seamless 2026 NHAI corridor & polyline plaza engine
+    if (rawExternalTollInr > 0 && rawExternalTollInr <= maxSaneFastagTollInr) {
+      resolvedEstimatedTollInr = rawExternalTollInr;
+      resolvedCashTollInr = rawExternalCashTollInr > 0 ? rawExternalCashTollInr : rawExternalTollInr;
+      resolvedTollSource = 'google_routes';
+    } else {
+      resolvedEstimatedTollInr = fallbackRouteTollInr;
+      resolvedCashTollInr = fallbackRouteTollInr;
+      resolvedTollSource = 'fallback';
+    }
   } else if (rawExternalTollInr > 0) {
     resolvedEstimatedTollInr =
       rawExternalTollInr <= maxSaneFastagTollInr
         ? rawExternalTollInr
         : fallbackRouteTollInr > 0
         ? fallbackRouteTollInr
-        : Math.round(effectiveTollDistanceKm * 1.5 * vehicleTollCapMultiplier);
+        : Math.round(effectiveTollDistanceKm * 1.55 * vehicleTollCapMultiplier);
     resolvedCashTollInr = rawExternalCashTollInr > 0 ? rawExternalCashTollInr : resolvedEstimatedTollInr;
+    resolvedTollSource = rawExternalTollInr <= maxSaneFastagTollInr ? 'google_routes' : 'fallback';
   } else {
     resolvedEstimatedTollInr = fallbackRouteTollInr;
     resolvedCashTollInr = fallbackRouteTollInr;
+    resolvedTollSource = 'fallback';
   }
 
   const isTollIncludedByCustomer = Boolean(includeTolls) && tripType !== 'local';
