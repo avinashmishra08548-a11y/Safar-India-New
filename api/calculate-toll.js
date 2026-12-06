@@ -248,16 +248,29 @@ function parseTollGuruResponse(jsonData) {
     routeSummary?.hasTolls === false ||
     summaryObj?.hasTolls === false;
 
+  // Filter out non-highway municipal / MCD / state / border / green / entry taxes so manual State Tax is never double-counted
+  const NON_HIGHWAY_TAX_PATTERN =
+    /\b(mcd|municipal|green\s*tax|border\s*tax|state\s*tax|entry\s*tax|city\s*entry|environment\s*comp|ecc|delhi\s*entry|noida\s*entry|state\s*border)\b/i;
+
   const rawTolls = Array.isArray(routeObj.tolls) ? routeObj.tolls : [];
+  let excludedNonHighwayTag = 0;
+  let excludedNonHighwayCash = 0;
+
   const tolls = rawTolls
     .slice(0, 40)
     .map((t) => {
       const name = String(t?.name || t?.start?.name || t?.road || 'Toll Plaza').trim();
+      const roadLabel = String(t?.road || '').trim();
       const tTag = parseNumericCost(t?.tagCost ?? t?.tagPriCost ?? t?.cashCost) ?? 0;
       const tCash = parseNumericCost(t?.cashCost ?? t?.tagCost) ?? tTag;
+      if (NON_HIGHWAY_TAX_PATTERN.test(`${name} ${roadLabel}`)) {
+        excludedNonHighwayTag += tTag;
+        excludedNonHighwayCash += tCash;
+        return null;
+      }
       return { name, tagCost: tTag, cashCost: tCash };
     })
-    .filter((t) => t.name.length > 0);
+    .filter((t) => Boolean(t && t.name.length > 0));
 
   const costs = routeObj.costs && typeof routeObj.costs === 'object' ? routeObj.costs : {};
 
@@ -276,18 +289,22 @@ function parseTollGuruResponse(jsonData) {
   const summedPlazaTag = tolls.reduce((acc, item) => acc + item.tagCost, 0);
   const summedPlazaCash = tolls.reduce((acc, item) => acc + item.cashCost, 0);
 
-  const tagCost =
+  const rawTagCost =
     tagCandidate !== null
-      ? tagCandidate
+      ? Math.max(0, tagCandidate - excludedNonHighwayTag)
       : summedPlazaTag > 0
       ? summedPlazaTag
       : 0;
-  const cashCost =
+  const tagCost =
+    summedPlazaTag > 0 && rawTagCost > summedPlazaTag ? summedPlazaTag : rawTagCost;
+
+  const rawCashCost =
     cashCandidate !== null
-      ? cashCandidate
+      ? Math.max(0, cashCandidate - excludedNonHighwayCash)
       : summedPlazaCash > 0
       ? summedPlazaCash
       : tagCost;
+  const cashCost = Math.max(tagCost, rawCashCost);
 
   if (explicitNoTolls && tagCost === 0 && cashCost === 0) {
     return {
@@ -591,6 +608,7 @@ async function computeSingleLegGoogleRoutes({
     travelMode: 'DRIVE',
     routingPreference: 'TRAFFIC_AWARE',
     extraComputations: ['TOLLS'],
+    computeAlternativeRoutes: true,
     routeModifiers: {
       vehicleInfo: { emissionType: 'GASOLINE' },
       ...(includeFastag ? { tollPasses: ['IN_FASTAG'] } : {})
@@ -600,7 +618,7 @@ async function computeSingleLegGoogleRoutes({
   const headers = {
     'X-Goog-Api-Key': googleMapsApiKey,
     'X-Goog-FieldMask':
-      'routes.distanceMeters,routes.travelAdvisory.tollInfo,routes.travelAdvisory.tollInfo.estimatedPrice,routes.legs.travelAdvisory.tollInfo,routes.legs.travelAdvisory.tollInfo.estimatedPrice'
+      'routes.duration,routes.distanceMeters,routes.travelAdvisory.tollInfo,routes.travelAdvisory.tollInfo.estimatedPrice,routes.legs.travelAdvisory.tollInfo,routes.legs.travelAdvisory.tollInfo.estimatedPrice'
   };
 
   let res = await fetchJsonWithTimeout(
@@ -621,7 +639,36 @@ async function computeSingleLegGoogleRoutes({
     return { success: false, status: res.status };
   }
 
-  const parsed = extractSaneGoogleRouteToll(res.data.routes[0]);
+  // Pick Smart Best-Value highway route (lowest toll within +35 mins & +12% distance of fastest)
+  const parseDurSec = (d) => {
+    const m = typeof d === 'string' ? d.match(/^(\d+(?:\.\d+)?)s$/) : null;
+    return m ? Number(m[1]) : 0;
+  };
+  const fastestRoute = res.data.routes[0];
+  const fastestParsed = extractSaneGoogleRouteToll(fastestRoute);
+  const fastestDurSec = parseDurSec(fastestRoute?.duration);
+  let chosen = fastestParsed;
+
+  if (fastestParsed && res.data.routes.length > 1) {
+    for (let i = 1; i < res.data.routes.length; i++) {
+      const candRoute = res.data.routes[i];
+      const candParsed = extractSaneGoogleRouteToll(candRoute);
+      if (!candParsed || candParsed.tagCost <= 0) continue;
+      const candDurSec = parseDurSec(candRoute?.duration);
+      const withinTime = fastestDurSec <= 0 || candDurSec <= fastestDurSec + 35 * 60;
+      const withinDist = candParsed.distanceKm <= Math.round(fastestParsed.distanceKm * 1.12);
+      if (
+        withinTime &&
+        withinDist &&
+        fastestParsed.tagCost - candParsed.tagCost >= 50 &&
+        candParsed.tagCost < chosen.tagCost
+      ) {
+        chosen = candParsed;
+      }
+    }
+  }
+
+  const parsed = chosen;
   if (!parsed) {
     return { success: false, status: 200 };
   }
@@ -809,11 +856,24 @@ export default async function handler(req, res) {
     process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY
   );
 
+  const googleEstimatedTollRaw = Number(body.googleEstimatedTollInr || 0);
+  const googleEstimatedTollInr =
+    Number.isFinite(googleEstimatedTollRaw) && googleEstimatedTollRaw > 0 && googleEstimatedTollRaw <= 8500
+      ? Math.round(googleEstimatedTollRaw)
+      : 0;
+
+  // Fingerprint polyline so alternative routes between the same cities never collide in cache
+  const polySig = polyline
+    ? `${polyline.length}:${polyline.slice(0, 12)}:${polyline.slice(Math.floor(polyline.length / 2), Math.floor(polyline.length / 2) + 12)}:${polyline.slice(-12)}`
+    : '';
+
   const cacheKey = JSON.stringify({
-    v: 3,
+    v: 4,
     tripType,
     vehicleType,
     isWithin24Hours,
+    polySig,
+    gToll: googleEstimatedTollInr,
     route:
       pickupCoords && dropCoords
         ? `${pickupCoords.lat.toFixed(2)},${pickupCoords.lng.toFixed(2)}->${dropCoords.lat.toFixed(2)},${dropCoords.lng.toFixed(2)}`
@@ -823,6 +883,29 @@ export default async function handler(req, res) {
   const cached = getCachedValue(cacheKey);
   if (cached) {
     return res.status(200).json({ ...cached, cached: true });
+  }
+
+  // AUTHORITATIVE GOOGLE MAPS PARITY:
+  // When Google Maps Routes API v2 already returned a verified live IN_FASTAG toll for the exact selected route,
+  // return it directly so customer fare matches Google Maps rupee-for-rupee without state/municipal fee inflation.
+  if (googleEstimatedTollInr > 0) {
+    const payload = finalizeTripTollResult({
+      outbound: {
+        endpointUsed: 'google_routes_v2',
+        hasTolls: true,
+        tagCost: googleEstimatedTollInr,
+        cashCost: googleEstimatedTollInr,
+        currency: 'INR',
+        tolls: []
+      },
+      source: 'google_routes',
+      tripType,
+      vehicleType,
+      isWithin24Hours,
+      tollGuruQuotaFallback: false
+    });
+    setCachedValue(cacheKey, payload);
+    return res.status(200).json(payload);
   }
 
   let tollGuruQuotaHit = false;

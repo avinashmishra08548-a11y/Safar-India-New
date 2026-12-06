@@ -859,7 +859,7 @@ export default async function handler(req, res) {
             'X-Goog-Api-Key': googleMapsApiKey,
             'X-Goog-Maps-Solution-ID': GMP_ATTRIBUTION_ID,
             'X-Goog-FieldMask':
-              'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.travelAdvisory.tollInfo,routes.travelAdvisory.tollInfo.estimatedPrice,routes.legs.distanceMeters,routes.legs.duration,routes.legs.travelAdvisory.tollInfo,routes.legs.travelAdvisory.tollInfo.estimatedPrice,routes.routeLabels'
+              'routes.description,routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.travelAdvisory.tollInfo,routes.travelAdvisory.tollInfo.estimatedPrice,routes.legs.distanceMeters,routes.legs.duration,routes.legs.travelAdvisory.tollInfo,routes.legs.travelAdvisory.tollInfo.estimatedPrice,routes.routeLabels'
           };
 
           let gRes = await fetch(GOOGLE_ROUTES_API_URL, {
@@ -882,7 +882,7 @@ export default async function handler(req, res) {
             const gRoutes = Array.isArray(gData?.routes) ? gData.routes : [];
             if (gRoutes.length > 0) {
               recordProviderLatency('google_maps', Date.now() - tg0, true);
-              const parsedGRoutes = gRoutes
+              const rawParsedGRoutes = gRoutes
                 .map((r, idx) => {
                   const distMeters = Number(r?.distanceMeters || 0);
                   if (!Number.isFinite(distMeters) || distMeters <= 0) return null;
@@ -891,19 +891,23 @@ export default async function handler(req, res) {
                   const encodedPolyline = String(r?.polyline?.encodedPolyline || '');
                   const decoded = decodeEncodedPolyline(encodedPolyline);
                   const labels = Array.isArray(r.routeLabels) ? r.routeLabels : [];
+                  const routeDesc = String(r?.description || '').trim();
                   const estimatedTollInr = extractGoogleEstimatedTollInr(r);
                   return {
                     routeId: `google_route_${idx + 1}`,
                     provider: 'google_maps',
                     isAlternative: idx > 0,
+                    routeDesc,
                     summary:
-                      idx === 0 && benchmarkMatch
+                      routeDesc
+                        ? `via ${routeDesc}`
+                        : idx === 0 && benchmarkMatch
                         ? benchmarkMatch.highway
                         : labels.includes('SHORTER_DISTANCE')
-                        ? 'Google Maps Shortest Commercial Route'
+                        ? 'Shortest Highway Route'
                         : idx === 0
-                        ? 'Google Maps Traffic-Aware Route'
-                        : `Google Maps Alternative Route #${idx + 1}`,
+                        ? 'Fastest Highway Route'
+                        : `Alternative Highway #${idx + 1}`,
                     distanceKm,
                     durationMinutes,
                     durationText: formatDurationMinutes(durationMinutes),
@@ -922,6 +926,60 @@ export default async function handler(req, res) {
                   };
                 })
                 .filter(Boolean);
+
+              // Professional Smart Best-Value Route Ranking:
+              // If an alternative highway is within +35 mins & +12% distance of the fastest route
+              // AND saves at least ₹50 in FASTag toll (e.g., Google Maps Eco/Lowest-Toll highway),
+              // promote it to default primary while keeping the fastest route selectable right beside it.
+              let parsedGRoutes = rawParsedGRoutes;
+              if (rawParsedGRoutes.length > 1) {
+                const fastest = rawParsedGRoutes[0];
+                const fastestToll = Number(fastest.estimatedTollInr || 0);
+                let bestIdx = 0;
+                let bestToll = fastestToll > 0 ? fastestToll : Infinity;
+
+                for (let i = 1; i < rawParsedGRoutes.length; i++) {
+                  const cand = rawParsedGRoutes[i];
+                  const candToll = Number(cand.estimatedTollInr || 0);
+                  const withinTime = cand.durationMinutes <= fastest.durationMinutes + 35;
+                  const withinDist = cand.distanceKm <= Math.round(fastest.distanceKm * 1.12);
+                  if (
+                    fastestToll > 0 &&
+                    candToll > 0 &&
+                    withinTime &&
+                    withinDist &&
+                    fastestToll - candToll >= 50 &&
+                    candToll < bestToll
+                  ) {
+                    bestToll = candToll;
+                    bestIdx = i;
+                  }
+                }
+
+                if (bestIdx > 0) {
+                  const promoted = rawParsedGRoutes[bestIdx];
+                  const others = rawParsedGRoutes.filter((_, idx) => idx !== bestIdx);
+                  parsedGRoutes = [
+                    {
+                      ...promoted,
+                      isAlternative: false,
+                      summary: promoted.routeDesc
+                        ? `Lowest Toll · via ${promoted.routeDesc}`
+                        : 'Lowest Toll Highway Route'
+                    },
+                    ...others.map((r, oIdx) => ({
+                      ...r,
+                      isAlternative: true,
+                      summary:
+                        oIdx === 0
+                          ? r.routeDesc
+                            ? `Fastest · via ${r.routeDesc}`
+                            : 'Fastest Highway Route'
+                          : r.summary
+                    }))
+                  ];
+                }
+              }
 
               if (parsedGRoutes.length > 0) {
                 const primary = parsedGRoutes[0];

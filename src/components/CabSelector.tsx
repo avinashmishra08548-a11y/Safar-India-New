@@ -12,7 +12,11 @@ import {
   Loader2
 } from 'lucide-react';
 import { buildDynamicFleetList } from '../data/cabsFleet';
-import { getAdminPricingConfigSync, submitManualQuoteRequest } from '../utils/googleMapsService';
+import {
+  getAdminPricingConfigSync,
+  RouteAlternative,
+  submitManualQuoteRequest
+} from '../utils/googleMapsService';
 import {
   getVehicleTollFromEstimate,
   TollGuruEstimateResult
@@ -63,6 +67,9 @@ interface CabSelectorProps {
   currentUser?: CustomerUser | null;
   welcomeMessage?: string;
   routeGeometry?: Array<[number, number]>;
+  routeAlternatives?: RouteAlternative[];
+  selectedRouteId?: string;
+  onSelectAlternativeRoute?: (alt: RouteAlternative) => void;
   onSelectCab: (cab: CabVehicle, fare: FareBreakdown) => void;
 }
 
@@ -103,6 +110,9 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
   currentUser,
   welcomeMessage,
   routeGeometry,
+  routeAlternatives = [],
+  selectedRouteId,
+  onSelectAlternativeRoute,
   onSelectCab
 }) => {
   const todayStr = new Date().toISOString().split('T')[0];
@@ -436,6 +446,52 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
             </div>
           )}
 
+          {tripType !== 'local' && routeAlternatives.length > 1 && onSelectAlternativeRoute && (
+            <div className="rounded-2xl bg-white border border-slate-200/90 p-2.5 shadow-2xs space-y-2">
+              <div className="text-[11px] font-extrabold text-slate-800 px-1 flex items-center justify-between gap-2">
+                <span>Choose Highway Route (Google Maps Live)</span>
+                <span className="text-[10px] font-semibold text-emerald-700">Lowest toll selected</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {routeAlternatives.slice(0, 3).map((alt, idx) => {
+                  const isActiveRoute = selectedRouteId
+                    ? selectedRouteId === alt.routeId
+                    : idx === 0;
+                  const altToll = Math.max(0, Math.round(Number(alt.estimatedTollInr || 0)));
+                  return (
+                    <button
+                      key={alt.routeId}
+                      type="button"
+                      onClick={() => onSelectAlternativeRoute(alt)}
+                      className={`px-3 py-2 rounded-xl border text-left transition cursor-pointer ${
+                        isActiveRoute
+                          ? 'bg-sky-50 border-sky-400 text-sky-950 shadow-2xs'
+                          : 'bg-slate-50/80 border-slate-200 text-slate-700 hover:border-sky-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
+                        <span className="truncate">{alt.summary}</span>
+                        {altToll > 0 && (
+                          <span
+                            className={`font-mono text-[11px] shrink-0 ${
+                              isActiveRoute ? 'text-emerald-700' : 'text-slate-700'
+                            }`}
+                          >
+                            ₹{altToll.toLocaleString('en-IN')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                        {alt.distanceKm} km · {alt.durationText}
+                        {altToll > 0 ? ' · FASTag' : ''}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {tripType !== 'local' && (
             <button
               type="button"
@@ -484,30 +540,22 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                   </div>
                   <div className="text-[10px] font-semibold text-slate-600">
                     {isCalculatingToll
-                      ? 'Fetching live FASTag & Cash toll rates for this route...'
+                      ? 'Fetching live FASTag toll rates for this route...'
                       : includeTolls
                       ? `${
-                          sampleFare.tollSource === 'tollguru'
-                            ? 'Live TollGuru FASTag toll added to total fare'
-                            : sampleFare.tollSource === 'google_routes'
+                          sampleFare.tollSource === 'google_routes'
                             ? 'Live Google Maps FASTag toll added to total fare'
-                            : '2026 NHAI FASTag toll added to total fare'
-                        }${
-                          displayRouteCashTollInr > 0 && displayRouteCashTollInr !== displayRouteTollInr
-                            ? ` (Cash rate: ₹${displayRouteCashTollInr.toLocaleString('en-IN')})`
-                            : ''
+                            : sampleFare.tollSource === 'tollguru'
+                            ? 'Live FASTag toll added to total fare'
+                            : 'Verified NHAI FASTag toll added to total fare'
                         } · Parking extra`
                       : `Toggle ON to include ${
-                          sampleFare.tollSource === 'tollguru'
-                            ? 'Live TollGuru'
-                            : sampleFare.tollSource === 'google_routes'
+                          sampleFare.tollSource === 'google_routes'
                             ? 'Live Google Maps'
-                            : '2026 NHAI'
-                        } FASTag toll in total fare${
-                          displayRouteCashTollInr > 0 && displayRouteCashTollInr !== displayRouteTollInr
-                            ? ` · Cash: ₹${displayRouteCashTollInr.toLocaleString('en-IN')}`
-                            : ''
-                        }`}
+                            : sampleFare.tollSource === 'tollguru'
+                            ? 'Live'
+                            : 'Verified NHAI'
+                        } FASTag toll in total fare`}
                   </div>
                 </div>
               </div>
@@ -799,21 +847,13 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                               0,
                               Math.round(Number(activeFare.estimatedTollInr ?? 0))
                             );
-                            const cardCashInr = Math.max(
-                              0,
-                              Math.round(Number(activeFare.estimatedCashTollInr ?? 0))
-                            );
-                            const cashSuffix =
-                              cardCashInr > 0 && cardCashInr !== cardTollInr
-                                ? ` (Cash ₹${cardCashInr.toLocaleString('en-IN')})`
-                                : '';
                             if (includeTolls) {
                               return cardTollInr > 0
-                                ? `₹${cardTollInr.toLocaleString('en-IN')} (Included)${cashSuffix}`
+                                ? `₹${cardTollInr.toLocaleString('en-IN')} (Included)`
                                 : '₹0 (Included)';
                             }
                             return cardTollInr > 0
-                              ? `₹${cardTollInr.toLocaleString('en-IN')} · Paid at Plaza${cashSuffix}`
+                              ? `₹${cardTollInr.toLocaleString('en-IN')} · Paid at Plaza`
                               : '₹0 · Paid at Plaza';
                           })()}
                         </span>

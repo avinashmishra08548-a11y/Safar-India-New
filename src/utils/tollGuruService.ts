@@ -55,12 +55,13 @@ export interface TollGuruEstimateParams {
   pickupTime?: string;
   returnDate?: string;
   returnTime?: string;
+  googleEstimatedTollInr?: number;
   signal?: AbortSignal;
 }
 
 const CLIENT_TOLL_CACHE = new Map<string, { data: TollGuruEstimateResult; expiresAt: number }>();
 const CLIENT_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
-const LOCAL_STORAGE_CACHE_KEY = 'sic_tollguru_cache_v3';
+const LOCAL_STORAGE_CACHE_KEY = 'sic_tollguru_cache_v4';
 const MAX_STORED_ENTRIES = 40;
 
 function readPersistentCache(cacheKey: string): TollGuruEstimateResult | null {
@@ -212,6 +213,7 @@ export async function fetchTollGuruEstimate(
     pickupTime,
     returnDate,
     returnTime,
+    googleEstimatedTollInr,
     signal
   } = params;
 
@@ -286,9 +288,23 @@ export async function fetchTollGuruEstimate(
     };
   }
 
+  const safeGoogleToll =
+    typeof googleEstimatedTollInr === 'number' &&
+    Number.isFinite(googleEstimatedTollInr) &&
+    googleEstimatedTollInr > 0
+      ? Math.round(googleEstimatedTollInr)
+      : 0;
+
+  const polyFingerprint = cleanPolyline
+    ? `${cleanPolyline.length}:${cleanPolyline.slice(0, 12)}:${cleanPolyline.slice(Math.floor(cleanPolyline.length / 2), Math.floor(cleanPolyline.length / 2) + 12)}:${cleanPolyline.slice(-12)}`
+    : '';
+
   const cacheKey = JSON.stringify({
+    v: 4,
     tripType,
     vehicleType,
+    polyFingerprint,
+    gToll: safeGoogleToll,
     route:
       hasPickupCoords && hasDropCoords
         ? `${resolvedPickupLat!.toFixed(2)},${resolvedPickupLng!.toFixed(2)}->${resolvedDropLat!.toFixed(2)},${resolvedDropLng!.toFixed(2)}`
@@ -321,6 +337,7 @@ export async function fetchTollGuruEstimate(
         cabId,
         vehicleType,
         includeCommercialLcv,
+        googleEstimatedTollInr: safeGoogleToll || undefined,
         polyline: cleanPolyline || undefined,
         returnPolyline: cleanReturnPolyline || undefined,
         pickupLat: resolvedPickupLat,

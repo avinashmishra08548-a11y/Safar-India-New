@@ -482,9 +482,10 @@ export default function App() {
 
   const effectiveDropCity = dropCity;
 
-  // Distance, Estimated Highway Toll (TollGuru FASTag & Cash INR), Encoded Polylines & Live Traffic Duration
+  // Distance, Estimated Highway Toll (FASTag INR), Encoded Polylines & Live Traffic Duration
   const [distanceKm, setDistanceKm] = useState(230);
   const [estimatedTollInr, setEstimatedTollInr] = useState<number>(0);
+  const [googleRouteTollInr, setGoogleRouteTollInr] = useState<number>(0);
   const [tollGuruEstimate, setTollGuruEstimate] = useState<TollGuruEstimateResult | null>(null);
   const [isCalculatingToll, setIsCalculatingToll] = useState<boolean>(false);
   const [travelDuration, setTravelDuration] = useState('');
@@ -588,6 +589,7 @@ export default function App() {
           const circuitPoints = [...uniqueWaypoints, uniqueWaypoints[0]];
           let totalCircuitKm = 0;
           let totalCircuitTollInr = 0;
+          let outboundGoogleToll = 0;
           let totalMinutes = 0;
           let manualQuoteNeeded = false;
           let failMsg = '';
@@ -609,6 +611,7 @@ export default function App() {
             }
             if (i === 0) {
               outboundPoly = legRes.encodedPolyline || encodeLngLatPairsToPolyline(legRes.geometry);
+              outboundGoogleToll = Math.max(0, Math.round(Number(legRes.estimatedTollInr || 0)));
               if (Array.isArray(legRes.geometry) && legRes.geometry.length >= 2) {
                 outboundGeom = legRes.geometry;
               }
@@ -632,6 +635,7 @@ export default function App() {
               setRouteErrorMessage(failMsg);
               setDistanceKm(0);
               setEstimatedTollInr(0);
+              setGoogleRouteTollInr(0);
               setRouteEncodedPolyline('');
               setReturnRouteEncodedPolyline('');
               setRoundTripLegs([]);
@@ -642,6 +646,7 @@ export default function App() {
               setRouteErrorMessage('');
               setDistanceKm(Math.max(40, totalCircuitKm / 2));
               setEstimatedTollInr(totalCircuitTollInr);
+              setGoogleRouteTollInr(outboundGoogleToll);
               setRouteEncodedPolyline(outboundPoly);
               setReturnRouteEncodedPolyline(returnPoly);
               if (outboundGeom.length >= 2) {
@@ -690,6 +695,7 @@ export default function App() {
           );
           setDistanceKm(0);
           setEstimatedTollInr(0);
+          setGoogleRouteTollInr(0);
           setRoundTripLegs([]);
           setTravelDuration('Manual Quote Required');
           setIsExactGoogleDistance(false);
@@ -698,10 +704,12 @@ export default function App() {
           setRouteGeometry([]);
           setRouteAlternatives([]);
         } else {
+          const liveGoogleToll = Math.max(0, Math.round(Number(res.estimatedTollInr || 0)));
           setRouteRequiresManualQuote(false);
           setRouteErrorMessage('');
           setDistanceKm(res.distanceKm);
-          setEstimatedTollInr(Math.max(0, Math.round(Number(res.estimatedTollInr || 0))));
+          setEstimatedTollInr(liveGoogleToll);
+          setGoogleRouteTollInr(liveGoogleToll);
           setRoundTripLegs([]);
           setTravelDuration(res.durationText);
           setIsExactGoogleDistance(res.source === 'google_routes_exact');
@@ -793,6 +801,7 @@ export default function App() {
           tripType,
           vehicleType: '2AxlesAuto',
           includeCommercialLcv: true,
+          googleEstimatedTollInr: googleRouteTollInr,
           polyline: effectivePolyline,
           returnPolyline: tripType === 'roundtrip' ? returnRouteEncodedPolyline : '',
           pickupLat: effectivePickupCoords?.lat,
@@ -835,6 +844,7 @@ export default function App() {
     tripType,
     pickupCity,
     effectiveDropCity,
+    googleRouteTollInr,
     routeEncodedPolyline,
     returnRouteEncodedPolyline,
     routeGeometry,
@@ -848,9 +858,11 @@ export default function App() {
   ]);
 
   const handleSelectAlternativeRoute = (alt: RouteAlternative) => {
+    const altToll = Math.max(0, Math.round(Number(alt.estimatedTollInr || 0)));
     setSelectedRouteId(alt.routeId);
     setDistanceKm(alt.distanceKm);
-    setEstimatedTollInr(Math.max(0, Math.round(Number(alt.estimatedTollInr || 0))));
+    setEstimatedTollInr(altToll);
+    setGoogleRouteTollInr(altToll);
     setTravelDuration(alt.durationText);
     setRouteSummary(alt.summary);
     setRouteEncodedPolyline(alt.encodedPolyline || encodeLngLatPairsToPolyline(alt.geometry));
@@ -2031,6 +2043,9 @@ export default function App() {
               currentUser={currentUser}
               welcomeMessage={authNotice}
               routeGeometry={routeGeometry}
+              routeAlternatives={routeAlternatives}
+              selectedRouteId={selectedRouteId}
+              onSelectAlternativeRoute={handleSelectAlternativeRoute}
               onSelectCab={(cab, fare) => {
                 setIsCabsModalOpen(false);
                 handleSelectCab(cab, fare);

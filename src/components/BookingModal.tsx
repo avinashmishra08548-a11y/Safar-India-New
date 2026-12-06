@@ -1157,17 +1157,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                           <span className="text-sky-700">Calculating...</span>
                         </>
                       ) : includeTollsState ? (
-                        `${formatINR(resolvedModalTollInr)} (Included)${
-                          resolvedModalCashTollInr > 0 && resolvedModalCashTollInr !== resolvedModalTollInr
-                            ? ` · Cash ${formatINR(resolvedModalCashTollInr)}`
-                            : ''
-                        }`
+                        `${formatINR(resolvedModalTollInr)} (Included)`
                       ) : (
-                        `${formatINR(resolvedModalTollInr)} · Paid at Toll Plaza${
-                          resolvedModalCashTollInr > 0 && resolvedModalCashTollInr !== resolvedModalTollInr
-                            ? ` (Cash ${formatINR(resolvedModalCashTollInr)})`
-                            : ''
-                        }`
+                        `${formatINR(resolvedModalTollInr)} · Paid at Toll Plaza`
                       )}
                     </span>
                   </div>
