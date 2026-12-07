@@ -14,7 +14,6 @@ import {
 import { buildDynamicFleetList } from '../data/cabsFleet';
 import {
   getAdminPricingConfigSync,
-  RouteAlternative,
   submitManualQuoteRequest
 } from '../utils/googleMapsService';
 import {
@@ -67,9 +66,6 @@ interface CabSelectorProps {
   currentUser?: CustomerUser | null;
   welcomeMessage?: string;
   routeGeometry?: Array<[number, number]>;
-  routeAlternatives?: RouteAlternative[];
-  selectedRouteId?: string;
-  onSelectAlternativeRoute?: (alt: RouteAlternative) => void;
   onSelectCab: (cab: CabVehicle, fare: FareBreakdown) => void;
 }
 
@@ -110,9 +106,6 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
   currentUser,
   welcomeMessage,
   routeGeometry,
-  routeAlternatives = [],
-  selectedRouteId,
-  onSelectAlternativeRoute,
   onSelectCab
 }) => {
   const todayStr = new Date().toISOString().split('T')[0];
@@ -443,52 +436,6 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                   ))}
                 </select>
               )}
-            </div>
-          )}
-
-          {tripType !== 'local' && routeAlternatives.length > 1 && onSelectAlternativeRoute && (
-            <div className="rounded-2xl bg-white border border-slate-200/90 p-2.5 shadow-2xs space-y-2">
-              <div className="text-[11px] font-extrabold text-slate-800 px-1 flex items-center justify-between gap-2">
-                <span>Choose Highway Route (Google Maps Live)</span>
-                <span className="text-[10px] font-semibold text-emerald-700">Lowest toll selected</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {routeAlternatives.slice(0, 3).map((alt, idx) => {
-                  const isActiveRoute = selectedRouteId
-                    ? selectedRouteId === alt.routeId
-                    : idx === 0;
-                  const altToll = Math.max(0, Math.round(Number(alt.estimatedTollInr || 0)));
-                  return (
-                    <button
-                      key={alt.routeId}
-                      type="button"
-                      onClick={() => onSelectAlternativeRoute(alt)}
-                      className={`px-3 py-2 rounded-xl border text-left transition cursor-pointer ${
-                        isActiveRoute
-                          ? 'bg-sky-50 border-sky-400 text-sky-950 shadow-2xs'
-                          : 'bg-slate-50/80 border-slate-200 text-slate-700 hover:border-sky-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
-                        <span className="truncate">{alt.summary}</span>
-                        {altToll > 0 && (
-                          <span
-                            className={`font-mono text-[11px] shrink-0 ${
-                              isActiveRoute ? 'text-emerald-700' : 'text-slate-700'
-                            }`}
-                          >
-                            ₹{altToll.toLocaleString('en-IN')}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
-                        {alt.distanceKm} km · {alt.durationText}
-                        {altToll > 0 ? ' · FASTag' : ''}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
             </div>
           )}
 
@@ -875,6 +822,14 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                             : '₹0'}
                         </span>
                       </div>
+                      {(activeFare.himachalEntryFee || 0) > 0 && (
+                        <div className="flex justify-between text-slate-600">
+                          <span>Himachal Entry Parchi (Border Fee):</span>
+                          <span className="font-mono font-bold text-emerald-700">
+                            ₹{(activeFare.himachalEntryFee || 100).toLocaleString('en-IN')} (Included)
+                          </span>
+                        </div>
+                      )}
                     </>
                   )}
                   <div className="flex justify-between text-slate-600">

@@ -1012,6 +1012,7 @@ export default function App() {
         driverAssignedAt: primary.driverAssignedAt || secondary.driverAssignedAt,
         highwayToll: primary.highwayToll ?? secondary.highwayToll,
         statePermitTax: primary.statePermitTax ?? secondary.statePermitTax,
+        himachalEntryFee: primary.himachalEntryFee ?? secondary.himachalEntryFee,
         parkingCharge: primary.parkingCharge ?? secondary.parkingCharge,
         tollsAndTaxes: primary.tollsAndTaxes ?? secondary.tollsAndTaxes,
         actualOdometerKm: primary.actualOdometerKm ?? secondary.actualOdometerKm,
@@ -2043,9 +2044,6 @@ export default function App() {
               currentUser={currentUser}
               welcomeMessage={authNotice}
               routeGeometry={routeGeometry}
-              routeAlternatives={routeAlternatives}
-              selectedRouteId={selectedRouteId}
-              onSelectAlternativeRoute={handleSelectAlternativeRoute}
               onSelectCab={(cab, fare) => {
                 setIsCabsModalOpen(false);
                 handleSelectCab(cab, fare);

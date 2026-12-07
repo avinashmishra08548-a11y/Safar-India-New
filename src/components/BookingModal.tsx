@@ -435,6 +435,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         tollsAndTaxes: activeFare.tollsAndTaxes,
         highwayToll: activeFare.highwayToll || 0,
         statePermitTax: activeFare.statePermitTax,
+        himachalEntryFee: activeFare.himachalEntryFee || 0,
         hillStationCharge: activeFare.hillStationCharge || 0,
         nightCharge: activeFare.nightCharges || 0,
         gstAmount: activeFare.gstAmount,
@@ -532,6 +533,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             ...verifiedBooking,
             highwayToll: verifiedBooking.highwayToll ?? bookingDraft.highwayToll,
             statePermitTax: verifiedBooking.statePermitTax ?? bookingDraft.statePermitTax,
+            himachalEntryFee: verifiedBooking.himachalEntryFee ?? bookingDraft.himachalEntryFee,
             hillStationCharge: verifiedBooking.hillStationCharge ?? bookingDraft.hillStationCharge,
             nightCharge: verifiedBooking.nightCharge ?? bookingDraft.nightCharge,
             tripDays: verifiedBooking.tripDays ?? bookingDraft.tripDays
@@ -1180,6 +1182,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                         : '₹0'}
                     </span>
                   </div>
+                  {(activeFare.himachalEntryFee || 0) > 0 && (
+                    <div className="flex justify-between text-slate-600">
+                      <span>Himachal Entry Parchi (Border Fee):</span>
+                      <span className="font-mono font-bold text-emerald-700">
+                        {formatINR(activeFare.himachalEntryFee || 100)} (Included)
+                      </span>
+                    </div>
+                  )}
                 </>
               )}
               <div className="flex justify-between text-slate-600">

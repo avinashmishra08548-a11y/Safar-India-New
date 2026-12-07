@@ -608,10 +608,14 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                 : rawTolls > 0
                 ? Math.round(rawTolls * 0.55)
                 : 0;
+            const himachalEntryFee = Math.max(
+              0,
+              Number(b.himachalEntryFee ?? b.fareSnapshot?.himachalEntryFee ?? 0)
+            );
             const statePermitTax =
               b.statePermitTax !== undefined
                 ? b.statePermitTax
-                : Math.max(0, rawTolls - highwayToll);
+                : Math.max(0, rawTolls - highwayToll - himachalEntryFee);
             const hillStationCharge = b.hillStationCharge || 0;
             const parkingCharge = b.parkingCharge || 0;
             const extraKmDriven = b.extraKmDriven || 0;
@@ -789,6 +793,14 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                         {statePermitTax > 0 ? `${formatINR(statePermitTax)} (Included)` : '₹0'}
                       </span>
                     </div>
+                    {himachalEntryFee > 0 && (
+                      <div className="flex justify-between items-center text-slate-600">
+                        <span>Himachal Entry Parchi (Border Fee):</span>
+                        <span className="font-mono font-bold text-emerald-700">
+                          {formatINR(himachalEntryFee)} (Included)
+                        </span>
+                      </div>
+                    )}
                     {parkingCharge > 0 && (
                       <div className="flex justify-between items-center text-slate-600">
                         <span>Parking Charges:</span>

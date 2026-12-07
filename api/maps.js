@@ -964,8 +964,8 @@ export default async function handler(req, res) {
                       ...promoted,
                       isAlternative: false,
                       summary: promoted.routeDesc
-                        ? `Lowest Toll · via ${promoted.routeDesc}`
-                        : 'Lowest Toll Highway Route'
+                        ? `via ${promoted.routeDesc}`
+                        : 'Best Highway Route'
                     },
                     ...others.map((r, oIdx) => ({
                       ...r,
@@ -973,7 +973,7 @@ export default async function handler(req, res) {
                       summary:
                         oIdx === 0
                           ? r.routeDesc
-                            ? `Fastest · via ${r.routeDesc}`
+                            ? `via ${r.routeDesc}`
                             : 'Fastest Highway Route'
                           : r.summary
                     }))

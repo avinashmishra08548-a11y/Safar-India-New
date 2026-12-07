@@ -71,6 +71,7 @@ export interface BookingRecord {
   tollsAndTaxes: number;
   highwayToll?: number;
   statePermitTax?: number;
+  himachalEntryFee?: number;
   hillStationCharge?: number;
   nightCharge?: number;
   parkingCharge?: number;
@@ -126,6 +127,7 @@ export interface BookingRecord {
     nightCharges: number;
     highwayToll: number;
     statePermitTax: number;
+    himachalEntryFee?: number;
     hillStationCharge: number;
     waitingCharge?: number;
     extraStopsCharge?: number;

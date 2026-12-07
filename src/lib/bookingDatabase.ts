@@ -386,9 +386,21 @@ export function normalizeFirestoreDocToBooking(
       )
     )
   );
+  const himachalEntryFee = Math.max(
+    0,
+    Math.round(
+      Number(
+        rawData.himachal_entry_fee ??
+          rawData.himachalEntryFee ??
+          existingLocal?.himachalEntryFee ??
+          existingLocal?.fareSnapshot?.himachalEntryFee ??
+          0
+      )
+    )
+  );
   const tollsAndTaxes =
-    highwayToll + statePermitTax > 0
-      ? highwayToll + statePermitTax
+    highwayToll + statePermitTax + himachalEntryFee > 0
+      ? highwayToll + statePermitTax + himachalEntryFee
       : Math.max(0, Math.round(Number(rawData.tolls_and_taxes ?? rawData.tollsAndTaxes ?? existingLocal?.tollsAndTaxes ?? 0)));
 
   const pickupLocation = String(
@@ -511,6 +523,7 @@ export function normalizeFirestoreDocToBooking(
     tollsAndTaxes,
     highwayToll,
     statePermitTax,
+    himachalEntryFee,
     parkingCharge: Number(rawData.parkingCharge ?? existingLocal?.parkingCharge ?? 0),
     hillStationCharge: Number(rawData.hillStationCharge ?? existingLocal?.hillStationCharge ?? 0),
     gstAmount,

@@ -34,6 +34,7 @@ export interface ItemizedInvoiceBreakup {
   driverAllowance: number;
   highwayToll: number;
   statePermitTax: number;
+  himachalEntryFee: number;
   parkingCharge: number;
   hillStationCharge: number;
   nightCharge: number;
@@ -74,10 +75,14 @@ export function resolveItemizedInvoiceBreakup(booking: BookingRecord): ItemizedI
       : rawTolls > 0
       ? Math.round(rawTolls * 0.55)
       : 0;
+  const himachalEntryFee = Math.max(
+    0,
+    Number(booking.himachalEntryFee ?? booking.fareSnapshot?.himachalEntryFee ?? 0)
+  );
   const statePermitTax =
     booking.statePermitTax !== undefined
       ? Math.max(0, Number(booking.statePermitTax))
-      : Math.max(0, rawTolls - highwayToll);
+      : Math.max(0, rawTolls - highwayToll - himachalEntryFee);
 
   const parkingCharge = Math.max(0, Number(booking.parkingCharge || 0));
   const hillStationCharge = Math.max(0, Number(booking.hillStationCharge || 0));
@@ -88,7 +93,7 @@ export function resolveItemizedInvoiceBreakup(booking: BookingRecord): ItemizedI
   const otherSurcharges = Math.max(0, Number(booking.otherSurcharges || 0));
 
   let driverAllowance = Math.max(0, Number(booking.driverAllowance || 0));
-  const combinedTolls = highwayToll + statePermitTax;
+  const combinedTolls = highwayToll + statePermitTax + himachalEntryFee;
   let baseCabFare =
     Number(booking.baseFare || 0) ||
     Math.max(
@@ -121,6 +126,7 @@ export function resolveItemizedInvoiceBreakup(booking: BookingRecord): ItemizedI
     driverAllowance +
     highwayToll +
     statePermitTax +
+    himachalEntryFee +
     parkingCharge +
     hillStationCharge +
     nightCharge +
@@ -136,6 +142,7 @@ export function resolveItemizedInvoiceBreakup(booking: BookingRecord): ItemizedI
     driverAllowance +
     highwayToll +
     statePermitTax +
+    himachalEntryFee +
     parkingCharge +
     hillStationCharge +
     nightCharge +
@@ -150,6 +157,7 @@ export function resolveItemizedInvoiceBreakup(booking: BookingRecord): ItemizedI
     driverAllowance,
     highwayToll,
     statePermitTax,
+    himachalEntryFee,
     parkingCharge,
     hillStationCharge,
     nightCharge,
@@ -462,6 +470,14 @@ export function buildBookingInvoicePdfDocument(booking: BookingRecord): {
           ? `INR ${breakup.statePermitTax.toLocaleString('en-IN')}.00 (Included)`
           : 'INR 0.00'
     },
+    ...(breakup.himachalEntryFee > 0
+      ? [
+          {
+            label: 'Himachal Entry Parchi (Border Fee)',
+            value: `INR ${breakup.himachalEntryFee.toLocaleString('en-IN')}.00 (Included)`
+          }
+        ]
+      : []),
     {
       label: '5. Parking & Airport/Station Entry Charges',
       value:
@@ -700,9 +716,10 @@ export function buildServerInvoicePdfUrl(
   params.set('tripDays', String(breakup.tripDays));
   params.set('baseFare', String(breakup.baseCabFare));
   params.set('driverAllowance', String(breakup.driverAllowance));
-  params.set('tollsAndTaxes', String(breakup.highwayToll + breakup.statePermitTax));
+  params.set('tollsAndTaxes', String(breakup.highwayToll + breakup.statePermitTax + breakup.himachalEntryFee));
   params.set('highwayToll', String(breakup.highwayToll));
   params.set('statePermitTax', String(breakup.statePermitTax));
+  if (breakup.himachalEntryFee > 0) params.set('himachalEntryFee', String(breakup.himachalEntryFee));
   params.set('parkingCharge', String(breakup.parkingCharge));
   params.set('hillStationCharge', String(breakup.hillStationCharge));
   if (breakup.extraKmDriven > 0) params.set('extraKmDriven', String(breakup.extraKmDriven));
@@ -1005,6 +1022,15 @@ export function renderA4GstInvoicePreviewDataUrl(booking: BookingRecord): string
           : 'INR 0.00',
       bold: false
     },
+    ...(breakup.himachalEntryFee > 0
+      ? [
+          {
+            label: 'Himachal Entry Parchi (Border Fee)',
+            value: `INR ${breakup.himachalEntryFee.toLocaleString('en-IN')}.00 (Included)`,
+            bold: false
+          }
+        ]
+      : []),
     {
       label: '5. Parking & Airport/Station Entry Charges',
       value:
@@ -1395,10 +1421,11 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
     const nextDa = field === 'driverAllowance' ? cleanVal : itemizedBreakup.driverAllowance;
     const nextHwyToll = field === 'highwayToll' ? cleanVal : itemizedBreakup.highwayToll;
     const nextStateTax = field === 'statePermitTax' ? cleanVal : itemizedBreakup.statePermitTax;
+    const nextHpFee = itemizedBreakup.himachalEntryFee;
     const nextHill = field === 'hillStationCharge' ? cleanVal : itemizedBreakup.hillStationCharge;
     const nextTaxable = nextBase + nextDa + nextHwyToll + nextStateTax + nextHill;
     const nextGst = field === 'gstAmount' ? cleanVal : Math.round(nextTaxable * 0.05);
-    const nextTotal = nextTaxable + nextGst;
+    const nextTotal = nextTaxable + nextHpFee + nextGst;
     const nextAdv =
       field === 'advancePaid'
         ? cleanVal
@@ -1414,7 +1441,8 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
       driverAllowance: nextDa,
       highwayToll: nextHwyToll,
       statePermitTax: nextStateTax,
-      tollsAndTaxes: nextHwyToll + nextStateTax,
+      himachalEntryFee: nextHpFee,
+      tollsAndTaxes: nextHwyToll + nextStateTax + nextHpFee,
       hillStationCharge: nextHill,
       gstAmount: nextGst,
       totalFare: nextTotal,
@@ -1433,10 +1461,11 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
     const nextBase = itemizedBreakup.baseCabFare;
     const nextHwy = itemizedBreakup.highwayToll;
     const nextState = itemizedBreakup.statePermitTax;
+    const nextHpFee = nextTripType === 'local' ? 0 : itemizedBreakup.himachalEntryFee;
     const nextHill = itemizedBreakup.hillStationCharge;
     const nextTaxable = nextBase + nextDa + nextHwy + nextState + nextHill;
     const nextGst = Math.round(nextTaxable * 0.05);
-    const nextTotal = nextTaxable + nextGst;
+    const nextTotal = nextTaxable + nextHpFee + nextGst;
     const nextAdv =
       effectiveBooking.status === 'completed' ? nextTotal : Number(effectiveBooking.advancePaid || 0);
 
@@ -1449,7 +1478,8 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
       driverAllowance: nextDa,
       highwayToll: nextHwy,
       statePermitTax: nextState,
-      tollsAndTaxes: nextHwy + nextState,
+      himachalEntryFee: nextHpFee,
+      tollsAndTaxes: nextHwy + nextState + nextHpFee,
       hillStationCharge: nextHill,
       gstAmount: nextGst,
       totalFare: nextTotal,
@@ -2066,6 +2096,15 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
                       : '₹0'}
                   </span>
                 </div>
+
+                {itemizedBreakup.himachalEntryFee > 0 && (
+                  <div className="flex justify-between items-center text-slate-700">
+                    <span>Himachal Entry Parchi (Border Fee):</span>
+                    <span className="font-mono font-bold text-emerald-700">
+                      {formatINR(itemizedBreakup.himachalEntryFee)} (Included)
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex justify-between items-center text-slate-700">
                   <span>5. Parking Charges:</span>

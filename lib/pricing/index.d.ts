@@ -223,6 +223,7 @@ export interface IntelligentFareResult {
   highwayToll?: number;
   statePermitTax?: number;
   delhiMcdToll?: number;
+  himachalEntryFee?: number;
   tollsAndTaxes?: number;
   tollsExtraActuals?: boolean;
   tollPolicyText?: string;

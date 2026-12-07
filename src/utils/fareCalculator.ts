@@ -104,6 +104,7 @@ export interface FareCalculationResult {
   regionalCompetitorLabel?: string;
   stateTaxDays?: number;
   delhiMcdToll?: number;
+  himachalEntryFee?: number;
   // Intelligent Engine v2 Public Fields (NEVER contains internalCostAndProfit)
   waitingCharge?: number;
   billableWaitMinutes?: number;
@@ -1088,7 +1089,7 @@ const CITY_STATE_KEYWORDS: Array<{ keywords: string[]; state: string }> = [
   { keywords: ['gurgaon', 'gurugram', 'faridabad', 'panipat', 'ambala', 'karnal', 'sonipat', 'rohtak', 'hisar', 'kurukshetra', 'rewari', 'palwal', 'panchkula', 'bahadurgarh', 'yamunanagar', 'pinjore', 'kalka', 'haryana'], state: 'Haryana' },
   { keywords: ['jaipur', 'udaipur', 'jodhpur', 'ajmer', 'pushkar', 'jaisalmer', 'bikaner', 'kota', 'mountabu', 'alwar', 'bharatpur', 'khatushyam', 'salasar', 'neemrana', 'sikar', 'jhunjhunu', 'rajasthan'], state: 'Rajasthan' },
   { keywords: ['chandigarh', 'amritsar', 'srigururamdas', 'rajasansi', 'ludhiana', 'jalandhar', 'patiala', 'bathinda', 'mohali', 'zirakpur', 'pathankot', 'ropar', 'kiratpur', 'punjab'], state: 'Punjab' },
-  { keywords: ['shimla', 'manali', 'dharamshala', 'dharmshala', 'dharmshaala', 'dharamsala', 'mcleodganj', 'dalhousie', 'kasauli', 'kullu', 'solan', 'spiti', 'kasol', 'chamba', 'khajjiar', 'mandi', 'bilaspurhp', 'palampur', 'kangra', 'nagrotabagwan', 'nagrota', 'chamunda', 'baijnath', 'jawalamukhi', 'chintpurni', 'kinnaur', 'kalpa', 'kufri', 'narkanda', 'himachal'], state: 'Himachal Pradesh' },
+  { keywords: ['shimla', 'manali', 'dharamshala', 'dharmshala', 'dharmshaala', 'dharamsala', 'mcleodganj', 'dalhousie', 'kasauli', 'kullu', 'solan', 'spiti', 'kasol', 'chamba', 'khajjiar', 'mandi', 'bilaspurhp', 'palampur', 'kangra', 'nagrotabagwan', 'nagrota', 'chamunda', 'baijnath', 'jawalamukhi', 'chintpurni', 'kinnaur', 'kalpa', 'kufri', 'narkanda', 'chitkul', 'sangla', 'kaza', 'paontasahib', 'paonta', 'kalaamb', 'nahan', 'parwanoo', 'baddi', 'nalagarh', 'mehatpur', 'swarghat', 'sirmaur', 'sirmour', 'nurpur', 'damtal', 'gagret', 'sundernagar', 'sundarnagar', 'bhuntar', 'keylong', 'sissu', 'barog', 'chail', 'mashobra', 'tirthan', 'jibhi', 'birbilling', 'banikhet', 'recongpeo', 'unahp', 'unahimachal', 'hamirpurhp', 'himachal'], state: 'Himachal Pradesh' },
   { keywords: ['dehradun', 'haridwar', 'rishikesh', 'nainital', 'mussoorie', 'rudraprayag', 'haldwani', 'kathgodam', 'roorkee', 'jimcorbett', 'corbett', 'ramnagar', 'kedarnath', 'badrinath', 'sonprayag', 'guptkashi', 'joshimath', 'chamoli', 'karnaprayag', 'devprayag', 'tehri', 'uttarkashi', 'pauri', 'kotdwar', 'almora', 'ranikhet', 'kausani', 'bageshwar', 'pithoragarh', 'champawat', 'bhimtal', 'mukteshwar', 'gangotri', 'yamunotri', 'lansdowne', 'auil', 'auli', 'chopta', 'chakrata', 'dhanaulti', 'uttarakhand', 'uttrakhand'], state: 'Uttarakhand' },
   { keywords: ['mumbai', 'pune', 'lonavala', 'khandala', 'mahabaleshwar', 'panchgani', 'shirdi', 'nashik', 'nagpur', 'aurangabad', 'sambhajinagar', 'thane', 'navimumbai', 'andheri', 'bandra', 'dadar', 'borivali', 'kalyan', 'kolhapur', 'solapur', 'maharashtra'], state: 'Maharashtra' },
   { keywords: ['goa', 'panaji', 'margao', 'calangute', 'baga', 'dabolim', 'mopa', 'vasco'], state: 'Goa' },
@@ -3585,10 +3586,11 @@ export function computeTripFare(params: {
       config: adminCfg as any
     });
 
+    const regionalHimachalEntryFee = Math.max(0, Math.round(Number(intel.himachalEntryFee || 0)));
     gstAmount = protectedRegional.gstAmount;
     appliedPromoDiscount = protectedRegional.appliedPromoDiscount;
-    totalFareBeforePromo = protectedRegional.totalFare + appliedPromoDiscount;
-    totalFare = protectedRegional.totalFare;
+    totalFareBeforePromo = protectedRegional.totalFare + regionalHimachalEntryFee + appliedPromoDiscount;
+    totalFare = protectedRegional.totalFare + regionalHimachalEntryFee;
   } else if (addonsTotal > 0) {
     const addonGst = tripType === 'roundtrip' ? 0 : Math.round(addonsTotal * (Number(adminCfg.gstRatePct ?? 5) / 100));
     gstAmount += addonGst;
@@ -3729,10 +3731,13 @@ export function computeTripFare(params: {
     estimatedCashTollInr: resolvedCashTollInr,
     tollSource: resolvedTollSource,
     statePermitTax: intel.statePermitTax || 0,
+    himachalEntryFee: intel.himachalEntryFee || 0,
     stateRoutePath: (intel.stateRoutePath as string[]) || [originState],
     statePermitBreakdown: (intel.statePermitBreakdown as StatePermitBreakdownItem[]) || [],
-    estimatedTollsAndTaxes: (intel.statePermitTax || 0) + resolvedEstimatedTollInr,
-    tollsAndTaxes: (intel.statePermitTax || 0) + appliedHighwayToll,
+    estimatedTollsAndTaxes:
+      (intel.statePermitTax || 0) + (intel.himachalEntryFee || 0) + resolvedEstimatedTollInr,
+    tollsAndTaxes:
+      (intel.statePermitTax || 0) + (intel.himachalEntryFee || 0) + appliedHighwayToll,
     hillStationCharge: intel.hillStationCharge || 0,
     isHillRoute: Boolean(intel.isHillAreaRoute || isHillRoute),
     pickupIsHill,
@@ -3931,6 +3936,7 @@ export function buildBookingFareSnapshot(
     nightCharges: fare.nightCharges,
     highwayToll: fare.highwayToll,
     statePermitTax: fare.statePermitTax,
+    himachalEntryFee: fare.himachalEntryFee || 0,
     hillStationCharge: fare.hillStationCharge,
     waitingCharge: fare.waitingCharge || 0,
     extraStopsCharge: fare.extraStopsCharge || 0,
