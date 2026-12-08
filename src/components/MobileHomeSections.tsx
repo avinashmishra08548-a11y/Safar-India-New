@@ -86,24 +86,14 @@ export const HomeTopContextBar: React.FC<HomeTopContextBarProps> = ({
       </button>
 
       <div className="flex items-center gap-2 shrink-0">
-        {activeTripsCount > 0 ? (
-          <button
-            type="button"
-            onClick={onOpenRides}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 font-bold text-xs transition cursor-pointer whitespace-nowrap"
-          >
-            {activeTripsCount} Active {activeTripsCount === 1 ? 'Ride' : 'Rides'}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onOpenRides}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200/90 text-sky-900 font-bold text-xs transition cursor-pointer whitespace-nowrap flex items-center gap-1.5"
-          >
-            <Calendar className="w-3.5 h-3.5 text-sky-700 shrink-0" />
-            <span>My Rides</span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={currentUser ? onOpenProfile : onOpenLogin}
+          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200/90 text-sky-900 font-bold text-xs transition cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+        >
+          <User className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+          <span>{currentUser ? 'Account' : 'Sign In'}</span>
+        </button>
       </div>
     </div>
   );

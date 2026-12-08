@@ -503,40 +503,40 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Clean Light-Theme Customer Account & Ride Summary Banner */}
-      <div className="bg-white text-slate-900 border border-slate-200/90 rounded-3xl p-5 sm:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      {/* Soft-Dark Slate-Navy Customer Account & Ride Summary Banner */}
+      <div className="bg-gradient-to-br from-[#23324D] via-[#2B3D5C] to-[#344A6E] text-white border border-slate-600/40 rounded-3xl p-5 sm:p-6 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-amber-400 text-slate-950 font-black text-lg flex items-center justify-center shrink-0 shadow-xs">
+          <div className="w-12 h-12 rounded-2xl bg-amber-400 text-slate-950 font-black text-lg flex items-center justify-center shrink-0 shadow-sm ring-2 ring-white/15">
             {currentUser.name.charAt(0).toUpperCase()}
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <h2 className="text-lg sm:text-xl font-black text-slate-950 tracking-tight">
+              <h2 className="text-lg sm:text-xl font-black text-white tracking-tight">
                 {currentUser.name}&apos;s Rides &amp; GST Bills
               </h2>
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
                 <span>Verified · +91 {currentUser.phone}</span>
               </span>
             </div>
-            <p className="text-xs text-slate-600 mt-1">
+            <p className="text-xs text-slate-200/90 mt-1">
               Track active cab bookings, chauffeur details, boarding PINs, and download official GST Tax Invoices anytime.
             </p>
           </div>
         </div>
 
         <div className="grid grid-cols-3 gap-2.5 shrink-0">
-          <div className="bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 text-center">
-            <div className="text-base sm:text-lg font-black text-slate-950 tabular-nums">{bookings.length}</div>
-            <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Total Rides</div>
+          <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5 text-center backdrop-blur-xs">
+            <div className="text-base sm:text-lg font-black text-white tabular-nums">{bookings.length}</div>
+            <div className="text-[10px] font-bold uppercase tracking-wide text-slate-200">Total Rides</div>
           </div>
-          <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl px-3.5 py-2.5 text-center">
-            <div className="text-base sm:text-lg font-black text-emerald-700 tabular-nums">{completedCount}</div>
-            <div className="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Completed</div>
+          <div className="bg-emerald-400/15 border border-emerald-300/30 rounded-2xl px-3.5 py-2.5 text-center backdrop-blur-xs">
+            <div className="text-base sm:text-lg font-black text-emerald-200 tabular-nums">{completedCount}</div>
+            <div className="text-[10px] font-bold uppercase tracking-wide text-emerald-200/90">Completed</div>
           </div>
-          <div className="bg-amber-50/80 border border-amber-200 rounded-2xl px-3.5 py-2.5 text-center">
-            <div className="text-base sm:text-lg font-black text-amber-800 tabular-nums">{activeCount}</div>
-            <div className="text-[10px] font-bold uppercase tracking-wide text-amber-800">Upcoming</div>
+          <div className="bg-amber-400/15 border border-amber-300/30 rounded-2xl px-3.5 py-2.5 text-center backdrop-blur-xs">
+            <div className="text-base sm:text-lg font-black text-amber-300 tabular-nums">{activeCount}</div>
+            <div className="text-[10px] font-bold uppercase tracking-wide text-amber-200/90">Upcoming</div>
           </div>
         </div>
       </div>

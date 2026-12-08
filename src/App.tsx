@@ -51,7 +51,6 @@ import { BookingEngine } from './components/BookingEngine';
 import { CabSelector } from './components/CabSelector';
 import { Footer } from './components/Footer';
 import {
-  ActiveRideDutyBanner,
   CuratedDestinationsShowcase,
   HomeFleetPreviewStrip,
   HomeRoutesAndPartnerHub,
@@ -1156,8 +1155,6 @@ export default function App() {
     [currentUserBookings]
   );
 
-  const primaryActiveBooking = activeUserBookings[0] || null;
-
   // Active voucher modal
   const [activeVoucherBooking, setActiveVoucherBooking] = useState<BookingRecord | null>(null);
 
@@ -1695,8 +1692,8 @@ export default function App() {
               onSelectRoute={handlePopularRouteClick}
             />
 
-            {/* 2. Quick Account & Active Ride Strip */}
-            <div className="space-y-4">
+            {/* 2. Quick Account Bar */}
+            <div>
               <HomeTopContextBar
                 currentUser={currentUser}
                 activeTripsCount={activeUserBookings.length}
@@ -1708,21 +1705,6 @@ export default function App() {
                 onOpenRides={() => handleSwitchTab('rides', 'rides-section-top')}
                 onOpenDriverPartner={() => setIsDriverPartnerOpen(true)}
               />
-
-              {primaryActiveBooking && (
-                <ActiveRideDutyBanner
-                  booking={primaryActiveBooking}
-                  onTrackLive={(booking) =>
-                    setMapModalState({
-                      isOpen: true,
-                      mode: 'live_tracking',
-                      trackingBooking: booking
-                    })
-                  }
-                  onViewReceipt={(booking) => setActiveVoucherBooking(booking)}
-                  onViewAllRides={() => handleSwitchTab('rides', 'rides-section-top')}
-                />
-              )}
             </div>
 
             {/* 3. Main Interactive Cab Booking Engine */}
