@@ -20,7 +20,9 @@ import {
   ArrowRight,
   RefreshCw,
   Phone,
-  Navigation
+  Navigation,
+  KeyRound,
+  Check
 } from 'lucide-react';
 import { BookingRecord, CustomerUser } from '../types';
 import { formatINR } from '../utils/fareCalculator';
@@ -28,7 +30,8 @@ import {
   generateBookingInvoicePdf,
   shareBookingInvoicePdf,
   renderA4GstInvoicePreviewDataUrl,
-  buildServerInvoicePdfUrl
+  buildServerInvoicePdfUrl,
+  computeRideBoardingPin
 } from './BookingConfirmationModal';
 import {
   requestServerOtp,
@@ -499,60 +502,61 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   }
 
   return (
-    <div className="space-y-6">
-      {/* Persistent Customer Account & Ride Summary Banner */}
-      <div className="bg-slate-900 text-white border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <div className="space-y-5">
+      {/* Clean Light-Theme Customer Account & Ride Summary Banner */}
+      <div className="bg-white text-slate-900 border border-slate-200/90 rounded-3xl p-5 sm:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-amber-400 text-slate-950 font-black text-lg flex items-center justify-center shrink-0 shadow-md">
+          <div className="w-12 h-12 rounded-2xl bg-amber-400 text-slate-950 font-black text-lg flex items-center justify-center shrink-0 shadow-xs">
             {currentUser.name.charAt(0).toUpperCase()}
           </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg sm:text-xl font-black text-white">
-                {currentUser.name}&apos;s Ride History &amp; GST Invoices
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <h2 className="text-lg sm:text-xl font-black text-slate-950 tracking-tight">
+                {currentUser.name}&apos;s Rides &amp; GST Bills
               </h2>
-              <span className="inline-flex items-center gap-1 text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2.5 py-0.5 rounded-full font-extrabold">
-                <CheckCircle2 className="w-3 h-3" /> Session Saved (+91 {currentUser.phone})
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Verified · +91 {currentUser.phone}</span>
               </span>
             </div>
-            <p className="text-xs text-slate-300 mt-1">
-              Showing all past completed trips and active bookings linked to <strong className="text-amber-300 font-mono">+91 {currentUser.phone}</strong>. Download official GST Tax Invoices anytime.
+            <p className="text-xs text-slate-600 mt-1">
+              Track active cab bookings, chauffeur details, boarding PINs, and download official GST Tax Invoices anytime.
             </p>
           </div>
         </div>
 
         <div className="grid grid-cols-3 gap-2.5 shrink-0">
-          <div className="bg-slate-950/90 border border-slate-800 rounded-2xl px-3.5 py-2.5 text-center">
-            <div className="text-base sm:text-lg font-black text-white">{bookings.length}</div>
-            <div className="text-[10px] font-bold uppercase text-slate-400">Total Rides</div>
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 text-center">
+            <div className="text-base sm:text-lg font-black text-slate-950 tabular-nums">{bookings.length}</div>
+            <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Total Rides</div>
           </div>
-          <div className="bg-slate-950/90 border border-emerald-500/30 rounded-2xl px-3.5 py-2.5 text-center">
-            <div className="text-base sm:text-lg font-black text-emerald-400">{completedCount}</div>
-            <div className="text-[10px] font-bold uppercase text-emerald-300">Completed</div>
+          <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl px-3.5 py-2.5 text-center">
+            <div className="text-base sm:text-lg font-black text-emerald-700 tabular-nums">{completedCount}</div>
+            <div className="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Completed</div>
           </div>
-          <div className="bg-slate-950/90 border border-amber-500/30 rounded-2xl px-3.5 py-2.5 text-center">
-            <div className="text-base sm:text-lg font-black text-amber-400">{activeCount}</div>
-            <div className="text-[10px] font-bold uppercase text-amber-300">Upcoming</div>
+          <div className="bg-amber-50/80 border border-amber-200 rounded-2xl px-3.5 py-2.5 text-center">
+            <div className="text-base sm:text-lg font-black text-amber-800 tabular-nums">{activeCount}</div>
+            <div className="text-[10px] font-bold uppercase tracking-wide text-amber-800">Upcoming</div>
           </div>
         </div>
       </div>
 
-      {/* Filter Tabs & Search Bar with Spacious Mobile Touch Targets */}
+      {/* Light-Theme Segmented Filter Tabs & Search Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-100/90 p-1 rounded-xl">
           {[
             { id: 'all' as const, label: `All Rides (${bookings.length})` },
-            { id: 'completed' as const, label: `Completed • GST Bills (${completedCount})` },
+            { id: 'completed' as const, label: `Completed (${completedCount})` },
             { id: 'confirmed' as const, label: `Upcoming (${activeCount})` }
           ].map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setFilterStatus(tab.id)}
-              className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+              className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-extrabold transition cursor-pointer ${
                 filterStatus === tab.id
-                  ? 'bg-slate-900 text-amber-400 shadow-xs'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  ? 'bg-white text-slate-950 shadow-xs border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-950'
               }`}
             >
               {tab.label}
@@ -568,7 +572,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by Booking ID or City..."
             aria-label="Search rides by Booking ID or City"
-            className="w-full min-h-[44px] bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3.5 py-2 text-xs text-slate-900 font-semibold placeholder-slate-400 focus:outline-none focus:border-amber-500 focus:bg-white"
+            className="w-full min-h-[44px] bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3.5 py-2 text-xs text-slate-900 font-semibold placeholder-slate-400 focus:outline-none focus:border-sky-500 focus:bg-white"
           />
         </div>
       </div>
@@ -647,65 +651,103 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
             }
             const cleanIdSuffix = b.id.replace(/^SIC-?/i, '');
             const documentRefNumber = isCompleted ? `INV-SIC${cleanIdSuffix}` : `VCR-SIC${cleanIdSuffix}`;
+            const boardingPin = computeRideBoardingPin(b.id);
+            const isDriverAssigned = Boolean(b.driverName);
             const paymentStatusLabel =
               isCompleted || b.balanceDue === 0
-                ? 'PAID IN FULL (SETTLED)'
-                : `PARTIALLY PAID (20% ADVANCE • ₹${b.advancePaid})`;
+                ? 'Paid in Full'
+                : `20% Advance Paid · ₹${b.advancePaid}`;
 
             return (
               <div
                 key={b.id}
-                className="bg-white border border-slate-200 hover:border-slate-300 rounded-3xl p-5 sm:p-6 transition shadow-sm space-y-4"
+                className="bg-white border border-slate-200/90 hover:border-sky-300 rounded-3xl p-5 sm:p-6 transition shadow-xs space-y-4"
               >
-                {/* Top Row: Sequential Booking ID, Voucher / Final GST Invoice Number, Ride Date & Payment/Ride Status */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="text-sm sm:text-base font-black text-slate-950 font-mono bg-amber-400/30 border border-amber-400/60 px-3 py-1 rounded-xl">
-                      Booking ID: {b.id}
-                    </span>
-                    <span
-                      className={`text-xs font-mono font-bold px-2.5 py-1 rounded-lg border ${
-                        isCompleted
-                          ? 'text-emerald-900 bg-emerald-50 border-emerald-200'
-                          : 'text-slate-700 bg-slate-100 border-slate-200'
-                      }`}
-                    >
-                      {isCompleted ? `Final GST Invoice: ${documentRefNumber}` : `Booking Voucher: ${documentRefNumber}`}
-                    </span>
-                    <span className="text-[11px] font-semibold text-slate-500">
-                      Ride Date: {b.pickupDate} • {b.pickupTime}
-                    </span>
+                {/* Clean Light Header Row: Booking ID, Metadata & Single Crisp Status */}
+                <div className="flex flex-wrap items-start sm:items-center justify-between gap-2.5 border-b border-slate-100 pb-3.5">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm sm:text-base font-black text-slate-950 font-mono tabular-nums">
+                        {b.id}
+                      </span>
+                      <span className="text-slate-300">·</span>
+                      <span className="text-xs font-mono font-bold text-slate-600">
+                        {documentRefNumber}
+                      </span>
+                      {b.status === 'confirmed' && (
+                        <>
+                          <span className="text-slate-300">·</span>
+                          <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg font-mono tabular-nums">
+                            <KeyRound className="w-3 h-3 text-amber-700" />
+                            <span>PIN {boardingPin}</span>
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <div className="text-xs font-medium text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span>{b.pickupDate} · {b.pickupTime}</span>
+                      <span className="text-slate-300">·</span>
+                      <span className={isCompleted || b.balanceDue === 0 ? 'text-emerald-700 font-bold' : 'text-sky-800 font-semibold'}>
+                        {paymentStatusLabel}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border ${
-                        isCompleted || b.balanceDue === 0
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                          : 'bg-blue-50 text-blue-800 border-blue-200'
-                      }`}
-                    >
-                      Payment: {paymentStatusLabel}
-                    </span>
+                  <div className="flex items-center gap-2 shrink-0">
                     {b.status === 'completed' && (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] bg-emerald-600 text-white px-3 py-1 rounded-full font-extrabold shadow-2xs">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-white" />
-                        COMPLETED · FINAL GST INVOICE READY
+                      <span className="inline-flex items-center gap-1.5 text-[11px] bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-xl font-extrabold">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Completed · GST Invoice Ready</span>
                       </span>
                     )}
                     {b.status === 'confirmed' && (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] bg-amber-50 text-amber-900 border border-amber-300 px-3 py-1 rounded-full font-extrabold">
-                        <Clock className="w-3.5 h-3.5 text-amber-600" />
-                        CONFIRMED · VOUCHER ISSUED
+                      <span className="inline-flex items-center gap-1.5 text-[11px] bg-sky-50 text-sky-900 border border-sky-200 px-3 py-1 rounded-xl font-extrabold">
+                        <Clock className="w-3.5 h-3.5 text-sky-600" />
+                        <span>Confirmed · Upcoming</span>
                       </span>
                     )}
                     {b.status === 'cancelled' && (
-                      <span className="text-[11px] bg-rose-50 text-rose-700 border border-rose-200 px-3 py-1 rounded-full font-extrabold">
-                        CANCELLED
+                      <span className="text-[11px] bg-rose-50 text-rose-700 border border-rose-200 px-3 py-1 rounded-xl font-extrabold">
+                        Cancelled
                       </span>
                     )}
                   </div>
                 </div>
+
+                {/* Live 4-Stage Booking Progress Bar for Active Confirmed Rides */}
+                {b.status === 'confirmed' && (
+                  <div className="bg-slate-50/90 border border-slate-200/90 rounded-2xl px-3.5 py-3">
+                    <div className="grid grid-cols-4 gap-2 text-center">
+                      {[
+                        { label: 'Confirmed', done: true, active: false },
+                        { label: 'Driver Assigned', done: isDriverAssigned, active: !isDriverAssigned },
+                        { label: 'Pickup Ready', done: false, active: isDriverAssigned },
+                        { label: 'Completed', done: false, active: false }
+                      ].map((step, idx) => (
+                        <div key={step.label} className="flex flex-col items-center">
+                          <span
+                            className={`w-6 h-6 rounded-full text-[11px] font-black flex items-center justify-center border ${
+                              step.done
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : step.active
+                                ? 'bg-amber-400 text-slate-950 border-amber-500'
+                                : 'bg-white text-slate-400 border-slate-300'
+                            }`}
+                          >
+                            {step.done ? <Check className="w-3.5 h-3.5 stroke-[2.5]" /> : idx + 1}
+                          </span>
+                          <span
+                            className={`mt-1 text-[10px] sm:text-[11px] font-bold leading-tight ${
+                              step.done || step.active ? 'text-slate-900' : 'text-slate-500'
+                            }`}
+                          >
+                            {step.label}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Middle Row: Pickup & Drop Locations, Schedule, Chauffeur & Detailed Fare Breakdown */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center text-xs">
@@ -894,16 +936,16 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onTrackBookingOnMap(b)}
-                            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-black text-xs flex items-center gap-1.5 transition cursor-pointer"
+                            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
                           >
-                            <Navigation className="w-3.5 h-3.5 text-amber-400" />
-                            <span>Live Cab Map Tracking</span>
+                            <Navigation className="w-3.5 h-3.5 text-slate-950" />
+                            <span>Live Map Tracking</span>
                           </button>
                         )}
                         {b.driverPhone && (
                           <a
                             href={`tel:+91${b.driverPhone.replace(/\D/g, '').slice(-10)}`}
-                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs flex items-center gap-1.5 transition"
+                            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs flex items-center gap-1.5 transition"
                           >
                             <Phone className="w-3.5 h-3.5" />
                             <span>Call Driver</span>
@@ -911,21 +953,21 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                         )}
                         <a
                           href="tel:+919570571516"
-                          className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs flex items-center gap-1.5 transition"
+                          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 font-extrabold text-xs flex items-center gap-1.5 transition"
                         >
                           <Phone className="w-3.5 h-3.5" />
-                          <span>24x7 Emergency Support</span>
+                          <span>24x7 Support</span>
                         </a>
                       </div>
                     </>
                   ) : (
                     <>
                       <div className="space-y-0.5">
-                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">
-                          Live Driver &amp; Cab Assignment Status
+                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-700">
+                          Chauffeur &amp; Cab Assignment Status
                         </div>
-                        <div className="font-bold text-slate-900">
-                          Verified Chauffeur &amp; Commercial Cab details are updated here and sent via WhatsApp/SMS before pickup.
+                        <div className="font-bold text-slate-800">
+                          Verified chauffeur &amp; commercial cab number are shared 2–3 hrs before pickup via WhatsApp &amp; SMS.
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
@@ -933,18 +975,18 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onTrackBookingOnMap(b)}
-                            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-black text-xs flex items-center gap-1.5 transition cursor-pointer"
+                            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
                           >
-                            <Navigation className="w-3.5 h-3.5 text-amber-400" />
-                            <span>Live Cab Map Tracking</span>
+                            <Navigation className="w-3.5 h-3.5 text-slate-950" />
+                            <span>Live Map Tracking</span>
                           </button>
                         )}
                         <a
                           href="tel:+919570571516"
-                          className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs flex items-center gap-1.5 transition shrink-0"
+                          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 font-extrabold text-xs flex items-center gap-1.5 transition shrink-0"
                         >
                           <Phone className="w-3.5 h-3.5" />
-                          <span>24x7 Emergency Support (+91 9570571516)</span>
+                          <span>24x7 Helpline (+91 9570571516)</span>
                         </a>
                       </div>
                     </>
@@ -1002,13 +1044,13 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                         }
                         onSelectBookingForInvoice(b);
                       }}
-                      className="min-h-[46px] flex items-center gap-2 text-white bg-slate-900 hover:bg-slate-800 px-4 py-2.5 rounded-xl font-black text-xs transition shadow-sm cursor-pointer"
+                      className="min-h-[46px] flex items-center gap-2 text-white bg-sky-700 hover:bg-sky-800 px-4 py-2.5 rounded-xl font-black text-xs transition shadow-2xs cursor-pointer"
                     >
-                      <FileText className="w-4 h-4 text-amber-400 shrink-0" />
+                      <FileText className="w-4 h-4 text-white shrink-0" />
                       <span>
                         {isCompleted
                           ? 'View Final Tax Invoice'
-                          : 'View Booking Confirmed Summary'}
+                          : 'View Ride Details & Voucher'}
                       </span>
                     </button>
 

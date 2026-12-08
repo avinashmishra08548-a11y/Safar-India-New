@@ -2109,6 +2109,13 @@ export default function App() {
             }
             onClose={() => setActiveVoucherBooking(null)}
             onViewMyRides={() => setActiveTab('rides')}
+            onTrackBookingOnMap={(booking) =>
+              setMapModalState({
+                isOpen: true,
+                mode: 'live_tracking',
+                trackingBooking: booking
+              })
+            }
           />
         </Suspense>
       )}

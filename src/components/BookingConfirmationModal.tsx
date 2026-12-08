@@ -11,7 +11,15 @@ import {
   MessageSquare,
   User,
   Phone,
-  Star
+  Star,
+  Copy,
+  Check,
+  Navigation,
+  Clock,
+  ShieldCheck,
+  ChevronDown,
+  ChevronUp,
+  KeyRound
 } from 'lucide-react';
 import { BookingRecord } from '../types';
 import { formatINR } from '../utils/fareCalculator';
@@ -26,6 +34,21 @@ import {
 import { jsPDF } from 'jspdf';
 
 export const OFFICIAL_WHATSAPP_NUMBER = '919570571516';
+
+/**
+ * Deterministic 4-digit start-trip boarding PIN derived from Booking ID
+ * so customers can share it with the chauffeur at pickup to start the ride.
+ */
+export function computeRideBoardingPin(bookingId: string): string {
+  const normalized = String(bookingId || 'SIC1001').toUpperCase().trim();
+  let hash = 2166136261;
+  for (let i = 0; i < normalized.length; i++) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const pin = 1000 + (Math.abs(hash) % 9000);
+  return String(pin);
+}
 
 export interface ItemizedInvoiceBreakup {
   tripDays: number;
@@ -1376,12 +1399,14 @@ interface BookingConfirmationModalProps {
   booking: BookingRecord | null;
   onClose: () => void;
   onViewMyRides: () => void;
+  onTrackBookingOnMap?: (booking: BookingRecord) => void;
 }
 
 export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> = ({
   booking,
   onClose,
-  onViewMyRides
+  onViewMyRides,
+  onTrackBookingOnMap
 }) => {
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [isSharingPdf, setIsSharingPdf] = useState(false);
@@ -1389,6 +1414,8 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
   const [showA4PdfSheet, setShowA4PdfSheet] = useState<boolean>(true);
   const [showBillEditor, setShowBillEditor] = useState<boolean>(false);
   const [customBillOverrides, setCustomBillOverrides] = useState<Partial<BookingRecord>>({});
+  const [copiedBookingId, setCopiedBookingId] = useState<boolean>(false);
+  const [showConfirmedFareBreakup, setShowConfirmedFareBreakup] = useState<boolean>(true);
 
   if (!booking) return null;
 
@@ -1529,11 +1556,31 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
     }
   };
 
+  const boardingPin = computeRideBoardingPin(effectiveBooking.id);
+  const isDriverAssigned = Boolean(effectiveBooking.driverName);
+  const isCancelled = effectiveBooking.status === 'cancelled';
+
+  const handleCopyBookingId = async () => {
+    try {
+      await navigator.clipboard.writeText(effectiveBooking.id);
+      setCopiedBookingId(true);
+      setTimeout(() => setCopiedBookingId(false), 2000);
+    } catch {
+      setCopiedBookingId(false);
+    }
+  };
+
   const handleShareSummaryTextOnWhatsApp = () => {
+    const tollSummaryLine =
+      itemizedBreakup.highwayToll > 0
+        ? `🛣️ *Highway FASTag Toll:* ₹${Number(itemizedBreakup.highwayToll).toLocaleString('en-IN')} (Included)`
+        : `🛣️ *Highway Toll:* Extra (As Per Actuals at Toll Plaza)`;
+
     const summaryLines = [
-      `✅ *SAFAR INDIA CABS — BOOKING CONFIRMED SUMMARY*`,
+      `✅ *SAFAR INDIA CABS — BOOKING CONFIRMED*`,
       `-----------------------------------------`,
       `🆔 *Booking ID:* ${effectiveBooking.id}`,
+      `🔑 *Start-Trip Boarding PIN:* ${boardingPin}`,
       `📍 *Route:* ${effectiveBooking.pickupCity} → ${effectiveBooking.dropCity} (${effectiveBooking.tripType.toUpperCase()} • ${effectiveBooking.distanceKm} KM)`,
       `📅 *Pickup Date & Time:* ${effectiveBooking.pickupDate} at ${effectiveBooking.pickupTime}`,
       `🚕 *Vehicle Type:* ${effectiveBooking.cabName}`,
@@ -1541,104 +1588,284 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
       `-----------------------------------------`,
       `💰 *Total Trip Fare:* ₹${Number(itemizedBreakup.totalFare || 0).toLocaleString('en-IN')}`,
       `✅ *Advance Paid:* ₹${Number(effectiveBooking.advancePaid || 0).toLocaleString('en-IN')}`,
-      `💵 *Remaining Balance (Payable to Driver):* ₹${Number(effectiveBooking.balanceDue || 0).toLocaleString('en-IN')}`,
-      `ℹ️ *Note:* Toll Extra (As Per Actuals).`,
+      `💵 *Remaining Balance (Payable to Chauffeur):* ₹${Number(effectiveBooking.balanceDue || 0).toLocaleString('en-IN')}`,
+      tollSummaryLine,
+      ...(itemizedBreakup.himachalEntryFee > 0
+        ? [`🏔️ *Himachal Entry Parchi:* ₹${Number(itemizedBreakup.himachalEntryFee).toLocaleString('en-IN')} (Included)`]
+        : []),
       effectiveBooking.driverName
-        ? `👨‍✈️ *Assigned Driver:* ${effectiveBooking.driverName} (+91 ${effectiveBooking.driverPhone || ''}) • Cab: ${effectiveBooking.driverVehicleNo || ''}`
-        : `👨‍✈️ *Driver Status:* Chauffeur & vehicle details will be shared prior to pickup.`,
+        ? `👨‍✈️ *Assigned Chauffeur:* ${effectiveBooking.driverName} (+91 ${effectiveBooking.driverPhone || ''}) • Cab: ${effectiveBooking.driverVehicleNo || ''}`
+        : `👨‍✈️ *Chauffeur Status:* Verified chauffeur & cab number will be shared 2–3 hrs prior to pickup.`,
       `📞 *24x7 Helpline:* +91 9570571516`
     ];
     const encoded = encodeURIComponent(summaryLines.join('\n'));
-    const cleanPhone = String(effectiveBooking.customerPhone || '').replace(/\D/g, '').slice(-10);
-    const targetUrl =
-      cleanPhone.length === 10
-        ? `https://api.whatsapp.com/send?phone=91${cleanPhone}&text=${encoded}`
-        : `https://api.whatsapp.com/send?text=${encoded}`;
+    const targetUrl = `https://api.whatsapp.com/send?text=${encoded}`;
+    if (isAndroidOrWebViewEnvironment()) {
+      window.location.href = targetUrl;
+      return;
+    }
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleOpenWhatsAppSupport = () => {
+    const supportMsg = encodeURIComponent(
+      `Hi SafarIndiaCabs Support, I need assistance regarding my confirmed booking:\nBooking ID: ${effectiveBooking.id}\nRoute: ${effectiveBooking.pickupCity} to ${effectiveBooking.dropCity}\nPickup: ${effectiveBooking.pickupDate} at ${effectiveBooking.pickupTime}\nPassenger: ${effectiveBooking.customerName} (+91 ${effectiveBooking.customerPhone})`
+    );
+    const supportUrl = `https://api.whatsapp.com/send?phone=${OFFICIAL_WHATSAPP_NUMBER}&text=${supportMsg}`;
+    if (isAndroidOrWebViewEnvironment()) {
+      window.location.href = supportUrl;
+      return;
+    }
+    window.open(supportUrl, '_blank', 'noopener,noreferrer');
   };
 
   // ============================================================================
   // CASE 1: ACTIVE / CONFIRMED BOOKING (NOT YET COMPLETED BY ADMIN)
-  // Show clean, spacious MakeMyTrip / CabBazaar Style "Booking Confirmed Summary"
-  // Hide full PDF Tax Invoice preview & Download Final Tax Invoice buttons
+  // Enterprise Post-Booking Hub (MakeMyTrip / Savaari / Uber Outstation grade)
   // ============================================================================
   if (!isCompleted) {
+    const progressSteps = [
+      {
+        label: 'Confirmed',
+        sub: 'Payment verified',
+        state: isCancelled ? 'cancelled' : 'done'
+      },
+      {
+        label: 'Chauffeur',
+        sub: isDriverAssigned ? 'Assigned' : 'Assigning',
+        state: isCancelled ? 'pending' : isDriverAssigned ? 'done' : 'active'
+      },
+      {
+        label: 'Pickup',
+        sub: `PIN ${boardingPin}`,
+        state: isCancelled ? 'pending' : isDriverAssigned ? 'active' : 'pending'
+      },
+      {
+        label: 'GST Bill',
+        sub: 'After drop',
+        state: 'pending'
+      }
+    ];
+
+    const cleanDriverPhone = String(effectiveBooking.driverPhone || '').replace(/\D/g, '').slice(-10);
+
     return (
       <div
-        className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs z-[1000000] flex items-start sm:items-center justify-center p-3 sm:p-5 overflow-y-auto animate-in fade-in"
+        className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs z-[1000000] flex items-start sm:items-center justify-center p-2.5 sm:p-5 overflow-y-auto animate-in fade-in"
         onClick={(e) => {
           if (e.target === e.currentTarget) {
             onClose();
           }
         }}
       >
-        <div className="booking-modal-container bg-white border border-slate-200 rounded-3xl w-full max-w-lg my-3 sm:my-auto overflow-hidden shadow-2xl relative animate-in zoom-in-95">
+        <div className="booking-modal-container bg-white border border-slate-200 rounded-3xl w-full max-w-xl my-2 sm:my-auto overflow-hidden shadow-2xl relative animate-in zoom-in-95">
           {/* Top Close (✕) Button */}
           <button
             type="button"
             onClick={onClose}
             aria-label="Close booking summary"
             title="Close Summary"
-            className="absolute top-3.5 right-3.5 w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 text-white border border-white/30 flex items-center justify-center transition active:scale-95 cursor-pointer z-20"
+            className="absolute top-3.5 right-3.5 w-10 h-10 rounded-full bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center shadow-2xs transition active:scale-95 cursor-pointer z-20"
           >
             <X className="w-5 h-5 stroke-[2.5]" />
           </button>
 
-          {/* Clean MakeMyTrip / CabBazaar Style Green Confirmation Header */}
-          <div className="bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-700 px-6 py-5 text-white relative">
-            <div className="flex items-start gap-3.5 pr-8">
-              <div className="w-12 h-12 rounded-2xl bg-white text-emerald-600 flex items-center justify-center shrink-0 shadow-md">
-                <CheckCircle2 className="w-7 h-7 stroke-[2.5]" />
+          {/* Clean Light Enterprise Confirmation Header */}
+          <div className="bg-gradient-to-br from-emerald-50 via-white to-sky-50/70 px-5 sm:px-6 py-5 border-b border-slate-200 relative">
+            <div className="flex items-start gap-3.5 pr-10">
+              <div
+                className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-xs border ${
+                  isCancelled
+                    ? 'bg-rose-50 text-rose-600 border-rose-200'
+                    : 'bg-emerald-600 text-white border-emerald-500'
+                }`}
+              >
+                <CheckCircle2 className="w-7 h-7 stroke-[2.25]" />
               </div>
-              <div className="space-y-1">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/20 text-white text-[10px] font-extrabold uppercase tracking-wider">
-                  <span>SafarIndiaCabs • Instant Confirmation</span>
+              <div className="space-y-1 min-w-0">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">
+                  {isCancelled ? 'SafarIndiaCabs · Booking Cancelled' : 'SafarIndiaCabs · Instant Confirmation'}
                 </div>
-                <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-                  Booking Confirmed Summary
+                <h2 className="text-xl sm:text-2xl font-black tracking-tight text-slate-950 leading-tight">
+                  {isCancelled ? 'Booking Cancelled' : 'Your Cab Ride is Confirmed'}
                 </h2>
-                <p className="text-xs text-emerald-50 font-medium">
-                  Your cab booking is confirmed. Save your Booking ID for tracking.
+                <p className="text-xs text-slate-600 font-medium">
+                  {isCancelled
+                    ? 'This reservation has been cancelled. Contact support for refund queries.'
+                    : 'Advance received & cab reservation locked. WhatsApp confirmation dispatched.'}
                 </p>
               </div>
             </div>
 
-            {/* Booking ID & Status Pill Strip */}
-            <div className="mt-4 pt-3.5 border-t border-white/20 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] uppercase tracking-wider text-emerald-100 font-bold">
-                  Booking ID:
-                </span>
-                <span className="font-mono font-black text-sm sm:text-base bg-white text-slate-950 px-3 py-1 rounded-xl shadow-xs">
-                  {effectiveBooking.id}
-                </span>
+            {/* Booking ID (Copyable) + 4-Digit Start-Trip Boarding PIN */}
+            <div className="mt-4 pt-3.5 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="bg-white border border-slate-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Booking ID
+                  </div>
+                  <div className="font-mono font-black text-sm sm:text-base text-slate-950 tabular-nums">
+                    {effectiveBooking.id}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyBookingId}
+                  className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer shrink-0"
+                >
+                  {copiedBookingId ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span className="text-emerald-700">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 text-slate-600" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
               </div>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider bg-amber-400 text-slate-950 px-3 py-1 rounded-full shadow-xs">
-                ● {effectiveBooking.status === 'cancelled' ? 'Cancelled' : 'Confirmed'}
-              </span>
+
+              {!isCancelled && (
+                <div className="bg-amber-50/90 border border-amber-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1">
+                      <KeyRound className="w-3 h-3 text-amber-700" />
+                      <span>Start-Trip PIN</span>
+                    </div>
+                    <div className="text-[11px] text-amber-900/80 font-medium">
+                      Share with driver at pickup
+                    </div>
+                  </div>
+                  <span className="font-mono font-black text-lg tracking-[0.18em] text-slate-950 bg-white border border-amber-300 px-2.5 py-1 rounded-xl tabular-nums">
+                    {boardingPin}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Summary Body: Route, Vehicle Type, Advance Paid & Remaining Balance */}
+          {/* Body */}
           <div className="p-5 sm:p-6 space-y-4 bg-white text-slate-900">
-            {/* 1. Route & Schedule Card */}
+            {/* 1. Live 4-Stage Booking Progress Stepper */}
+            {!isCancelled && (
+              <div className="bg-slate-50/90 border border-slate-200 rounded-2xl p-3.5 sm:p-4">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                    Live Ride Progress
+                  </span>
+                  <span className="text-[11px] font-bold text-emerald-700">
+                    {isDriverAssigned ? 'Chauffeur Ready' : 'Step 2 of 4 · Dispatching Cab'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {progressSteps.map((step, idx) => {
+                    const isDone = step.state === 'done';
+                    const isActive = step.state === 'active';
+                    return (
+                      <div key={step.label} className="flex flex-col items-center text-center relative">
+                        <div
+                          className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-black border transition ${
+                            isDone
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : isActive
+                              ? 'bg-amber-400 text-slate-950 border-amber-500 ring-4 ring-amber-400/20'
+                              : 'bg-white text-slate-400 border-slate-300'
+                          }`}
+                        >
+                          {isDone ? <Check className="w-4 h-4 stroke-[2.5]" /> : idx + 1}
+                        </div>
+                        <div
+                          className={`mt-1.5 text-[11px] font-extrabold leading-tight ${
+                            isDone || isActive ? 'text-slate-950' : 'text-slate-500'
+                          }`}
+                        >
+                          {step.label}
+                        </div>
+                        <div className="text-[10px] text-slate-500 font-medium leading-tight mt-0.5">
+                          {step.sub}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* 2. Chauffeur & Cab Assignment Card */}
+            {isDriverAssigned ? (
+              <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-3 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
+                      Chauffeur &amp; Cab Assigned ✓
+                    </div>
+                    <div className="text-sm font-black text-slate-950">
+                      {effectiveBooking.driverName}
+                    </div>
+                    <div className="text-xs text-slate-700 font-semibold">
+                      {effectiveBooking.driverVehicleModel || effectiveBooking.cabName}
+                    </div>
+                  </div>
+                  <span className="font-mono font-black text-xs bg-white border border-amber-300 text-slate-950 px-2.5 py-1 rounded-xl shrink-0">
+                    {effectiveBooking.driverVehicleNo || 'Commercial Cab'}
+                  </span>
+                </div>
+                {cleanDriverPhone.length === 10 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <a
+                      href={`tel:+91${cleanDriverPhone}`}
+                      className="min-h-[42px] flex-1 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>Call Driver</span>
+                    </a>
+                    <a
+                      href={`https://api.whatsapp.com/send?phone=91${cleanDriverPhone}&text=${encodeURIComponent(
+                        `Hi ${effectiveBooking.driverName}, I am ${effectiveBooking.customerName} (Booking ${effectiveBooking.id}) for ${effectiveBooking.pickupCity} to ${effectiveBooking.dropCity}.`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[42px] flex-1 px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>WhatsApp Driver</span>
+                    </a>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-4 rounded-2xl bg-sky-50/70 border border-sky-200 text-xs space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-extrabold text-slate-950 flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 text-sky-700 shrink-0" />
+                    <span>Chauffeur Assignment In Progress</span>
+                  </div>
+                  <span className="text-[11px] font-bold text-sky-800">2–3 hrs before pickup</span>
+                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  Your verified chauffeur&apos;s name, mobile number, and commercial cab registration plate will be sent via WhatsApp &amp; SMS and updated live inside <strong>My Rides</strong>.
+                </p>
+              </div>
+            )}
+
+            {/* 3. Route, Schedule & Vehicle Card */}
             <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                  Trip Route &amp; Schedule
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                  Trip Itinerary · {effectiveBooking.distanceKm} KM
                 </span>
-                <span className="text-[11px] font-extrabold text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-0.5 rounded-lg">
+                <span className="text-xs font-extrabold text-sky-800">
                   {effectiveBooking.tripType === 'roundtrip'
                     ? `Round Trip (${itemizedBreakup.tripDays} ${itemizedBreakup.tripDays === 1 ? 'Day' : 'Days'})`
                     : effectiveBooking.tripType === 'local'
-                    ? 'Local Rental (8Hr / 80KM)'
-                    : 'One-Way Intercity'}
-                  {' • '}
-                  {effectiveBooking.distanceKm} KM
+                    ? 'Local Rental'
+                    : 'One-Way Outstation'}
                 </span>
               </div>
 
-              <div className="flex items-center gap-2.5 text-base sm:text-lg font-black text-slate-950">
+              <div className="flex items-center gap-2 text-base font-black text-slate-950">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
                 <span className="truncate">{effectiveBooking.pickupCity}</span>
                 <span className="text-slate-400 shrink-0">→</span>
@@ -1646,11 +1873,11 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
                 <span className="truncate">{effectiveBooking.dropCity}</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200/80 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2.5 border-t border-slate-200/80 text-xs">
                 <div className="flex items-start gap-2">
                   <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                   <div>
-                    <div className="text-[10px] font-bold uppercase text-slate-400">Pickup</div>
+                    <div className="text-[10px] font-bold uppercase text-slate-400">Pickup Point</div>
                     <div className="font-bold text-slate-800">
                       {effectiveBooking.pickupAddress || effectiveBooking.pickupCity}
                     </div>
@@ -1659,7 +1886,7 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
                 <div className="flex items-start gap-2">
                   <MapPin className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                   <div>
-                    <div className="text-[10px] font-bold uppercase text-slate-400">Drop</div>
+                    <div className="text-[10px] font-bold uppercase text-slate-400">Drop Point</div>
                     <div className="font-bold text-slate-800">
                       {effectiveBooking.dropAddress || effectiveBooking.dropCity}
                     </div>
@@ -1667,142 +1894,206 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2.5 border-t border-slate-200/80 text-xs">
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                  <span className="font-bold text-slate-900 font-mono">
+                    {effectiveBooking.pickupDate} · {effectiveBooking.pickupTime}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Car className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                  <span className="font-bold text-slate-900 truncate">
+                    {effectiveBooking.cabName}
+                  </span>
+                </div>
+              </div>
+
               <div className="flex items-center justify-between pt-2 border-t border-slate-200/80 text-xs">
-                <span className="text-slate-500 font-bold flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5 text-[#0F2958]" />
-                  <span>Pickup Date &amp; Time:</span>
+                <span className="text-slate-600 font-medium flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-slate-500" />
+                  <span>{effectiveBooking.customerName}</span>
                 </span>
-                <span className="font-black text-slate-950 font-mono">
-                  {effectiveBooking.pickupDate} • {effectiveBooking.pickupTime}
-                </span>
-              </div>
-            </div>
-
-            {/* 2. Vehicle Type & Passenger Info */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-1">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                  <Car className="w-3.5 h-3.5 text-[#0F2958]" />
-                  <span>Vehicle Type</span>
-                </span>
-                <div className="text-sm font-black text-[#0F2958] leading-snug">
-                  {effectiveBooking.cabName}
-                </div>
-                <div className="text-[11px] font-semibold text-emerald-700">
-                  ✓ AC Commercial Sanitized Cab
-                </div>
-              </div>
-
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-1">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                  <User className="w-3.5 h-3.5 text-[#0F2958]" />
-                  <span>Traveller Details</span>
-                </span>
-                <div className="text-sm font-black text-slate-950 leading-snug">
-                  {effectiveBooking.customerName}
-                </div>
-                <div className="text-xs font-mono font-bold text-slate-700">
+                <span className="font-mono font-bold text-slate-800">
                   +91 {effectiveBooking.customerPhone}
-                </div>
+                </span>
               </div>
             </div>
 
-            {/* 3. Payment Summary: Advance Paid & Remaining Balance */}
+            {/* 4. Light-Theme Complete Payment & Itemized Fare Breakup */}
             <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white shadow-2xs">
-              <div className="bg-slate-900 text-white px-4 py-2.5 text-[11px] font-extrabold uppercase tracking-wider flex items-center justify-between">
-                <span>Payment &amp; Balance Summary</span>
-                <span className="text-amber-400">Driver Allowance Included</span>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowConfirmedFareBreakup((prev) => !prev)}
+                className="w-full bg-slate-50 hover:bg-slate-100/80 text-slate-900 px-4 py-3 border-b border-slate-200 text-xs font-extrabold flex items-center justify-between transition cursor-pointer"
+              >
+                <span>Payment &amp; Itemized Fare Summary</span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-700">
+                  <span>{showConfirmedFareBreakup ? 'Hide Breakup' : 'View Breakup'}</span>
+                  {showConfirmedFareBreakup ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
+                </span>
+              </button>
+
               <div className="p-4 space-y-2.5 text-xs">
-                <div className="flex justify-between items-center text-slate-600">
-                  <span>Total Estimated Trip Fare (Incl. 5% GST):</span>
-                  <span className="font-mono font-black text-sm text-slate-950">
+                {showConfirmedFareBreakup && (
+                  <div className="space-y-1.5 pb-2.5 border-b border-slate-200/80 text-[11px]">
+                    <div className="flex justify-between text-slate-600">
+                      <span>Base Cab Fare ({effectiveBooking.distanceKm} KM):</span>
+                      <span className="font-mono font-bold text-slate-900 tabular-nums">
+                        {formatINR(itemizedBreakup.baseCabFare)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Driver Allowance ({itemizedBreakup.tripDays === 1 ? '1 Day' : `${itemizedBreakup.tripDays} Days`}):</span>
+                      <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                        {formatINR(itemizedBreakup.driverAllowance)} (Included)
+                      </span>
+                    </div>
+                    {itemizedBreakup.hillStationCharge > 0 && (
+                      <div className="flex justify-between text-slate-600">
+                        <span>Hill Station Drive Charge:</span>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums">
+                          {formatINR(itemizedBreakup.hillStationCharge)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-slate-600">
+                      <span>Highway FASTag Toll:</span>
+                      <span
+                        className={`font-mono font-bold tabular-nums ${
+                          itemizedBreakup.highwayToll > 0 ? 'text-emerald-700' : 'text-amber-800'
+                        }`}
+                      >
+                        {itemizedBreakup.highwayToll > 0
+                          ? `${formatINR(itemizedBreakup.highwayToll)} (Included)`
+                          : 'Extra (Paid at Toll Plaza)'}
+                      </span>
+                    </div>
+                    {itemizedBreakup.statePermitTax > 0 && (
+                      <div className="flex justify-between text-slate-600">
+                        <span>State Permit Tax:</span>
+                        <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                          {formatINR(itemizedBreakup.statePermitTax)} (Included)
+                        </span>
+                      </div>
+                    )}
+                    {itemizedBreakup.himachalEntryFee > 0 && (
+                      <div className="flex justify-between text-slate-600">
+                        <span>Himachal Entry Parchi (Border Fee):</span>
+                        <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                          {formatINR(itemizedBreakup.himachalEntryFee)} (Included)
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-slate-600">
+                      <span>GST (5% SAC 996412):</span>
+                      <span className="font-mono font-bold text-slate-900 tabular-nums">
+                        {formatINR(itemizedBreakup.gstAmount)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Parking Charges:</span>
+                      <span className="font-bold text-slate-700">Extra (As per actuals)</span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex justify-between items-center text-slate-700">
+                  <span className="font-bold">Total Trip Fare:</span>
+                  <span className="font-mono font-black text-sm text-slate-950 tabular-nums">
                     {formatINR(itemizedBreakup.totalFare)}
                   </span>
                 </div>
 
-                <div className="flex justify-between items-center bg-emerald-50 border border-emerald-200 text-emerald-900 px-3.5 py-2.5 rounded-xl">
+                <div className="flex justify-between items-center bg-emerald-50 border border-emerald-200 text-emerald-950 px-3.5 py-2.5 rounded-xl">
                   <span className="font-extrabold flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                     <span>Advance Paid:</span>
                   </span>
-                  <span className="font-mono font-black text-sm text-emerald-700">
+                  <span className="font-mono font-black text-sm text-emerald-700 tabular-nums">
                     {formatINR(effectiveBooking.advancePaid)}
                   </span>
                 </div>
 
-                <div className="flex justify-between items-center bg-amber-50 border border-amber-300 text-slate-950 px-3.5 py-2.5 rounded-xl">
-                  <span className="font-extrabold text-[#0F2958]">
-                    Remaining Balance (Payable to Driver):
+                <div className="flex justify-between items-center bg-amber-50 border border-amber-200 text-slate-950 px-3.5 py-2.5 rounded-xl">
+                  <span className="font-extrabold text-slate-900">
+                    Remaining Balance (Pay at Drop):
                   </span>
-                  <span className="font-mono font-black text-sm text-amber-900">
+                  <span className="font-mono font-black text-sm text-amber-900 tabular-nums">
                     {formatINR(effectiveBooking.balanceDue)}
                   </span>
-                </div>
-
-                <div className="text-[11px] text-slate-600 font-semibold pt-1 flex items-center justify-between">
-                  <span>✓ Toll &amp; Parking:</span>
-                  <span className="font-bold text-slate-800">Extra (As Per Actuals)</span>
                 </div>
               </div>
             </div>
 
-            {/* 4. Live Chauffeur Status & Final Invoice Unlock Note */}
-            {effectiveBooking.driverName ? (
-              <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3 text-xs">
-                <div className="space-y-0.5">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
-                    Assigned Chauffeur &amp; Vehicle Details ✓
-                  </div>
-                  <div className="font-black text-slate-950">
-                    {effectiveBooking.driverName} • {effectiveBooking.driverVehicleNo || 'Assigned Cab'}
-                  </div>
-                  <div className="text-[11px] text-slate-700 font-semibold">
-                    {effectiveBooking.driverVehicleModel || effectiveBooking.cabName} • +91 {effectiveBooking.driverPhone}
-                  </div>
-                </div>
-                {effectiveBooking.driverPhone && (
-                  <a
-                    href={`tel:+91${effectiveBooking.driverPhone.replace(/\D/g, '').slice(-10)}`}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs flex items-center gap-1.5 shrink-0"
+            {/* 5. Enterprise Action Suite */}
+            <div className="space-y-2.5 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {onTrackBookingOnMap && !isCancelled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onTrackBookingOnMap(effectiveBooking);
+                    }}
+                    className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs sm:text-sm transition flex items-center justify-center gap-2 shadow-xs cursor-pointer"
                   >
-                    <Phone className="w-3.5 h-3.5" />
-                    <span>Call Driver</span>
-                  </a>
+                    <Navigation className="w-4 h-4 shrink-0" />
+                    <span>Live Route &amp; Map Tracking</span>
+                  </button>
                 )}
-              </div>
-            ) : (
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-1">
-                <div className="font-extrabold text-slate-900">
-                  👨‍✈️ Driver &amp; Vehicle Assignment Status
-                </div>
-                <p className="text-[11px] text-slate-600 leading-relaxed">
-                  Verified Chauffeur &amp; Cab Number will be assigned and updated live in <strong>My Rides</strong> prior to your scheduled pickup. Official Final Tax Invoice (PDF) will be unlocked once your ride is marked <strong>COMPLETED</strong>.
-                </p>
-              </div>
-            )}
 
-            {/* Action Buttons */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onViewMyRides();
-                }}
-                className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-[#081C44] hover:bg-slate-800 text-amber-400 font-black text-xs sm:text-sm transition flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-              >
-                <span>Go to My Rides</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onViewMyRides();
+                  }}
+                  className={`w-full min-h-[46px] py-3 px-4 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-black text-xs sm:text-sm transition flex items-center justify-center gap-2 shadow-xs cursor-pointer ${
+                    !onTrackBookingOnMap || isCancelled ? 'sm:col-span-2' : ''
+                  }`}
+                >
+                  <span>Manage in My Rides</span>
+                </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={handleShareSummaryTextOnWhatsApp}
-                className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm transition flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-              >
-                <Share2 className="w-4 h-4 text-white shrink-0" />
-                <span>Share Summary on WhatsApp</span>
-              </button>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleShareSummaryTextOnWhatsApp}
+                  className="min-h-[44px] py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Share on WhatsApp</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenWhatsAppSupport}
+                  className="min-h-[44px] py-2.5 px-3 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>Modify / Help Desk</span>
+                </button>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Free cancellation up to 6 hrs before pickup</span>
+                </span>
+                <a
+                  href="tel:+919570571516"
+                  className="font-bold text-sky-700 hover:underline inline-flex items-center gap-1"
+                >
+                  <Phone className="w-3 h-3" />
+                  <span>24x7 Helpline: +91 9570571516</span>
+                </a>
+              </div>
             </div>
           </div>
         </div>

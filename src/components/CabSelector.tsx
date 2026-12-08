@@ -445,67 +445,40 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
               role="switch"
               aria-checked={includeTolls}
               onClick={() => setIncludeTolls(!includeTolls)}
-              className={`rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 border transition cursor-pointer shadow-2xs text-left ${
+              className={`rounded-2xl px-4 py-3 flex items-center justify-between gap-3 border transition cursor-pointer shadow-2xs text-left ${
                 includeTolls
                   ? 'bg-sky-50 border-sky-300 text-sky-950'
                   : 'bg-[#FDFBF7] border-amber-200/90 text-slate-900 hover:border-sky-300'
               }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-3 min-w-0">
                 <span
-                  className={`w-9 h-5 rounded-full p-0.5 flex items-center transition-colors shrink-0 ${
+                  className={`w-10 h-5.5 rounded-full p-0.5 flex items-center transition-colors shrink-0 ${
                     includeTolls ? 'bg-sky-600 justify-end' : 'bg-slate-300 justify-start'
                   }`}
                 >
-                  <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+                  <span className="w-4.5 h-4.5 rounded-full bg-white shadow-xs" />
                 </span>
                 <div className="min-w-0">
-                  <div className="text-xs font-extrabold tracking-tight flex items-center gap-1.5 flex-wrap">
-                    <span>
-                      {includeTolls
-                        ? 'Toll Charges Included in Total Fare'
-                        : 'Paid Separately at Toll Plaza'}
-                    </span>
-                    <span
-                      className={`text-[10px] font-mono font-black px-1.5 py-0.5 rounded-md inline-flex items-center gap-1 ${
-                        includeTolls
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-sky-100/80 text-sky-900'
-                      }`}
-                    >
-                      {isCalculatingToll ? (
-                        <>
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>Calculating...</span>
-                        </>
-                      ) : displayRouteTollInr > 0 ? (
-                        `${includeTolls ? '' : '+'}₹${displayRouteTollInr.toLocaleString('en-IN')} FASTag`
-                      ) : (
-                        '₹0'
-                      )}
-                    </span>
+                  <div className="text-xs sm:text-[13px] font-extrabold tracking-tight text-slate-900">
+                    {includeTolls
+                      ? 'Highway Toll Included in Fare'
+                      : 'Include Highway Toll in Fare'}
                   </div>
-                  <div className="text-[10px] font-semibold text-slate-600">
-                    {isCalculatingToll
-                      ? 'Fetching live FASTag toll rates for this route...'
-                      : includeTolls
-                      ? `${
-                          sampleFare.tollSource === 'google_routes'
-                            ? 'Live Google Maps FASTag toll added to total fare'
-                            : sampleFare.tollSource === 'tollguru'
-                            ? 'Live FASTag toll added to total fare'
-                            : 'Verified NHAI FASTag toll added to total fare'
-                        } · Parking extra`
-                      : `Toggle ON to include ${
-                          sampleFare.tollSource === 'google_routes'
-                            ? 'Live Google Maps'
-                            : sampleFare.tollSource === 'tollguru'
-                            ? 'Live'
-                            : 'Verified NHAI'
-                        } FASTag toll in total fare`}
+                  <div className="text-[11px] font-medium text-slate-600">
+                    {includeTolls
+                      ? 'FASTag toll added to total fare · Check exact amount in fare breakup below'
+                      : 'Turn ON to include FASTag toll · Exact amount shown in fare breakup below'}
                   </div>
                 </div>
               </div>
+              <span
+                className={`text-[11px] font-extrabold shrink-0 ${
+                  includeTolls ? 'text-emerald-700' : 'text-sky-700'
+                }`}
+              >
+                {includeTolls ? 'ON' : 'OFF'}
+              </span>
             </button>
           )}
         </div>
@@ -887,28 +860,16 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                       />
                       <span>
                         {includeTolls
-                          ? 'TOLL INCLUDED IN TOTAL FARE'
-                          : 'PAID SEPARATELY AT TOLL PLAZA'}
+                          ? 'Highway Toll Included'
+                          : 'Include Highway Toll'}
                       </span>
                     </span>
-                    <span className="text-[10px] font-bold whitespace-nowrap inline-flex items-center gap-1">
-                      {isCalculatingToll ? (
-                        <>
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>Calculating...</span>
-                        </>
-                      ) : (() => {
-                        const cardTollInr = Math.max(
-                          0,
-                          Math.round(Number(activeFare.estimatedTollInr ?? 0))
-                        );
-                        if (includeTolls) {
-                          return `₹${cardTollInr.toLocaleString('en-IN')} FASTag`;
-                        }
-                        return cardTollInr > 0
-                          ? `+₹${cardTollInr.toLocaleString('en-IN')} to include`
-                          : '₹0 · As Per Actuals';
-                      })()}
+                    <span
+                      className={`text-[11px] font-extrabold whitespace-nowrap ${
+                        includeTolls ? 'text-emerald-700' : 'text-sky-700'
+                      }`}
+                    >
+                      {includeTolls ? 'Included' : 'Tap to Add'}
                     </span>
                   </button>
                 ) : (

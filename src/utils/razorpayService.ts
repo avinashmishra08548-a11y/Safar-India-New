@@ -392,6 +392,8 @@ export interface DynamicQrCodeResponse {
   fareSummary?: CreateOrderServerResponse['fareSummary'];
   qrApiSupported?: boolean;
   canUseCheckoutQr?: boolean;
+  qrUnavailableCode?: string;
+  reason?: string;
   errorCode?: string;
   error?: string;
 }

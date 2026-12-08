@@ -1705,24 +1705,28 @@ export default async function handler(req, res) {
           success: true,
           qrApiSupported: false,
           canUseCheckoutQr: true,
+          qrUnavailableCode: 'MISSING_SECRET',
           bookingId: cleanBookingId,
           amountInPaise,
           amountInRupees: payableRupees,
           verificationToken,
           fareSummary,
           reason:
-            'Server-side QR API requires RAZORPAY_KEY_SECRET in environment variables. Click below to open Razorpay Checkout with UPI QR & UPI.'
+            'Inline Razorpay QR requires RAZORPAY_KEY_SECRET on the server. Use Razorpay UPI QR Checkout below to pay securely.'
         });
       }
 
       const closeByUnix = Math.floor(Date.now() / 1000) + 900;
+      const safePickupShort = String(pickupCity || '').trim().slice(0, 80);
+      const safeDropShort = String(dropCity || '').trim().slice(0, 80);
+      const safeQrDescription = `SafarIndiaCabs ${cleanBookingId} (${safePickupShort} to ${safeDropShort})`.slice(0, 240);
       const qrRequestPayload = {
         type: 'upi_qr',
         name: 'Safar India Cabs',
         usage: 'single_use',
         fixed_amount: true,
         payment_amount: amountInPaise,
-        description: `SafarIndiaCabs Booking ${cleanBookingId} (${pickupCity} to ${dropCity})`,
+        description: safeQrDescription,
         close_by: closeByUnix,
         notes: {
           booking_id: cleanBookingId,
@@ -1733,7 +1737,7 @@ export default async function handler(req, res) {
           advance_paid_rupees: String(payableRupees),
           balance_due_rupees: String(finalBalanceDue),
           customer_info: `${String(customerName).trim().slice(0, 70)}|${cleanPhone}|${String(customerEmail || '').trim().slice(0, 70)}`,
-          route_info: `${String(tripType)}|${String(pickupCity).slice(0, 70)}|${String(dropCity).slice(0, 70)}|${String(serverFare.distanceKm || distanceKm)}`
+          route_info: `${String(tripType)}|${safePickupShort.slice(0, 65)}|${safeDropShort.slice(0, 65)}|${String(serverFare.distanceKm || distanceKm)}`
         }
       };
 
@@ -1812,6 +1816,18 @@ export default async function handler(req, res) {
         });
       }
 
+      const normalizedErr = String(lastQrError || '').toLowerCase();
+      const qrUnavailableCode =
+        lastQrStatus === 401 || lastQrStatus === 403
+          ? 'RAZORPAY_AUTH_ERROR'
+          : normalizedErr.includes('not enabled') ||
+            normalizedErr.includes('not active') ||
+            normalizedErr.includes('not allowed') ||
+            normalizedErr.includes('permission') ||
+            lastQrStatus === 400
+          ? 'QR_PRODUCT_NOT_ENABLED'
+          : 'RAZORPAY_API_ERROR';
+
       appendPaymentAuditLog({
         bookingId: cleanBookingId,
         customerName,
@@ -1831,14 +1847,16 @@ export default async function handler(req, res) {
         success: true,
         qrApiSupported: false,
         canUseCheckoutQr: true,
+        qrUnavailableCode,
         bookingId: cleanBookingId,
         amountInPaise,
         amountInRupees: payableRupees,
         verificationToken,
         fareSummary,
         reason:
-          lastQrError ||
-          'Direct QR Code API is not enabled on this Razorpay merchant key/mode. Opening official Razorpay Checkout for UPI QR & UPI payment.'
+          qrUnavailableCode === 'QR_PRODUCT_NOT_ENABLED'
+            ? 'Direct QR API is not yet activated on this Razorpay account. Tap below to pay instantly via Razorpay UPI QR Checkout.'
+            : 'Direct QR image service is temporarily unavailable. Tap below to open official Razorpay UPI QR Checkout.'
       });
     }
 

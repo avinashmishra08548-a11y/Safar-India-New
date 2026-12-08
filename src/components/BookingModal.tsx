@@ -11,7 +11,8 @@ import {
   AlertCircle,
   Tag,
   RefreshCw,
-  Clock
+  Clock,
+  Download
 } from 'lucide-react';
 import { CabVehicle, CustomerUser, TripType, BookingRecord } from '../types';
 import {
@@ -236,6 +237,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   } | null>(null);
   const [qrSecondsRemaining, setQrSecondsRemaining] = useState<number>(0);
   const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
+  const [qrFallbackNotice, setQrFallbackNotice] = useState<{
+    reason: string;
+    code?: string;
+  } | null>(null);
 
   // Pending / Processing payment recovery state
   const [pendingVerification, setPendingVerification] = useState<{
@@ -262,6 +267,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       setErrorMessage('');
       setIsProcessing(false);
       setActiveDynamicQr(null);
+      setQrFallbackNotice(null);
       setPendingVerification(null);
       hasReservedSessionIdRef.current = false;
       setSessionBookingId(peekNextSequentialBookingId());
@@ -634,7 +640,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       } else if (statusRes.status === 'expired') {
         setActiveDynamicQr((prev) => (prev ? { ...prev, status: 'expired' } : null));
       }
-    }, 4000);
+    }, 3000);
 
     return () => {
       clearInterval(timerInterval);
@@ -726,6 +732,26 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     }
   };
 
+  const handleSaveQrImage = useCallback(() => {
+    if (!activeDynamicQr?.imageUrl) return;
+    const rawUrl = String(activeDynamicQr.imageUrl).trim();
+    const isSafeUrl =
+      rawUrl.startsWith('https://') || rawUrl.startsWith('data:image/');
+    if (!isSafeUrl) return;
+    try {
+      const link = document.createElement('a');
+      link.href = rawUrl;
+      link.download = `SafarIndiaCabs-QR-${activeDynamicQr.bookingId}.png`;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch {
+      // Fallback: ignore if browser blocks programmatic download
+    }
+  }, [activeDynamicQr]);
+
   const handleGenerateOfficialDynamicQr = async (forceNewQr = false) => {
     if (isProcessing) return;
     const cleanPhone = validatePassengerForm();
@@ -733,6 +759,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
     setSelectedGatewayMethod('qr');
     setErrorMessage('');
+    setQrFallbackNotice(null);
     setIsProcessing(true);
     setProcessingStatus('Generating official Razorpay Dynamic UPI QR Code...');
 
@@ -792,20 +819,32 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           imageUrl: qrRes.imageUrl,
           amountInRupees: qrRes.amountInRupees || payableNowAmount,
           bookingId: qrRes.bookingId || bookingId,
-          closeBy: qrRes.closeBy || Math.floor(Date.now() / 1000) + 600,
+          closeBy: qrRes.closeBy || Math.floor(Date.now() / 1000) + 900,
           status: 'active'
         });
+        setQrFallbackNotice(null);
         setIsProcessing(false);
         return;
       }
 
-      // If standalone QR API (/v1/payments/qr_codes) is not enabled on the merchant account,
-      // launch official Razorpay Checkout with UPI QR & UPI enabled (never fake a QR code!)
+      // Keep the user inside the clean inline QR box with a one-tap official Razorpay UPI QR Checkout CTA
+      // instead of abruptly hijacking with a popup that triggers a red error if dismissed.
       setIsProcessing(false);
-      await handlePayAndConfirm('qr', true);
+      setQrFallbackNotice({
+        code: qrRes.qrUnavailableCode,
+        reason:
+          qrRes.reason ||
+          qrRes.error ||
+          'Direct inline QR is ready via Razorpay UPI QR Checkout. Tap below to scan and pay securely.'
+      });
     } catch (err: any) {
       setIsProcessing(false);
-      setErrorMessage(err?.message || 'Unable to generate Dynamic UPI QR Code. Please try again.');
+      setQrFallbackNotice({
+        code: 'NETWORK_FALLBACK',
+        reason:
+          err?.message ||
+          'Direct QR image could not load right now. Tap below to open Razorpay UPI QR Checkout.'
+      });
     }
   };
 
@@ -970,7 +1009,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   Confirm Cab Booking &amp; Payment
                 </h3>
                 <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-100 border border-amber-300 text-amber-900 font-mono font-black text-[11px]">
-                  ID: {peekNextSequentialBookingId()}
+                  ID: {sessionBookingId}
                 </span>
               </div>
               <p className="text-[11px] sm:text-xs text-slate-500 font-medium truncate">
@@ -1512,15 +1551,39 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               {tripType !== 'local' && (
-                <div className="flex items-center justify-between p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 select-none sm:col-span-2">
-                  <span className="flex items-center gap-2">
-                    <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span className="font-extrabold text-emerald-950">
-                      TOLL &amp; PARKING EXTRA
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={includeTollsState}
+                  onClick={() => handleToggleIncludeTolls(!includeTollsState)}
+                  className={`flex items-center justify-between p-3 rounded-xl border transition cursor-pointer text-left sm:col-span-2 ${
+                    includeTollsState
+                      ? 'border-emerald-200 bg-emerald-50/85 text-emerald-950'
+                      : 'border-sky-200 bg-sky-50/70 text-slate-900 hover:border-sky-300'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <span
+                      className={`w-9 h-5 rounded-full p-0.5 flex items-center transition-colors shrink-0 ${
+                        includeTollsState ? 'bg-emerald-600 justify-end' : 'bg-slate-300 justify-start'
+                      }`}
+                    >
+                      <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+                    </span>
+                    <span className="font-extrabold">
+                      {includeTollsState
+                        ? 'Highway Toll Included in Fare'
+                        : 'Include Highway Toll in Fare'}
                     </span>
                   </span>
-                  <span className="font-bold text-[11px] text-emerald-700 whitespace-nowrap">As Per Actuals</span>
-                </div>
+                  <span
+                    className={`font-extrabold text-[11px] whitespace-nowrap ${
+                      includeTollsState ? 'text-emerald-700' : 'text-sky-700'
+                    }`}
+                  >
+                    {includeTollsState ? 'Included' : 'OFF · Paid at Plaza'}
+                  </span>
+                </button>
               )}
 
               <label className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer hover:border-amber-400 transition">
@@ -1640,17 +1703,20 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                     disabled={isProcessing}
                     onClick={() => {
                       setSelectedGatewayMethod(method.id);
-                      if (method.id !== 'qr' && activeDynamicQr) {
-                        closeDynamicQrOnServer({
-                          qrId: activeDynamicQr.qrId,
-                          bookingId: activeDynamicQr.bookingId,
-                          paymentMode
-                        }).catch(() => {});
-                        setActiveDynamicQr(null);
+                      setErrorMessage('');
+                      if (method.id !== 'qr') {
+                        setQrFallbackNotice(null);
+                        if (activeDynamicQr) {
+                          closeDynamicQrOnServer({
+                            qrId: activeDynamicQr.qrId,
+                            bookingId: activeDynamicQr.bookingId,
+                            paymentMode
+                          }).catch(() => {});
+                          setActiveDynamicQr(null);
+                        }
                       }
-                      handlePayAndConfirm(method.id);
                     }}
-                    className={`px-3 py-2.5 rounded-xl text-left transition-all flex items-center justify-between gap-2 cursor-pointer active:scale-95 ${
+                    className={`min-h-[48px] px-3 py-2.5 rounded-xl text-left transition-all flex items-center justify-between gap-2 cursor-pointer active:scale-95 ${
                       isSelected
                         ? 'bg-amber-400/20 border-2 border-amber-500 text-slate-950 shadow-xs ring-2 ring-amber-400/25'
                         : 'bg-white border border-slate-200 hover:border-amber-400 text-slate-800 shadow-2xs'
@@ -1674,7 +1740,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                       </span>
                     </span>
                     {isSelected && (
-                      <CheckCircle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                      <CheckCircle className="w-4 h-4 text-amber-700 shrink-0" />
                     )}
                   </button>
                 );
@@ -1690,106 +1756,161 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                       <div className="text-left">
                         <div className="text-xs font-black text-slate-950 flex items-center gap-1.5">
                           <QrCode className="w-4 h-4 text-amber-600 shrink-0" />
-                          <span>Official Razorpay Dynamic UPI QR</span>
+                          <span>Scan &amp; Pay via UPI QR</span>
                         </div>
                         <p className="text-[11px] text-slate-600">
-                          Locked Amount{' '}
-                          <strong className="text-slate-950">{formatINR(activeDynamicQr.amountInRupees)}</strong> · Booking ID{' '}
-                          <strong className="font-mono text-slate-950">{activeDynamicQr.bookingId}</strong>
+                          Booking ID <strong className="font-mono text-slate-950">{activeDynamicQr.bookingId}</strong> · Single-use merchant QR
                         </p>
                       </div>
-                      <span className="px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 font-black text-xs font-mono">
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 font-black text-xs font-mono tabular-nums">
                         {formatINR(activeDynamicQr.amountInRupees)}
                       </span>
                     </div>
 
                     {activeDynamicQr.status === 'active' ? (
                       <>
-                        <div className="p-3 bg-white border-2 border-slate-200 rounded-2xl shadow-xs inline-flex flex-col items-center">
+                        <div className="p-3.5 bg-white border-2 border-slate-200 rounded-2xl shadow-xs inline-flex flex-col items-center">
                           <img
                             src={activeDynamicQr.imageUrl}
                             alt={`Razorpay Dynamic UPI QR for ${activeDynamicQr.bookingId}`}
                             className="w-52 h-52 sm:w-56 sm:h-56 object-contain rounded-lg"
                             onError={() => {
                               setActiveDynamicQr(null);
-                              handlePayAndConfirm('qr', true);
+                              setQrFallbackNotice({
+                                code: 'QR_IMAGE_LOAD_ERROR',
+                                reason: 'QR image could not load in browser. Tap below to open Razorpay UPI QR Checkout.'
+                              });
                             }}
                           />
-                          <div className="mt-2 flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+                          <div className="mt-2.5 flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200 tabular-nums">
                             <Clock className="w-3.5 h-3.5 text-emerald-600" />
                             <span>
-                              Valid for {Math.floor(qrSecondsRemaining / 60)}:
-                              {String(qrSecondsRemaining % 60).padStart(2, '0')} · Auto-verifying payment...
+                              Expires in {Math.floor(qrSecondsRemaining / 60)}:
+                              {String(qrSecondsRemaining % 60).padStart(2, '0')} · Auto-verifying payment
                             </span>
                           </div>
                         </div>
 
-                        <p className="text-xs text-slate-600 max-w-md">
-                          Scan with <strong>Google Pay, PhonePe, Paytm, or BHIM</strong>. Your booking will confirm automatically as soon as payment succeeds.
-                        </p>
+                        <div className="text-[11px] text-slate-600 max-w-md space-y-1">
+                          <p>
+                            Scan with <strong className="text-slate-900">Google Pay · PhonePe · Paytm · BHIM</strong>
+                          </p>
+                          <p className="text-slate-500">
+                            Booking confirms automatically the moment your UPI payment succeeds.
+                          </p>
+                        </div>
 
                         <div className="flex flex-wrap items-center justify-center gap-2 w-full pt-1">
                           <button
                             type="button"
                             disabled={isCheckingStatus}
                             onClick={handleManualStatusCheck}
-                            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black text-xs transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black text-xs transition flex items-center gap-1.5 cursor-pointer shadow-xs"
                           >
                             {isCheckingStatus ? (
                               <Loader2 className="w-4 h-4 animate-spin" />
                             ) : (
                               <CheckCircle className="w-4 h-4" />
                             )}
-                            <span>I Have Paid — Verify Status Now</span>
+                            <span>I Have Paid — Verify Now</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleSaveQrImage}
+                            className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5 text-sky-700" />
+                            <span>Save QR Image</span>
                           </button>
                           <button
                             type="button"
                             disabled={isProcessing}
                             onClick={() => handlePayAndConfirm('qr', true)}
-                            className="px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
+                            className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
                           >
-                            <QrCode className="w-3.5 h-3.5" />
-                            <span>Open in Razorpay Checkout</span>
+                            <QrCode className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Razorpay Checkout QR</span>
                           </button>
                         </div>
                       </>
                     ) : (
                       <div className="py-4 space-y-3">
                         <div className="text-xs font-extrabold text-rose-700 bg-rose-50 border border-rose-200 px-3 py-2 rounded-xl">
-                          This Dynamic QR Code has expired. Please generate a fresh QR code to pay.
+                          This Dynamic QR Code has expired. Generate a fresh QR code to complete payment.
                         </div>
                         <button
                           type="button"
                           disabled={isProcessing}
                           onClick={() => handleGenerateOfficialDynamicQr(true)}
-                          className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs transition inline-flex items-center gap-2 cursor-pointer shadow-xs"
+                          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs transition inline-flex items-center gap-2 cursor-pointer shadow-xs"
                         >
                           <RefreshCw className="w-4 h-4" />
-                          <span>Generate Fresh Razorpay QR ({formatINR(payableNowAmount)})</span>
+                          <span>Generate Fresh QR ({formatINR(payableNowAmount)})</span>
                         </button>
                       </div>
                     )}
                   </div>
+                ) : qrFallbackNotice ? (
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1 text-xs">
+                        <div className="font-black text-slate-950 flex items-center gap-1.5">
+                          <QrCode className="w-4 h-4 text-sky-700 shrink-0" />
+                          <span>Razorpay Official UPI QR Checkout Ready</span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          {qrFallbackNotice.reason}
+                        </p>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 font-black text-xs font-mono tabular-nums shrink-0">
+                        {formatINR(payableNowAmount)}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isProcessing}
+                        onClick={() => handlePayAndConfirm('qr', true)}
+                        className="min-h-[44px] flex-1 px-4 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-black text-xs transition flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                      >
+                        <QrCode className="w-4 h-4" />
+                        <span>Open Razorpay UPI QR &amp; Scan ({formatINR(payableNowAmount)})</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isProcessing}
+                        onClick={() => handleGenerateOfficialDynamicQr(true)}
+                        className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Retry Inline QR</span>
+                      </button>
+                    </div>
+                  </div>
                 ) : (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-0.5 text-xs">
+                    <div className="space-y-1 text-xs">
                       <div className="font-black text-slate-950 flex items-center gap-1.5">
                         <QrCode className="w-4 h-4 text-amber-600 shrink-0" />
-                        <span>Official Razorpay Dynamic UPI QR Code ({formatINR(payableNowAmount)})</span>
+                        <span>Instant Dynamic UPI QR ({formatINR(payableNowAmount)})</span>
                       </div>
                       <p className="text-[11px] text-slate-600">
-                        Generates a verified single-use Razorpay Merchant QR for Booking ID{' '}
-                        <strong className="font-mono text-slate-900">{sessionBookingId}</strong> — works with Paytm, PhonePe, Google Pay &amp; BHIM.
+                        Generates a verified Razorpay QR for Booking ID{' '}
+                        <strong className="font-mono text-slate-900">{sessionBookingId}</strong> — scan with GPay, PhonePe, Paytm or BHIM.
                       </p>
                     </div>
                     <button
                       type="button"
                       disabled={isProcessing}
                       onClick={() => handleGenerateOfficialDynamicQr(false)}
-                      className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-black text-xs transition flex items-center justify-center gap-2 cursor-pointer shrink-0 shadow-xs"
+                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-black text-xs transition flex items-center justify-center gap-2 cursor-pointer shrink-0 shadow-xs"
                     >
-                      <QrCode className="w-4 h-4 text-amber-400" />
-                      <span>Generate Razorpay QR ({formatINR(payableNowAmount)})</span>
+                      {isProcessing ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <QrCode className="w-4 h-4" />
+                      )}
+                      <span>Generate QR Code ({formatINR(payableNowAmount)})</span>
                     </button>
                   </div>
                 )}
@@ -1801,7 +1922,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               <div className="text-slate-600 font-medium">
                 Payable Now ({paymentMode === 'advance_20' ? '20% Advance' : '100% Full Fare'}):
               </div>
-              <div className="font-black text-slate-950 text-sm">
+              <div className="font-black text-slate-950 text-sm font-mono tabular-nums">
                 {formatINR(payableNowAmount)}
               </div>
             </div>
@@ -1903,18 +2024,45 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             )}
           </div>
 
-          {/* Primary Action Button: Pay & Confirm -> Razorpay Standard Checkout */}
+          {/* Primary Action Button: Context-aware for QR vs Instant UPI/Card */}
           <div className="pt-1">
             <button
               type="button"
-              disabled={isProcessing}
-              onClick={() => handlePayAndConfirm()}
-              className="w-full py-4 px-6 rounded-2xl bg-amber-400 hover:bg-amber-500 disabled:opacity-60 text-slate-950 font-black text-sm sm:text-base transition shadow-md hover:shadow-lg flex items-center justify-center gap-2 active:scale-98 cursor-pointer"
+              disabled={isProcessing || isCheckingStatus}
+              onClick={() => {
+                if (selectedGatewayMethod === 'qr') {
+                  if (activeDynamicQr?.status === 'active') {
+                    handleManualStatusCheck();
+                  } else if (qrFallbackNotice) {
+                    handlePayAndConfirm('qr', true);
+                  } else {
+                    handleGenerateOfficialDynamicQr(false);
+                  }
+                } else {
+                  handlePayAndConfirm();
+                }
+              }}
+              className="w-full min-h-[52px] py-4 px-6 rounded-2xl bg-amber-400 hover:bg-amber-500 disabled:opacity-60 text-slate-950 font-black text-sm sm:text-base transition shadow-md hover:shadow-lg flex items-center justify-center gap-2 active:scale-98 cursor-pointer"
             >
-              {isProcessing ? (
+              {isProcessing || isCheckingStatus ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin text-slate-950" />
-                  <span>{processingStatus}</span>
+                  <span>{isCheckingStatus ? 'Verifying payment status...' : processingStatus}</span>
+                </>
+              ) : selectedGatewayMethod === 'qr' && activeDynamicQr?.status === 'active' ? (
+                <>
+                  <CheckCircle className="w-5 h-5 text-slate-950" />
+                  <span>I Have Paid — Verify Payment ({formatINR(payableNowAmount)})</span>
+                </>
+              ) : selectedGatewayMethod === 'qr' && qrFallbackNotice ? (
+                <>
+                  <QrCode className="w-5 h-5 text-slate-950" />
+                  <span>Open Razorpay UPI QR ({formatINR(payableNowAmount)})</span>
+                </>
+              ) : selectedGatewayMethod === 'qr' ? (
+                <>
+                  <QrCode className="w-5 h-5 text-slate-950" />
+                  <span>Generate UPI QR Code ({formatINR(payableNowAmount)})</span>
                 </>
               ) : (
                 <>
