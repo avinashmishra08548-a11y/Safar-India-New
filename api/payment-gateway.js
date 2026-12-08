@@ -1522,9 +1522,13 @@ export default async function handler(req, res) {
     }
 
     // =========================================================================
-    // 3. CREATE OFFICIAL RAZORPAY DYNAMIC UPI QR CODE (/v1/payments/qr_codes)
+    // 3. CREATE OFFICIAL RAZORPAY DYNAMIC UPI QR CODE (/api/create-qr or action='create_qr')
     // =========================================================================
-    if (action === 'create_qr') {
+    if (
+      action === 'create_qr' ||
+      queryEndpoint === 'create-qr' ||
+      reqUrl.includes('/create-qr')
+    ) {
       const {
         bookingId,
         tripType = 'oneway',
@@ -1706,13 +1710,15 @@ export default async function handler(req, res) {
           qrApiSupported: false,
           canUseCheckoutQr: true,
           qrUnavailableCode: 'MISSING_SECRET',
+          razorpayHttpStatus: 0,
+          razorpayError: 'RAZORPAY_KEY_SECRET is not configured in server environment variables.',
           bookingId: cleanBookingId,
           amountInPaise,
           amountInRupees: payableRupees,
           verificationToken,
           fareSummary,
           reason:
-            'Inline Razorpay QR requires RAZORPAY_KEY_SECRET on the server. Use Razorpay UPI QR Checkout below to pay securely.'
+            'RAZORPAY_KEY_SECRET is not configured on server environment variables.'
         });
       }
 
@@ -1743,19 +1749,34 @@ export default async function handler(req, res) {
 
       let qrData = null;
       let lastQrError = '';
+      let lastQrCode = '';
       let lastQrStatus = 0;
 
       for (const candidate of candidateKeys) {
         const basicAuth = Buffer.from(`${candidate.keyId}:${keySecret}`).toString('base64');
-        const qrRes = await fetch(`${RAZORPAY_API_BASE}/payments/qr_codes`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Authorization: `Basic ${basicAuth}`
-          },
-          body: JSON.stringify(qrRequestPayload)
-        }).catch(() => null);
+        const controller = new AbortController();
+        const timeoutHandle = setTimeout(() => controller.abort(), 8500);
+        let qrRes = null;
+        try {
+          qrRes = await fetch(`${RAZORPAY_API_BASE}/payments/qr_codes`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              Authorization: `Basic ${basicAuth}`
+            },
+            body: JSON.stringify(qrRequestPayload),
+            signal: controller.signal
+          });
+        } catch (fetchErr) {
+          lastQrError =
+            fetchErr?.name === 'AbortError'
+              ? 'Razorpay QR API request timed out after 8.5s'
+              : `Network error contacting Razorpay QR API: ${fetchErr?.message || 'fetch failed'}`;
+          lastQrStatus = 0;
+        } finally {
+          clearTimeout(timeoutHandle);
+        }
 
         if (!qrRes) continue;
         lastQrStatus = qrRes.status;
@@ -1766,9 +1787,11 @@ export default async function handler(req, res) {
           break;
         }
 
+        lastQrCode = parsed?.error?.code || '';
         lastQrError =
           parsed?.error?.description ||
           parsed?.error?.reason ||
+          (parsed?.error?.code ? `${parsed.error.code}` : '') ||
           `Razorpay QR API returned HTTP ${qrRes.status}`;
       }
 
@@ -1807,6 +1830,7 @@ export default async function handler(req, res) {
           bookingId: cleanBookingId,
           qrId: qrData.id,
           imageUrl: qrData.image_url,
+          image_url: qrData.image_url,
           amountInPaise: qrRecord.amountInPaise,
           amountInRupees: payableRupees,
           closeBy: qrRecord.closeBy,
@@ -1828,6 +1852,10 @@ export default async function handler(req, res) {
           ? 'QR_PRODUCT_NOT_ENABLED'
           : 'RAZORPAY_API_ERROR';
 
+      const formattedExactError = lastQrStatus
+        ? `HTTP ${lastQrStatus}${lastQrCode ? ` (${lastQrCode})` : ''}: ${lastQrError || 'Razorpay QR API rejected the request'}`
+        : lastQrError || 'Unable to reach Razorpay QR API';
+
       appendPaymentAuditLog({
         bookingId: cleanBookingId,
         customerName,
@@ -1838,8 +1866,8 @@ export default async function handler(req, res) {
         amountInPaise,
         paymentMethod: 'upi_qr',
         paymentStatus: 'qr_api_unavailable',
-        failureReason: `HTTP ${lastQrStatus}: ${lastQrError || 'UPI QR API not enabled on this Razorpay account/mode'}`,
-        gatewayResponse: `Fallback to Razorpay Standard Checkout QR`,
+        failureReason: formattedExactError,
+        gatewayResponse: `Fallback to Instant Client UPI QR / Checkout`,
         retryAttempts
       });
 
@@ -1848,15 +1876,14 @@ export default async function handler(req, res) {
         qrApiSupported: false,
         canUseCheckoutQr: true,
         qrUnavailableCode,
+        razorpayHttpStatus: lastQrStatus,
+        razorpayError: formattedExactError,
         bookingId: cleanBookingId,
         amountInPaise,
         amountInRupees: payableRupees,
         verificationToken,
         fareSummary,
-        reason:
-          qrUnavailableCode === 'QR_PRODUCT_NOT_ENABLED'
-            ? 'Direct QR API is not yet activated on this Razorpay account. Tap below to pay instantly via Razorpay UPI QR Checkout.'
-            : 'Direct QR image service is temporarily unavailable. Tap below to open official Razorpay UPI QR Checkout.'
+        reason: formattedExactError
       });
     }
 

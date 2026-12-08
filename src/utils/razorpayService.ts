@@ -13,8 +13,47 @@
  * 5. Deterministic timeout protection (AbortController) so loading spinners never remain stuck.
  */
 
+import QRCode from 'qrcode';
 import { BookingRecord, CabCategoryId, PaymentAuditLogRecord, TripType } from '../types';
 import { savePaymentAuditLogToCloud } from '../lib/bookingDatabase';
+
+export const MERCHANT_FALLBACK_UPI_ID = '7710080992@ybl';
+export const MERCHANT_FALLBACK_UPI_NAME = 'SafarIndiaCabs';
+
+export function buildDirectUpiPayUri(params: {
+  amountInRupees: number;
+  bookingId: string;
+  upiId?: string;
+  merchantName?: string;
+}): string {
+  const cleanAmount = Math.max(1, Math.round(Number(params.amountInRupees) || 0));
+  const cleanBookingId = String(params.bookingId || 'SICBOOKING')
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .slice(0, 32);
+  const pa = (params.upiId || MERCHANT_FALLBACK_UPI_ID).trim();
+  const pn = encodeURIComponent((params.merchantName || MERCHANT_FALLBACK_UPI_NAME).trim());
+  const tn = encodeURIComponent(cleanBookingId);
+  return `upi://pay?pa=${pa}&pn=${pn}&am=${cleanAmount}&tn=${tn}&cu=INR`;
+}
+
+export async function generateFallbackUpiQrDataUrl(params: {
+  amountInRupees: number;
+  bookingId: string;
+  upiId?: string;
+  merchantName?: string;
+}): Promise<{ upiUri: string; dataUrl: string }> {
+  const upiUri = buildDirectUpiPayUri(params);
+  const dataUrl = await QRCode.toDataURL(upiUri, {
+    width: 320,
+    margin: 2,
+    errorCorrectionLevel: 'M',
+    color: {
+      dark: '#0F172A',
+      light: '#FFFFFF'
+    }
+  });
+  return { upiUri, dataUrl };
+}
 
 function cleanClientKey(val: unknown): string {
   if (!val || typeof val !== 'string') return '';
@@ -383,6 +422,7 @@ export interface DynamicQrCodeResponse {
   reused?: boolean;
   qrId?: string;
   imageUrl?: string;
+  image_url?: string;
   amountInPaise?: number;
   amountInRupees?: number;
   bookingId?: string;
@@ -393,6 +433,8 @@ export interface DynamicQrCodeResponse {
   qrApiSupported?: boolean;
   canUseCheckoutQr?: boolean;
   qrUnavailableCode?: string;
+  razorpayHttpStatus?: number;
+  razorpayError?: string;
   reason?: string;
   errorCode?: string;
   error?: string;
@@ -570,7 +612,7 @@ export async function createDynamicQrOnServer(
 ): Promise<DynamicQrCodeResponse> {
   try {
     const response = await fetchWithTimeout(
-      '/api/payment-gateway',
+      '/api/payment-gateway?endpoint=create-qr',
       {
         method: 'POST',
         headers: {
@@ -582,26 +624,60 @@ export async function createDynamicQrOnServer(
           ...payload
         })
       },
-      15000
+      10000
     );
 
-    const data = await response.json().catch(() => null);
+    const rawText = await response.text().catch(() => '');
+    let data: DynamicQrCodeResponse | null = null;
+    try {
+      data = rawText ? (JSON.parse(rawText) as DynamicQrCodeResponse) : null;
+    } catch {
+      data = null;
+    }
+
     if (!data) {
+      const errMsg = `Invalid JSON response from QR endpoint (HTTP ${response.status})${
+        rawText ? `: ${rawText.slice(0, 120)}` : ''
+      }`;
+      console.error('[SafarIndiaCabs QR API Error]', errMsg);
       return {
         success: false,
+        qrApiSupported: false,
         canUseCheckoutQr: true,
-        error: `Unexpected response from QR gateway (HTTP ${response.status}).`
+        razorpayHttpStatus: response.status,
+        razorpayError: errMsg,
+        reason: errMsg,
+        error: errMsg
       };
     }
-    return data as DynamicQrCodeResponse;
+
+    if (!data.qrApiSupported && (data.razorpayError || data.reason || data.error)) {
+      console.error(
+        '[SafarIndiaCabs Razorpay QR API Fallback]',
+        data.razorpayError || data.reason || data.error,
+        {
+          httpStatus: data.razorpayHttpStatus,
+          code: data.qrUnavailableCode,
+          bookingId: data.bookingId
+        }
+      );
+    }
+
+    return data;
   } catch (err: any) {
     const isTimeout = err?.name === 'AbortError';
+    const errMsg = isTimeout
+      ? 'Razorpay QR API timed out after 10s.'
+      : err?.message || 'Unable to reach Razorpay QR gateway.';
+    console.error('[SafarIndiaCabs QR API Network Error]', errMsg, err);
     return {
       success: false,
+      qrApiSupported: false,
       canUseCheckoutQr: true,
-      error: isTimeout
-        ? 'Dynamic QR generation timed out. You can retry or open Razorpay Checkout QR.'
-        : err?.message || 'Unable to reach Razorpay QR gateway.'
+      razorpayHttpStatus: 0,
+      razorpayError: errMsg,
+      reason: errMsg,
+      error: errMsg
     };
   }
 }

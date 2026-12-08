@@ -92,6 +92,10 @@
       "destination": "/api/payment-gateway?endpoint=create-order"
     },
     {
+      "source": "/api/create-qr",
+      "destination": "/api/payment-gateway?endpoint=create-qr"
+    },
+    {
       "source": "/api/verify-payment",
       "destination": "/api/payment-gateway?endpoint=verify-payment"
     },
