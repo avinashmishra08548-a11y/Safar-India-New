@@ -115,6 +115,9 @@ const HelpSupportView = lazy(() =>
 const LegalPoliciesModal = lazy(() =>
   import('./components/LegalPoliciesModal').then((m) => ({ default: m.LegalPoliciesModal }))
 );
+const RouteSelectionModal = lazy(() =>
+  import('./components/RouteSelectionModal').then((m) => ({ default: m.RouteSelectionModal }))
+);
 const InteractiveRouteMapModal = lazy(() =>
   import('./components/InteractiveRouteMapModal').then((m) => ({
     default: m.InteractiveRouteMapModal
@@ -314,6 +317,8 @@ export default function App() {
   const [isDriverPartnerOpen, setIsDriverPartnerOpen] = useState(false);
   const [isReviewsModalOpen, setIsReviewsModalOpen] = useState<boolean>(() => shouldOpenReviewsFromUrl());
   const [isCabsModalOpen, setIsCabsModalOpen] = useState(false);
+  const [isRouteSelectorOpen, setIsRouteSelectorOpen] = useState(false);
+  const [isLoadingRoutes, setIsLoadingRoutes] = useState(false);
   const [legalPolicyModalTab, setLegalPolicyModalTab] = useState<LegalPolicyTab | null>(null);
   const [customerMobile, setCustomerMobile] = useState(() => currentUser?.phone || '');
 
@@ -585,6 +590,7 @@ export default function App() {
         }
 
         if (uniqueWaypoints.length >= 2) {
+          if (!isCancelled) setIsLoadingRoutes(true);
           const circuitPoints = [...uniqueWaypoints, uniqueWaypoints[0]];
           let totalCircuitKm = 0;
           let totalCircuitTollInr = 0;
@@ -595,6 +601,8 @@ export default function App() {
           let outboundPoly = '';
           let returnPoly = '';
           let outboundGeom: Array<[number, number]> = [];
+          let outboundAlternatives: RouteAlternative[] = [];
+          let outboundSummary = '';
           const computedLegs: Array<{ from: string; to: string; distanceKm: number }> = [];
 
           for (let i = 0; i < circuitPoints.length - 1; i++) {
@@ -611,8 +619,12 @@ export default function App() {
             if (i === 0) {
               outboundPoly = legRes.encodedPolyline || encodeLngLatPairsToPolyline(legRes.geometry);
               outboundGoogleToll = Math.max(0, Math.round(Number(legRes.estimatedTollInr || 0)));
+              outboundSummary = legRes.routeSummary || '';
               if (Array.isArray(legRes.geometry) && legRes.geometry.length >= 2) {
                 outboundGeom = legRes.geometry;
+              }
+              if (validStops.length === 0 && Array.isArray(legRes.alternatives) && legRes.alternatives.length > 0) {
+                outboundAlternatives = legRes.alternatives;
               }
             }
             if (i === circuitPoints.length - 2) {
@@ -629,6 +641,7 @@ export default function App() {
           }
 
           if (!isCancelled) {
+            setIsLoadingRoutes(false);
             if (manualQuoteNeeded) {
               setRouteRequiresManualQuote(true);
               setRouteErrorMessage(failMsg);
@@ -638,6 +651,7 @@ export default function App() {
               setRouteEncodedPolyline('');
               setReturnRouteEncodedPolyline('');
               setRoundTripLegs([]);
+              setRouteAlternatives([]);
               setIsExactGoogleDistance(false);
             } else {
               // computeTripFare multiplies distanceKm * 2 for roundtrip, so store exact half (totalCircuitKm / 2)
@@ -650,6 +664,11 @@ export default function App() {
               setReturnRouteEncodedPolyline(returnPoly);
               if (outboundGeom.length >= 2) {
                 setRouteGeometry(outboundGeom);
+              }
+              setRouteAlternatives(outboundAlternatives);
+              setSelectedRouteId(outboundAlternatives[0]?.routeId || 'route_primary');
+              if (outboundSummary) {
+                setRouteSummary(outboundSummary);
               }
               setRoundTripLegs(computedLegs);
               const hrs = Math.max(2, Math.round(totalMinutes / 60));
@@ -685,8 +704,10 @@ export default function App() {
         }
       }
 
+      if (!isCancelled) setIsLoadingRoutes(true);
       const res = await calculateExactRoadDistance(cleanPickup, cleanDrop, pickupCoords, dropCoords, validStops);
       if (!isCancelled) {
+        setIsLoadingRoutes(false);
         if (res.requiresManualQuote || res.distanceKm <= 0) {
           setRouteRequiresManualQuote(true);
           setRouteErrorMessage(
@@ -856,17 +877,45 @@ export default function App() {
     routeRequiresManualQuote
   ]);
 
-  const handleSelectAlternativeRoute = (alt: RouteAlternative) => {
-    const altToll = Math.max(0, Math.round(Number(alt.estimatedTollInr || 0)));
+  const handleSelectAlternativeRoute = (
+    alt: RouteAlternative,
+    precomputedToll?: TollGuruEstimateResult | null
+  ) => {
+    const altGoogleToll = Math.max(0, Math.round(Number(alt.estimatedTollInr || 0)));
+    const resolvedToll =
+      precomputedToll && precomputedToll.source !== 'unavailable'
+        ? Math.max(0, Math.round(Number(precomputedToll.tagCost || 0)))
+        : altGoogleToll;
+
     setSelectedRouteId(alt.routeId);
     setDistanceKm(alt.distanceKm);
-    setEstimatedTollInr(altToll);
-    setGoogleRouteTollInr(altToll);
-    setTravelDuration(alt.durationText);
+    setEstimatedTollInr(resolvedToll);
+    setGoogleRouteTollInr(altGoogleToll);
     setRouteSummary(alt.summary);
     setRouteEncodedPolyline(alt.encodedPolyline || encodeLngLatPairsToPolyline(alt.geometry));
+    setReturnRouteEncodedPolyline('');
     if (Array.isArray(alt.geometry) && alt.geometry.length >= 2) {
       setRouteGeometry(alt.geometry);
+    }
+
+    if (tripType === 'roundtrip' || tripType === 'multiday') {
+      const fromShort = (pickupCity || '').split(',')[0].trim();
+      const toShort = (effectiveDropCity || '').split(',')[0].trim();
+      if (roundTripStops.every((s) => !(s || '').trim()) && fromShort && toShort) {
+        setRoundTripLegs([
+          { from: fromShort, to: toShort, distanceKm: alt.distanceKm },
+          { from: toShort, to: fromShort, distanceKm: alt.distanceKm }
+        ]);
+      }
+      const totalHrs = Math.max(2, Math.round((alt.durationMinutes * 2) / 60));
+      setTravelDuration(`${totalHrs} hrs (Round Trip)`);
+    } else {
+      setTravelDuration(alt.durationText);
+    }
+
+    if (precomputedToll) {
+      setTollGuruEstimate(precomputedToll);
+      setIsCalculatingToll(false);
     }
   };
 
@@ -1351,18 +1400,23 @@ export default function App() {
     setTimeout(() => setAuthNotice(''), 5000);
   };
 
-  const handleOpenAvailableCabs = () => {
+  const handleOpenAvailableCabs = (overrideDistanceKm?: number, overrideTollInr?: number) => {
+    const effectiveDist =
+      typeof overrideDistanceKm === 'number' && overrideDistanceKm > 0 ? overrideDistanceKm : distanceKm;
+    const effectiveToll =
+      typeof overrideTollInr === 'number' && overrideTollInr >= 0 ? overrideTollInr : estimatedTollInr;
+
     setIsCabsModalOpen(true);
     if (currentUser?.phone && pickupCity.trim()) {
       const targetDrop = tripType === 'local' ? `${pickupCity.trim()} Local` : effectiveDropCity.trim();
       if (targetDrop) {
         const sampleCab = CABS_FLEET.find((c) => c.id === 'sedan') || CABS_FLEET[0];
-        let estFare = Math.max(999, Math.round(distanceKm * 12));
+        let estFare = Math.max(999, Math.round(effectiveDist * 12));
         try {
           const fareRes = computeTripFare({
             cabId: sampleCab.id,
             tripType,
-            distanceKm,
+            distanceKm: effectiveDist,
             pickupCity: pickupCity.trim(),
             dropCity: targetDrop,
             pickupDate,
@@ -1371,7 +1425,7 @@ export default function App() {
             returnTime,
             localPackageId,
             includeTolls: false,
-            estimatedTollInr
+            estimatedTollInr: effectiveToll
           });
           if (fareRes && Number.isFinite(fareRes.totalFare) && fareRes.totalFare > 0) {
             estFare = Math.round(fareRes.totalFare);
@@ -1386,11 +1440,33 @@ export default function App() {
           dropCity: targetDrop,
           vehicleType: sampleCab.name || 'Sedan AC',
           pickupDate,
-          distanceKm,
+          distanceKm: effectiveDist,
           estimatedFare: estFare
         }).catch(() => {});
       }
     }
+  };
+
+  // Show "Choose Your Route" popup first whenever searching cabs for intercity/airport routes
+  const handleSearchAvailableCabs = () => {
+    if (tripType === 'local' || routeRequiresManualQuote) {
+      handleOpenAvailableCabs();
+      return;
+    }
+    setIsRouteSelectorOpen(true);
+  };
+
+  const handleConfirmSelectedRoute = (
+    chosenRoute: RouteAlternative,
+    chosenTollEstimate: TollGuruEstimateResult | null
+  ) => {
+    handleSelectAlternativeRoute(chosenRoute, chosenTollEstimate);
+    setIsRouteSelectorOpen(false);
+    const syncedToll =
+      chosenTollEstimate && chosenTollEstimate.source !== 'unavailable'
+        ? Math.max(0, Math.round(Number(chosenTollEstimate.tagCost || 0)))
+        : Math.max(0, Math.round(Number(chosenRoute.estimatedTollInr || 0)));
+    handleOpenAvailableCabs(chosenRoute.distanceKm, syncedToll);
   };
 
   const googleMapsApiKey = getGoogleMapsApiKey();
@@ -1749,7 +1825,7 @@ export default function App() {
                 setCustomerMobile={setCustomerMobile}
                 currentUser={currentUser}
                 onLoginSuccess={handleLoginSuccess}
-                onExploreCabs={handleOpenAvailableCabs}
+                onExploreCabs={handleSearchAvailableCabs}
                 onOpenRouteMap={(mode) =>
                   setMapModalState({
                     isOpen: true,
@@ -1976,20 +2052,37 @@ export default function App() {
           }}
         >
           <div className="booking-modal-container bg-[#FAF8F4] border border-sky-200/80 rounded-3xl max-w-4xl w-full p-4 sm:p-6 pb-[130px] space-y-4 shadow-2xl relative my-2 sm:my-6 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-sky-200/70 pb-3 sticky top-0 bg-[#FAF8F4]/95 backdrop-blur-md z-20 pt-1">
-              <div>
+            <div className="flex items-center justify-between gap-3 border-b border-sky-200/70 pb-3 sticky top-0 bg-[#FAF8F4]/95 backdrop-blur-md z-20 pt-1">
+              <div className="min-w-0">
                 <h3 className="text-lg font-black text-slate-950">Available Cabs &amp; Fares</h3>
-                <p className="text-xs text-slate-500">Select your preferred vehicle for {pickupCity} to {effectiveDropCity}</p>
+                <p className="text-xs text-slate-500 truncate">
+                  {pickupCity.split(',')[0]} to {effectiveDropCity.split(',')[0]}
+                  {tripType !== 'local' && routeSummary ? ` · via ${routeSummary.replace(/^via\s+/i, '')}` : ''}
+                </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsCabsModalOpen(false)}
-                aria-label="Close cab selection modal"
-                title="Close & Return to Search"
-                className="w-10 h-10 rounded-full bg-white hover:bg-rose-50 border border-sky-200 text-slate-800 hover:text-rose-600 font-bold flex items-center justify-center shadow-xs transition active:scale-95 cursor-pointer"
-              >
-                ✕
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {tripType !== 'local' && !routeRequiresManualQuote && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCabsModalOpen(false);
+                      setIsRouteSelectorOpen(true);
+                    }}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-300 text-slate-800 font-bold text-xs transition cursor-pointer whitespace-nowrap"
+                  >
+                    Change Route
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsCabsModalOpen(false)}
+                  aria-label="Close cab selection modal"
+                  title="Close & Return to Search"
+                  className="w-10 h-10 rounded-full bg-white hover:bg-rose-50 border border-sky-200 text-slate-800 hover:text-rose-600 font-bold flex items-center justify-center shadow-xs transition active:scale-95 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
 
             <CabSelector
@@ -2190,6 +2283,44 @@ export default function App() {
             }}
             authPrompt={authPrompt}
             onLoginSuccess={handleLoginSuccess}
+          />
+        </Suspense>
+      )}
+
+      {/* Choose Your Route Popup (Triggered on Search Available Cabs) */}
+      {isRouteSelectorOpen && (
+        <Suspense fallback={null}>
+          <RouteSelectionModal
+            isOpen={isRouteSelectorOpen}
+            onClose={() => setIsRouteSelectorOpen(false)}
+            pickupCity={pickupCity}
+            dropCity={effectiveDropCity}
+            tripType={tripType}
+            pickupDate={pickupDate}
+            pickupTime={pickupTime}
+            returnDate={returnDate}
+            returnTime={returnTime}
+            pickupCoords={pickupCoords}
+            dropCoords={dropCoords}
+            alternatives={routeAlternatives}
+            selectedRouteId={selectedRouteId}
+            isLoadingRoutes={isLoadingRoutes}
+            fallbackDistanceKm={distanceKm}
+            fallbackDurationText={travelDuration}
+            fallbackRouteSummary={routeSummary}
+            fallbackEncodedPolyline={routeEncodedPolyline}
+            fallbackGeometry={routeGeometry}
+            fallbackEstimatedTollInr={googleRouteTollInr || estimatedTollInr}
+            initialSelectedTollEstimate={tollGuruEstimate}
+            onConfirmRoute={handleConfirmSelectedRoute}
+            onOpenFullMap={() => {
+              setIsRouteSelectorOpen(false);
+              setMapModalState({
+                isOpen: true,
+                mode: 'route_preview',
+                trackingBooking: null
+              });
+            }}
           />
         </Suspense>
       )}
