@@ -100,15 +100,15 @@ export async function createWhatsAppTemplatesViaApi(): Promise<MetaTemplateSetup
 }
 
 /**
- * 2. Track Logged-In Customer Fare Search for Abandoned Search Recovery (`ride_searches`)
- * Inserts/upserts into `ride_searches` with:
+ * 2. Track Customer Fare Search for Abandoned Search Recovery (`ride_searches`)
+ * Directly inserts into Supabase `ride_searches` with:
  * `customer_name`, `phone`, `pickup`, `drop`, `trip_type`, `vehicle_type`, `estimated_fare`, `status = 'SEARCHED'`
+ * Also supports saving pre-login searches in `localStorage` and flushing immediately after WhatsApp OTP login.
  */
+const PENDING_RIDE_SEARCH_STORAGE_KEY = 'safar_pending_ride_search_v1';
 const recentTrackedSearchKeys = new Map<string, number>();
 
-export async function trackCustomerFareSearch(params: {
-  customerPhone: string;
-  customerName: string;
+export interface PendingFareSearchRecord {
   tripType: string;
   pickupCity: string;
   dropCity: string;
@@ -116,81 +116,143 @@ export async function trackCustomerFareSearch(params: {
   pickupDate?: string;
   distanceKm?: number;
   estimatedFare: number;
-}): Promise<void> {
+  savedAt: number;
+}
+
+export function formatRideSearchTripType(rawTripType: string): string {
+  const normalized = String(rawTripType || '').trim().toLowerCase();
+  if (normalized === 'oneway' || normalized === 'one-way' || normalized === 'one way') {
+    return 'One-Way';
+  }
+  if (normalized === 'roundtrip' || normalized === 'round-trip' || normalized === 'round trip') {
+    return 'Round-Trip';
+  }
+  if (normalized === 'local' || normalized === 'local rental') {
+    return 'Local';
+  }
+  if (normalized === 'airport' || normalized === 'airport transfer') {
+    return 'Airport';
+  }
+  if (normalized === 'multiday' || normalized === 'multi-day' || normalized === 'multi day') {
+    return 'Multi-Day';
+  }
+  return String(rawTripType || 'One-Way').trim() || 'One-Way';
+}
+
+export function savePendingFareSearch(params: {
+  tripType: string;
+  pickupCity: string;
+  dropCity: string;
+  vehicleType?: string;
+  pickupDate?: string;
+  distanceKm?: number;
+  estimatedFare: number;
+}): void {
+  const pickup = String(params.pickupCity || '').trim();
+  const drop = String(params.dropCity || '').trim();
+  if (!pickup || !drop) return;
+
+  try {
+    const record: PendingFareSearchRecord = {
+      tripType: formatRideSearchTripType(params.tripType),
+      pickupCity: pickup,
+      dropCity: drop,
+      vehicleType: String(params.vehicleType || 'Sedan AC').trim() || 'Sedan AC',
+      pickupDate: params.pickupDate || '',
+      distanceKm: Math.max(0, Math.round(Number(params.distanceKm || 0))),
+      estimatedFare: Math.max(0, Math.round(Number(params.estimatedFare || 0))),
+      savedAt: Date.now()
+    };
+    localStorage.setItem(PENDING_RIDE_SEARCH_STORAGE_KEY, JSON.stringify(record));
+  } catch (err) {
+    console.error('[ride_searches] Failed to save pending search to localStorage:', err);
+  }
+}
+
+export function readPendingFareSearch(): PendingFareSearchRecord | null {
+  try {
+    const raw = localStorage.getItem(PENDING_RIDE_SEARCH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingFareSearchRecord;
+    if (!parsed?.pickupCity || !parsed?.dropCity) return null;
+    // Expire pending pre-login search after 24 hours
+    if (Date.now() - Number(parsed.savedAt || 0) > 24 * 60 * 60 * 1000) {
+      localStorage.removeItem(PENDING_RIDE_SEARCH_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingFareSearch(): void {
+  try {
+    localStorage.removeItem(PENDING_RIDE_SEARCH_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function trackCustomerFareSearch(params: {
+  customerPhone: string;
+  customerName?: string;
+  tripType: string;
+  pickupCity: string;
+  dropCity: string;
+  vehicleType?: string;
+  pickupDate?: string;
+  distanceKm?: number;
+  estimatedFare: number;
+  bypassDedupe?: boolean;
+}): Promise<boolean> {
   const cleanPhone = String(params.customerPhone || '').replace(/\D/g, '').slice(-10);
   const pickup = String(params.pickupCity || '').trim();
   const drop = String(params.dropCity || '').trim();
-  if (cleanPhone.length !== 10 || !pickup || !drop) return;
+  if (cleanPhone.length !== 10 || !pickup || !drop) return false;
 
-  const customerName = String(params.customerName || 'Traveler').trim() || 'Traveler';
-  const tripType = String(params.tripType || 'oneway').trim();
-  const vehicleType = String(params.vehicleType || 'Sedan AC').trim();
+  const customerName =
+    String(params.customerName || '').trim() || 'Website Visitor';
+  const tripType = formatRideSearchTripType(params.tripType);
+  const vehicleType = String(params.vehicleType || 'Sedan AC').trim() || 'Sedan AC';
   const estimatedFare = Math.max(0, Math.round(Number(params.estimatedFare || 0)));
 
-  // Deduplicate identical route search within 5 minutes
-  const key = `${cleanPhone}:${pickup.toLowerCase()}:${drop.toLowerCase()}:${tripType}:${vehicleType}`;
+  // Deduplicate rapid duplicate inserts for the exact same route/vehicle within 30 seconds
+  const key = `${cleanPhone}:${pickup.toLowerCase()}:${drop.toLowerCase()}:${tripType}:${vehicleType.toLowerCase()}:${estimatedFare}`;
   const lastTracked = recentTrackedSearchKeys.get(key) || 0;
-  if (Date.now() - lastTracked < 5 * 60 * 1000) return;
+  if (!params.bypassDedupe && Date.now() - lastTracked < 30 * 1000) {
+    return true;
+  }
   recentTrackedSearchKeys.set(key, Date.now());
 
-  // 1. Direct Supabase `ride_searches` insert/update with the exact requested schema columns
+  const insertPayload = {
+    customer_name: customerName,
+    phone: cleanPhone,
+    pickup,
+    drop,
+    trip_type: tripType,
+    vehicle_type: vehicleType,
+    estimated_fare: estimatedFare,
+    status: 'SEARCHED'
+  };
+
+  let insertedOk = false;
+
+  // 1. Direct Supabase `ride_searches` insert
   try {
-    const { data: existingRow } = await supabase
-      .from('ride_searches')
-      .select('id')
-      .eq('phone', cleanPhone)
-      .eq('pickup', pickup)
-      .eq('drop', drop)
-      .eq('status', 'SEARCHED')
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (existingRow?.id) {
-      await supabase
-        .from('ride_searches')
-        .update({
-          customer_name: customerName,
-          trip_type: tripType,
-          vehicle_type: vehicleType,
-          estimated_fare: estimatedFare,
-          status: 'SEARCHED'
-        })
-        .eq('id', existingRow.id);
+    const { error } = await supabase.from('ride_searches').insert(insertPayload);
+    if (error) {
+      console.error('[ride_searches] Supabase insert error:', error, insertPayload);
+      recentTrackedSearchKeys.delete(key);
     } else {
-      const { error: exactInsertErr } = await supabase.from('ride_searches').insert({
-        customer_name: customerName,
-        phone: cleanPhone,
-        pickup,
-        drop,
-        trip_type: tripType,
-        vehicle_type: vehicleType,
-        estimated_fare: estimatedFare,
-        status: 'SEARCHED'
-      });
-
-      if (exactInsertErr) {
-        // Hybrid fallback if older migration columns (customer_phone, pickup_city, drop_city) are also present
-        await supabase.from('ride_searches').insert({
-          customer_name: customerName,
-          phone: cleanPhone,
-          customer_phone: cleanPhone,
-          pickup,
-          drop,
-          pickup_city: pickup,
-          drop_city: drop,
-          trip_type: tripType,
-          vehicle_type: vehicleType,
-          estimated_fare: estimatedFare,
-          status: 'SEARCHED'
-        });
-      }
+      insertedOk = true;
     }
-  } catch {
-    // Continue to server-side tracker fallback
+  } catch (err) {
+    console.error('[ride_searches] Unexpected Supabase insert exception:', err, insertPayload);
+    recentTrackedSearchKeys.delete(key);
   }
 
-  // 2. Also notify backend `/api/send-booking-sms?endpoint=track-search`
+  // 2. Also notify backend `/api/send-booking-sms?endpoint=track-search` (non-blocking)
   try {
     await fetch('/api/send-booking-sms?endpoint=track-search', {
       method: 'POST',
@@ -215,6 +277,38 @@ export async function trackCustomerFareSearch(params: {
   } catch {
     // Non-blocking analytics/recovery hook
   }
+
+  return insertedOk;
+}
+
+/**
+ * Immediately inserts any saved pre-login fare search from `localStorage`
+ * into Supabase `ride_searches` as soon as the user completes WhatsApp OTP login.
+ */
+export async function flushPendingFareSearchAfterLogin(user: {
+  phone: string;
+  name?: string;
+}): Promise<boolean> {
+  const pending = readPendingFareSearch();
+  if (!pending) return false;
+
+  const cleanPhone = String(user?.phone || '').replace(/\D/g, '').slice(-10);
+  if (cleanPhone.length !== 10) return false;
+
+  clearPendingFareSearch();
+
+  return trackCustomerFareSearch({
+    customerPhone: cleanPhone,
+    customerName: String(user?.name || '').trim() || 'Website Visitor',
+    tripType: pending.tripType,
+    pickupCity: pending.pickupCity,
+    dropCity: pending.dropCity,
+    vehicleType: pending.vehicleType || 'Sedan AC',
+    pickupDate: pending.pickupDate,
+    distanceKm: pending.distanceKm,
+    estimatedFare: pending.estimatedFare,
+    bypassDedupe: true
+  });
 }
 
 /**
@@ -228,17 +322,17 @@ export async function markCustomerSearchBooked(
   if (cleanPhone.length !== 10) return;
 
   try {
-    await supabase
+    const { error } = await supabase
       .from('ride_searches')
       .update({ status: 'BOOKED' })
       .eq('phone', cleanPhone)
       .eq('status', 'SEARCHED');
-    await supabase
-      .from('ride_searches')
-      .update({ status: 'BOOKED' })
-      .eq('customer_phone', cleanPhone)
-      .eq('status', 'SEARCHED');
-  } catch {}
+    if (error) {
+      console.error('[ride_searches] Supabase mark BOOKED error:', error);
+    }
+  } catch (err) {
+    console.error('[ride_searches] Unexpected mark BOOKED exception:', err);
+  }
 
   try {
     await fetch('/api/send-booking-sms?endpoint=track-search', {

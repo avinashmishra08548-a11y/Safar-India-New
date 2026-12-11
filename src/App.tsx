@@ -76,8 +76,10 @@ import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { NotFoundView } from './components/NotFoundView';
 import { getAdminAuthHeaders } from './utils/adminAuth';
 import {
+  flushPendingFareSearchAfterLogin,
   markCustomerSearchBooked,
   notifyBookingConfirmedViaEdge,
+  savePendingFareSearch,
   trackCustomerFareSearch
 } from './utils/whatsappAutomationService';
 
@@ -1214,6 +1216,49 @@ export default function App() {
   // Active voucher modal
   const [activeVoucherBooking, setActiveVoucherBooking] = useState<BookingRecord | null>(null);
 
+  const recordOrQueueFareSearch = (params: {
+    tripType: string;
+    pickupCity: string;
+    dropCity: string;
+    vehicleType?: string;
+    pickupDate?: string;
+    distanceKm?: number;
+    estimatedFare: number;
+    bypassDedupe?: boolean;
+  }) => {
+    const pickup = String(params.pickupCity || '').trim();
+    const drop = String(params.dropCity || '').trim();
+    if (!pickup || !drop) return;
+
+    const activePhone = sanitize10DigitPhone(currentUser?.phone || customerMobile || '');
+    if (activePhone.length === 10) {
+      trackCustomerFareSearch({
+        customerPhone: activePhone,
+        customerName: currentUser?.name?.trim() || 'Website Visitor',
+        tripType: params.tripType,
+        pickupCity: pickup,
+        dropCity: drop,
+        vehicleType: params.vehicleType || 'Sedan AC',
+        pickupDate: params.pickupDate || pickupDate,
+        distanceKm: params.distanceKm,
+        estimatedFare: params.estimatedFare,
+        bypassDedupe: params.bypassDedupe
+      }).catch((err) => {
+        console.error('[ride_searches] Failed to track fare search:', err);
+      });
+    } else {
+      savePendingFareSearch({
+        tripType: params.tripType,
+        pickupCity: pickup,
+        dropCity: drop,
+        vehicleType: params.vehicleType || 'Sedan AC',
+        pickupDate: params.pickupDate || pickupDate,
+        distanceKm: params.distanceKm,
+        estimatedFare: params.estimatedFare
+      });
+    }
+  };
+
   const handleSelectCab = (cab: CabVehicle, fare: FareCalculationResult) => {
     if (!pickupCity.trim()) {
       setIsCabsModalOpen(false);
@@ -1247,6 +1292,21 @@ export default function App() {
       }, 150);
       return;
     }
+
+    const targetDrop =
+      tripType === 'local' ? `${pickupCity.trim()} Local` : effectiveDropCity.trim();
+    if (targetDrop) {
+      recordOrQueueFareSearch({
+        tripType,
+        pickupCity: pickupCity.trim(),
+        dropCity: targetDrop,
+        vehicleType: cab.name || 'Sedan AC',
+        pickupDate,
+        distanceKm: fare.distanceKm || distanceKm,
+        estimatedFare: Math.round(Number(fare.totalFare || 0))
+      });
+    }
+
     // If customer is not logged in, prompt login first
     if (!currentUser) {
       setPendingCabSelection({ cab, fare });
@@ -1398,19 +1458,15 @@ export default function App() {
     setDropCity(route.to);
     setActiveTab('booking');
     setIsCabsModalOpen(true);
-    if (currentUser?.phone) {
-      trackCustomerFareSearch({
-        customerPhone: currentUser.phone,
-        customerName: currentUser.name,
-        tripType: 'oneway',
-        pickupCity: route.from,
-        dropCity: route.to,
-        vehicleType: 'Sedan AC (Dzire / Etios)',
-        pickupDate,
-        distanceKm: route.distanceKm,
-        estimatedFare: route.startingPrice
-      }).catch(() => {});
-    }
+    recordOrQueueFareSearch({
+      tripType: 'oneway',
+      pickupCity: route.from,
+      dropCity: route.to,
+      vehicleType: 'Sedan AC (Dzire / Etios)',
+      pickupDate,
+      distanceKm: route.distanceKm,
+      estimatedFare: route.startingPrice
+    });
   };
 
   // Sync logged-in customer's real bookings from Firebase Firestore by mobile number
@@ -1451,6 +1507,14 @@ export default function App() {
       localStorage.setItem('safar_active_session_v1', JSON.stringify(user));
     } catch {}
     ensureCustomerPastRides(user);
+
+    // Immediately insert any saved pre-login fare search from localStorage into Supabase `ride_searches`
+    flushPendingFareSearchAfterLogin({
+      phone: user.phone,
+      name: user.name
+    }).catch((err) => {
+      console.error('[ride_searches] Failed to flush pre-login search after OTP login:', err);
+    });
 
     setAuthNotice(`Welcome back, ${user.name}! Your session is saved.`);
     setTimeout(() => setAuthNotice(''), 4000);
@@ -1511,7 +1575,7 @@ export default function App() {
       typeof overrideTollInr === 'number' && overrideTollInr >= 0 ? overrideTollInr : estimatedTollInr;
 
     setIsCabsModalOpen(true);
-    if (currentUser?.phone && pickupCity.trim()) {
+    if (pickupCity.trim()) {
       const targetDrop = tripType === 'local' ? `${pickupCity.trim()} Local` : effectiveDropCity.trim();
       if (targetDrop) {
         const sampleCab = CABS_FLEET.find((c) => c.id === 'sedan') || CABS_FLEET[0];
@@ -1536,9 +1600,7 @@ export default function App() {
           }
         } catch {}
 
-        trackCustomerFareSearch({
-          customerPhone: currentUser.phone,
-          customerName: currentUser.name,
+        recordOrQueueFareSearch({
           tripType,
           pickupCity: pickupCity.trim(),
           dropCity: targetDrop,
@@ -1546,7 +1608,7 @@ export default function App() {
           pickupDate,
           distanceKm: effectiveDist,
           estimatedFare: estFare
-        }).catch(() => {});
+        });
       }
     }
   };

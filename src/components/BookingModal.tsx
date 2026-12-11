@@ -46,7 +46,8 @@ import {
 } from '../lib/bookingDatabase';
 import {
   markCustomerSearchBooked,
-  notifyBookingConfirmedViaEdge
+  notifyBookingConfirmedViaEdge,
+  trackCustomerFareSearch
 } from '../utils/whatsappAutomationService';
 
 interface BookingModalProps {
@@ -274,6 +275,38 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       loadCashfreeSdk().catch(() => {});
     }
   }, [isOpen]);
+
+  // If user enters a 10-digit mobile number in BookingModal, track their fare search in Supabase `ride_searches`
+  useEffect(() => {
+    if (!isOpen) return;
+    const cleanPhone = sanitize10DigitPhone(customerPhone);
+    if (cleanPhone.length !== 10) return;
+    const targetPickup = (pickupAddress || pickupCity || '').trim();
+    const targetDrop =
+      tripType === 'local'
+        ? `${(pickupCity || 'Local').trim()} Local`
+        : (dropAddress || dropCity || '').trim();
+    if (!targetPickup || !targetDrop) return;
+
+    const timer = window.setTimeout(() => {
+      trackCustomerFareSearch({
+        customerPhone: cleanPhone,
+        customerName: customerName.trim() || currentUser?.name || 'Website Visitor',
+        tripType,
+        pickupCity: targetPickup,
+        dropCity: targetDrop,
+        vehicleType: cab.name || 'Sedan AC',
+        pickupDate,
+        distanceKm: fareDetails.distanceKm,
+        estimatedFare: Math.round(Number(fareDetails.totalFare || 0))
+      }).catch((err) => {
+        console.error('[ride_searches] BookingModal phone tracking error:', err);
+      });
+    }, 600);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, customerPhone]);
 
   // Whenever an error occurs, make sure the alert right above the Pay button is scrolled into view
   useEffect(() => {
