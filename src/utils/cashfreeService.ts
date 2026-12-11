@@ -5,12 +5,16 @@
  * 1. Loads Cashfree v3 SDK (`https://sdk.cashfree.com/js/v3/cashfree.js`).
  * 2. Calls `/api/cashfree/create-order` on our server to obtain `{ order_id, payment_session_id, mode }`.
  * 3. Opens Cashfree's native modal (`cashfree.checkout({ paymentSessionId, redirectTarget: "_modal" })`)
- *    with dynamic UPI QR, 5-minute expiry timer, UPI intent apps, Cards & NetBanking.
+ *    with dynamic UPI QR, 5-minute expiry timer, UPI intent apps, Cards & NetBanking — OR opens
+ *    Cashfree's hosted page (`redirectTarget: "_self"`) as a resilient fallback for strict mobile/WebView browsers.
  * 4. Immediately calls `/api/cashfree/verify-order?order_id=<order_id>` on our server to verify
  *    `order_status === "PAID"` before confirming any booking.
  */
 
+import { BookingRecord } from '../types';
+
 const CASHFREE_SDK_URL = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+const PENDING_CF_CHECKOUT_KEY = 'safar_pending_cashfree_checkout_v1';
 
 interface CashfreeCheckoutResult {
   error?: {
@@ -28,6 +32,7 @@ interface CashfreeSdkInstance {
   checkout: (options: {
     paymentSessionId: string;
     redirectTarget?: '_modal' | '_self' | '_blank' | '_top';
+    returnUrl?: string;
   }) => Promise<CashfreeCheckoutResult | undefined>;
 }
 
@@ -38,6 +43,53 @@ type CashfreeSdkFactory = (config: {
 declare global {
   interface Window {
     Cashfree?: CashfreeSdkFactory;
+  }
+}
+
+export interface PendingCashfreeCheckoutRecord {
+  orderId: string;
+  bookingDraft: BookingRecord;
+  createdAt: number;
+}
+
+export function savePendingCashfreeCheckout(
+  orderId: string,
+  bookingDraft: BookingRecord
+): void {
+  try {
+    const payload: PendingCashfreeCheckoutRecord = {
+      orderId,
+      bookingDraft,
+      createdAt: Date.now()
+    };
+    localStorage.setItem(PENDING_CF_CHECKOUT_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readPendingCashfreeCheckout(): PendingCashfreeCheckoutRecord | null {
+  try {
+    const raw = localStorage.getItem(PENDING_CF_CHECKOUT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingCashfreeCheckoutRecord;
+    if (!parsed?.orderId || !parsed?.bookingDraft) return null;
+    // Expire stale pending records older than 2 hours
+    if (Date.now() - Number(parsed.createdAt || 0) > 2 * 60 * 60 * 1000) {
+      localStorage.removeItem(PENDING_CF_CHECKOUT_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingCashfreeCheckout(): void {
+  try {
+    localStorage.removeItem(PENDING_CF_CHECKOUT_KEY);
+  } catch {
+    // Ignore storage errors
   }
 }
 
@@ -147,6 +199,7 @@ export interface CashfreeCreateOrderRequest {
   customerPhone: string;
   customerEmail?: string;
   orderNote?: string;
+  returnUrl?: string;
 }
 
 export interface CashfreeCreateOrderResponse {
@@ -162,6 +215,13 @@ export interface CashfreeCreateOrderResponse {
   error?: string;
   cashfree_code?: string | null;
   cashfree_type?: string | null;
+}
+
+function buildCurrentOriginReturnUrl(): string {
+  if (typeof window !== 'undefined' && window.location?.origin?.startsWith('https://')) {
+    return `${window.location.origin.replace(/\/+$/, '')}/?cf_order_id={order_id}`;
+  }
+  return 'https://safarindiacabs.com/?cf_order_id={order_id}';
 }
 
 /**
@@ -193,6 +253,7 @@ export async function createCashfreeOrder(
       order_amount: Number(Number(params.orderAmount).toFixed(2)),
       order_currency: 'INR',
       order_note: params.orderNote || `SafarIndiaCabs Booking ${cleanBooking}`,
+      return_url: params.returnUrl || buildCurrentOriginReturnUrl(),
       customer_details: {
         customer_id: `CUST_${cleanPhone}`,
         customer_name: params.customerName.trim() || 'Traveler',
@@ -213,7 +274,9 @@ export async function createCashfreeOrder(
       success: false,
       error:
         data.error ||
-        `Unable to initialize Cashfree payment order (HTTP ${response.status}).`
+        `Unable to initialize Cashfree payment order (HTTP ${response.status}).`,
+      cashfree_code: data.cashfree_code,
+      cashfree_type: data.cashfree_type
     };
   }
 
@@ -296,30 +359,37 @@ export interface LaunchCashfreeCheckoutParams {
   customerPhone: string;
   customerEmail?: string;
   orderNote?: string;
+  bookingDraft?: BookingRecord;
+  redirectTarget?: '_modal' | '_self';
   onStatusChange?: (status: string) => void;
   onOrderCreated?: (orderId: string) => void;
 }
 
 export interface LaunchCashfreeCheckoutOutcome {
   paid: boolean;
+  redirecting?: boolean;
   orderId?: string;
   cfPaymentId?: string;
   bankReference?: string;
   paymentMethod?: string;
   orderStatus?: string;
   errorMessage?: string;
+  sdkErrorDetail?: string;
 }
 
 /**
- * Full end-to-end Cashfree v3 modal checkout:
+ * Full end-to-end Cashfree v3 checkout:
  * 1. Creates Cashfree order on server + loads v3 JS SDK.
- * 2. Opens Cashfree `_modal` checkout (dynamic QR + UPI + Cards + NetBanking).
- * 3. Automatically calls `/api/cashfree/verify-order?order_id=<order_id>` once the modal closes/completes.
- * 4. Confirms ONLY when Cashfree server API confirms `order_status === "PAID"`.
+ * 2. Saves pending booking draft so redirect returns (`?cf_order_id=...`) auto-verify cleanly.
+ * 3. Opens Cashfree `_modal` (or `_self` hosted page when requested).
+ * 4. Automatically calls `/api/cashfree/verify-order?order_id=<order_id>` once the modal closes/completes.
+ * 5. Confirms ONLY when Cashfree server API confirms `order_status === "PAID"`.
  */
 export async function launchCashfreeModalCheckout(
   params: LaunchCashfreeCheckoutParams
 ): Promise<LaunchCashfreeCheckoutOutcome> {
+  const targetMode: '_modal' | '_self' = params.redirectTarget || '_modal';
+
   try {
     params.onStatusChange?.('Initializing secure Cashfree payment session...');
 
@@ -345,22 +415,53 @@ export async function launchCashfreeModalCheckout(
 
     const orderId = orderRes.order_id;
     params.onOrderCreated?.(orderId);
-    params.onStatusChange?.('Opening Cashfree instant UPI / QR checkout...');
+
+    if (params.bookingDraft) {
+      savePendingCashfreeCheckout(orderId, {
+        ...params.bookingDraft,
+        cashfreeOrderId: orderId
+      });
+    }
+
+    params.onStatusChange?.(
+      targetMode === '_self'
+        ? 'Redirecting to Cashfree secure payment page...'
+        : 'Opening Cashfree instant UPI / QR checkout...'
+    );
 
     const sdkMode: 'production' | 'sandbox' =
       orderRes.mode === 'sandbox' ? 'sandbox' : 'production';
     const cashfree = cashfreeFactory({ mode: sdkMode });
+    const concreteReturnUrl = buildCurrentOriginReturnUrl().replace(
+      '{order_id}',
+      encodeURIComponent(orderId)
+    );
 
     const checkoutResult = await cashfree.checkout({
       paymentSessionId: orderRes.payment_session_id,
-      redirectTarget: '_modal'
+      redirectTarget: targetMode,
+      returnUrl: concreteReturnUrl
     });
+
+    // If Cashfree initiated a full-page redirect (_self or 3DS/UPI full redirect), let browser navigate
+    if (checkoutResult?.redirect) {
+      return {
+        paid: false,
+        redirecting: true,
+        orderId
+      };
+    }
+
+    const sdkErrorMsg = checkoutResult?.error?.message
+      ? String(checkoutResult.error.message).trim()
+      : '';
 
     // Always verify authoritatively with our backend regardless of client modal return shape
     params.onStatusChange?.('Verifying payment automatically with Cashfree...');
     const verifyRes = await verifyCashfreeOrder(orderId);
 
     if (verifyRes.paid && verifyRes.order_status === 'PAID') {
+      clearPendingCashfreeCheckout();
       return {
         paid: true,
         orderId,
@@ -376,6 +477,7 @@ export async function launchCashfreeModalCheckout(
       await new Promise((r) => window.setTimeout(r, 1500));
       const retryVerify = await verifyCashfreeOrder(orderId);
       if (retryVerify.paid && retryVerify.order_status === 'PAID') {
+        clearPendingCashfreeCheckout();
         return {
           paid: true,
           orderId,
@@ -391,7 +493,10 @@ export async function launchCashfreeModalCheckout(
       paid: false,
       orderId,
       orderStatus: verifyRes.order_status || 'UNPAID',
-      errorMessage: 'Payment incomplete, please try again.'
+      sdkErrorDetail: sdkErrorMsg || undefined,
+      errorMessage: sdkErrorMsg
+        ? `Payment incomplete: ${sdkErrorMsg}`
+        : 'Payment incomplete, please try again.'
     };
   } catch (err: any) {
     return {

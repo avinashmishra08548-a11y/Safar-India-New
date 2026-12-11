@@ -38,7 +38,12 @@ import {
   fetchTollGuruEstimate,
   TollGuruEstimateResult
 } from './utils/tollGuruService';
-import { sanitize10DigitPhone } from './utils/smsService';
+import { sanitize10DigitPhone, sendDualBookingNotifications } from './utils/smsService';
+import {
+  clearPendingCashfreeCheckout,
+  readPendingCashfreeCheckout,
+  verifyCashfreeOrder
+} from './utils/cashfreeService';
 import { OFFICIAL_SAFAR_LOGO_DATA_URL } from './utils/officialSignatureData';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from './utils/whatsapp';
 import {
@@ -72,6 +77,7 @@ import { NotFoundView } from './components/NotFoundView';
 import { getAdminAuthHeaders } from './utils/adminAuth';
 import {
   markCustomerSearchBooked,
+  notifyBookingConfirmedViaEdge,
   trackCustomerFareSearch
 } from './utils/whatsappAutomationService';
 
@@ -1251,6 +1257,11 @@ export default function App() {
     setSelectedCabForCheckout({ cab, fare });
   };
 
+  const [cashfreeReturnBanner, setCashfreeReturnBanner] = useState<{
+    type: 'verifying' | 'error';
+    message: string;
+  } | null>(null);
+
   const handleBookingSuccess = (newBooking: BookingRecord) => {
     setAllBookings(prev => {
       const next = mergeBookingsList([newBooking, ...prev], [newBooking]);
@@ -1270,6 +1281,98 @@ export default function App() {
       body: JSON.stringify({ booking: newBooking })
     }).catch(() => {});
   };
+
+  // Automatic Cashfree return-URL verification (`/?cf_order_id=<order_id>`)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const returnedOrderId = (params.get('cf_order_id') || '').trim();
+    if (!returnedOrderId) return;
+
+    // Clean cf_order_id from URL immediately to prevent duplicate verification on refresh
+    params.delete('cf_order_id');
+    const cleanQuery = params.toString();
+    const cleanUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`;
+    try {
+      window.history.replaceState({}, document.title, cleanUrl);
+    } catch {}
+
+    let cancelled = false;
+    setCashfreeReturnBanner({
+      type: 'verifying',
+      message: 'Verifying your Cashfree payment automatically...'
+    });
+
+    (async () => {
+      try {
+        const verifyRes = await verifyCashfreeOrder(returnedOrderId);
+        if (cancelled) return;
+
+        if (verifyRes.paid && verifyRes.order_status === 'PAID') {
+          const pendingRecord = readPendingCashfreeCheckout();
+          clearPendingCashfreeCheckout();
+
+          if (pendingRecord?.bookingDraft) {
+            const draft = pendingRecord.bookingDraft;
+            const channel = verifyRes.payment_method || 'UPI / QR';
+            const confirmedBooking: BookingRecord = {
+              ...draft,
+              status: 'confirmed',
+              paymentStatus: 'PAID',
+              cashfreeOrderId: returnedOrderId,
+              transactionId: verifyRes.cf_payment_id || returnedOrderId,
+              paymentMethod:
+                draft.paymentMode === 'advance_20'
+                  ? `Cashfree ${channel} (20% Advance)`
+                  : `Cashfree ${channel} (100% Full Fare)`
+            };
+
+            const cleanBookingCode = String(confirmedBooking.id || '')
+              .replace(/^#/, '')
+              .trim()
+              .toUpperCase();
+            notifyBookingConfirmedViaEdge({
+              booking_code: cleanBookingCode,
+              customer_name: confirmedBooking.customerName || 'Traveler',
+              customer_phone: confirmedBooking.customerPhone,
+              pickup: confirmedBooking.pickupAddress || confirmedBooking.pickupCity || 'Pickup',
+              drop: confirmedBooking.dropAddress || confirmedBooking.dropCity || 'Drop',
+              pickup_datetime: `${confirmedBooking.pickupDate} @ ${confirmedBooking.pickupTime}`,
+              trip_type: confirmedBooking.tripType || 'oneway',
+              vehicle_type: confirmedBooking.cabName || 'Sedan AC',
+              total_fare: Math.round(Number(confirmedBooking.totalFare || 0)),
+              advance_paid: Math.round(Number(confirmedBooking.advancePaid || 0)),
+              balance_due: Math.round(Number(confirmedBooking.balanceDue || 0))
+            }).catch(() => {});
+            sendDualBookingNotifications(confirmedBooking).catch(() => {});
+
+            setCashfreeReturnBanner(null);
+            handleBookingSuccess(confirmedBooking);
+            return;
+          }
+
+          setCashfreeReturnBanner(null);
+          return;
+        }
+
+        setCashfreeReturnBanner({
+          type: 'error',
+          message: 'Payment incomplete, please try again.'
+        });
+      } catch {
+        if (!cancelled) {
+          setCashfreeReturnBanner({
+            type: 'error',
+            message: 'Payment incomplete, please try again.'
+          });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleCancelBooking = (bookingId: string) => {
     if (!currentUser?.phone) return;
@@ -2173,6 +2276,30 @@ export default function App() {
             onBookingSuccess={handleBookingSuccess}
           />
         </Suspense>
+      )}
+
+      {/* Cashfree Full-Page Return Payment Verification Banner */}
+      {cashfreeReturnBanner && (
+        <div className="fixed top-[calc(64px+env(safe-area-inset-top,0px))] left-1/2 -translate-x-1/2 z-[10060] w-[92%] max-w-md">
+          <div
+            className={`rounded-2xl px-4 py-3 shadow-xl border flex items-center justify-between gap-3 text-xs font-bold ${
+              cashfreeReturnBanner.type === 'verifying'
+                ? 'bg-amber-50 border-amber-300 text-amber-950'
+                : 'bg-rose-50 border-rose-300 text-rose-900'
+            }`}
+          >
+            <span>{cashfreeReturnBanner.message}</span>
+            {cashfreeReturnBanner.type === 'error' && (
+              <button
+                type="button"
+                onClick={() => setCashfreeReturnBanner(null)}
+                className="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-800 text-[11px] font-extrabold cursor-pointer shrink-0"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Booking Confirmation / Tax Invoice Voucher Modal */}

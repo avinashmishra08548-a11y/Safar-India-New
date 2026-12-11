@@ -595,7 +595,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     }
   };
 
-  const handlePayAndConfirm = async () => {
+  const handlePayAndConfirm = async (redirectTarget: '_modal' | '_self' = '_modal') => {
     if (isProcessing || isCheckingStatus) return;
 
     const cleanPhone = validatePassengerForm();
@@ -645,6 +645,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         }
       }
 
+      const preCheckoutDraft = buildCurrentBookingDraft(bookingId, 'UPI / QR');
+
       const checkoutOutcome = await launchCashfreeModalCheckout({
         bookingId,
         orderAmount: payableNowAmount,
@@ -652,9 +654,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         customerPhone: cleanPhone,
         customerEmail: customerEmail.trim() || undefined,
         orderNote: `SafarIndiaCabs ${bookingId} (${pickupCity} to ${dropCity})`,
+        bookingDraft: preCheckoutDraft,
+        redirectTarget,
         onStatusChange: (statusText) => setProcessingStatus(statusText),
         onOrderCreated: (createdOrderId) => setLastCashfreeOrderId(createdOrderId)
       });
+
+      // Full-page redirect initiated — keep spinner visible until navigation completes
+      if (checkoutOutcome.redirecting) {
+        setProcessingStatus('Redirecting to Cashfree secure payment page...');
+        return;
+      }
 
       if (checkoutOutcome.paid && checkoutOutcome.orderStatus === 'PAID') {
         setProcessingStatus('Payment verified! Confirming your cab & sending WhatsApp receipt...');
@@ -1465,11 +1475,19 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <button
                     type="button"
-                    onClick={handlePayAndConfirm}
+                    onClick={() => handlePayAndConfirm('_modal')}
                     className="px-3.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-extrabold text-[11px] transition flex items-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>Retry Payment ({formatINR(payableNowAmount)})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handlePayAndConfirm('_self')}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-[11px] transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CreditCard className="w-3 h-3 text-amber-400" />
+                    <span>Open Cashfree Full Page</span>
                   </button>
                   {lastCashfreeOrderId && (
                     <button
@@ -1492,11 +1510,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           </div>
 
           {/* Primary Action Button: Pay & Confirm Booking via Cashfree v3 Modal */}
-          <div className="pt-1">
+          <div className="pt-1 space-y-2">
             <button
               type="button"
               disabled={isProcessing || isCheckingStatus}
-              onClick={handlePayAndConfirm}
+              onClick={() => handlePayAndConfirm('_modal')}
               className="w-full min-h-[52px] py-4 px-6 rounded-2xl bg-amber-400 hover:bg-amber-500 disabled:opacity-60 text-slate-950 font-black text-sm sm:text-base transition shadow-md hover:shadow-lg flex items-center justify-center gap-2 active:scale-98 cursor-pointer"
             >
               {isProcessing || isCheckingStatus ? (
@@ -1514,6 +1532,16 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   <span>Pay {formatINR(payableNowAmount)} &amp; Confirm Booking</span>
                 </>
               )}
+            </button>
+
+            <button
+              type="button"
+              disabled={isProcessing || isCheckingStatus}
+              onClick={() => handlePayAndConfirm('_self')}
+              className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200/80 disabled:opacity-50 text-slate-700 font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-slate-600" />
+              <span>Popup not opening? Pay on Cashfree Full Payment Page →</span>
             </button>
           </div>
 

@@ -55,10 +55,22 @@ const CASHFREE_SANDBOX_ORDERS_URL = 'https://sandbox.cashfree.com/pg/orders';
 const CASHFREE_ORDER_ID_REGEX = /^[A-Za-z0-9_-]{3,64}$/;
 
 function resolveCashfreeConfig() {
-  const appId = cleanEnvVar(process.env.CASHFREE_APP_ID || '');
-  const secretKey = cleanEnvVar(process.env.CASHFREE_SECRET_KEY || '');
-  const rawEnv = cleanEnvVar(process.env.CASHFREE_ENV || 'PRODUCTION').toUpperCase();
-  const isProduction = rawEnv === 'PRODUCTION' || rawEnv === 'PROD';
+  const appId = cleanEnvVar(
+    process.env.CASHFREE_APP_ID ||
+      process.env.CASHFREE_CLIENT_ID ||
+      process.env.CASHFREE_API_KEY ||
+      ''
+  );
+  const secretKey = cleanEnvVar(
+    process.env.CASHFREE_SECRET_KEY ||
+      process.env.CASHFREE_CLIENT_SECRET ||
+      process.env.CASHFREE_API_SECRET ||
+      ''
+  );
+  const rawEnv = cleanEnvVar(
+    process.env.CASHFREE_ENV || process.env.CASHFREE_MODE || 'PRODUCTION'
+  ).toUpperCase();
+  const isProduction = rawEnv === 'PRODUCTION' || rawEnv === 'PROD' || rawEnv === 'LIVE';
   return {
     appId,
     secretKey,
@@ -66,6 +78,44 @@ function resolveCashfreeConfig() {
     mode: isProduction ? 'production' : 'sandbox',
     ordersBaseUrl: isProduction ? CASHFREE_PROD_ORDERS_URL : CASHFREE_SANDBOX_ORDERS_URL
   };
+}
+
+function resolveSafeCashfreeReturnUrl(req, requestedReturnUrl, isProduction) {
+  const defaultProdReturn = 'https://safarindiacabs.com/?cf_order_id={order_id}';
+  const candidates = [];
+
+  if (typeof requestedReturnUrl === 'string' && requestedReturnUrl.trim()) {
+    candidates.push(requestedReturnUrl.trim());
+  }
+
+  const originHeader = String(req.headers?.origin || '').trim();
+  if (originHeader) {
+    candidates.push(`${originHeader.replace(/\/+$/, '')}/?cf_order_id={order_id}`);
+  }
+
+  for (const candidate of candidates) {
+    try {
+      // Allow Cashfree template placeholder `{order_id}` during URL parsing
+      const probeUrl = candidate.replace(/\{order_id\}/g, 'ORDER_PLACEHOLDER');
+      const parsed = new URL(probeUrl);
+      const isHttps = parsed.protocol === 'https:';
+      const isAllowedHost =
+        parsed.hostname === 'safarindiacabs.com' ||
+        parsed.hostname === 'www.safarindiacabs.com' ||
+        parsed.hostname.endsWith('.safarindiacabs.com') ||
+        parsed.hostname.endsWith('.run.app') ||
+        (parsed.hostname.endsWith('.vercel.app') && parsed.hostname.includes('safar')) ||
+        (!isProduction && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'));
+
+      if (isAllowedHost && (isHttps || !isProduction)) {
+        return candidate;
+      }
+    } catch {
+      // Ignore malformed candidate
+    }
+  }
+
+  return defaultProdReturn;
 }
 
 function buildCashfreeHeaders(appId, secretKey) {
@@ -181,6 +231,12 @@ export async function handleCashfreeCreateOrder(req, res, body) {
     .trim()
     .slice(0, 200);
 
+  const safeReturnUrl = resolveSafeCashfreeReturnUrl(
+    req,
+    body.return_url || body.order_meta?.return_url,
+    env === 'PRODUCTION'
+  );
+
   const payload = {
     order_id: orderId,
     order_amount: orderAmount,
@@ -190,6 +246,9 @@ export async function handleCashfreeCreateOrder(req, res, body) {
       customer_name: customerName,
       customer_phone: cleanPhone,
       customer_email: customerEmail
+    },
+    order_meta: {
+      return_url: safeReturnUrl
     },
     order_note: orderNote
   };
@@ -262,7 +321,6 @@ export async function handleCashfreeCreateOrder(req, res, body) {
       res,
       502,
       'Unable to reach Cashfree payment gateway right now. Please try again.',
-      'cashfree_create_order',
       err
     );
   }
@@ -414,7 +472,6 @@ export async function handleCashfreeVerifyOrder(req, res, body = {}) {
       res,
       502,
       'Unable to verify payment status with Cashfree right now. Please try again.',
-      'cashfree_verify_order',
       err
     );
   }
