@@ -21,7 +21,7 @@ import {
   fetchTollGuruEstimate,
   TollGuruEstimateResult
 } from '../utils/tollGuruService';
-import { LeafletMultiRouteMap, RouteWithPath } from './LeafletMultiRouteMap';
+import { EnRouteAreaItem, LeafletMultiRouteMap, RouteWithPath } from './LeafletMultiRouteMap';
 
 interface RouteSelectionModalProps {
   isOpen: boolean;
@@ -187,6 +187,8 @@ const InteractiveChooseRouteMap: React.FC<{
     [routes, resolvedOrigin, resolvedDest, isRoundTrip]
   );
 
+  const [enRouteAreas, setEnRouteAreas] = useState<EnRouteAreaItem[]>([]);
+
   return (
     <div className="relative border-b border-slate-200/90 bg-slate-100 shrink-0">
       <div className="relative w-full overflow-hidden">
@@ -198,25 +200,26 @@ const InteractiveChooseRouteMap: React.FC<{
           pickupLabel={pickupLabel}
           dropLabel={dropLabel}
           onSelectRoute={onSelectRoute}
-          heightClassName="h-[235px] sm:h-[275px]"
+          onEnRouteAreasChange={setEnRouteAreas}
+          heightClassName="h-[260px] sm:h-[305px]"
         />
-
-        {/* Top-Right Subtle Map Tip (avoids Leaflet top-left zoom controls) */}
-        {routes.length > 1 && (
-          <div className="pointer-events-none absolute top-2.5 right-2.5 z-[450] px-2.5 py-1 rounded-lg bg-slate-950/75 backdrop-blur-xs text-white text-[11px] font-semibold shadow-sm">
-            Tap any route on map or list
-          </div>
-        )}
       </div>
 
-      {/* Compact Origin → Destination Legend + Full Map Trigger */}
+      {/* Live En-Route Corridor Towns & Nearby Areas Strip + Full Map Trigger */}
       <div className="px-4 py-2 bg-white border-t border-slate-200/80 flex items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2 min-w-0 text-slate-700 font-semibold">
-          <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-600 shrink-0" />
-          <span className="truncate">{pickupLabel}</span>
-          <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
-          <span className="truncate">{dropLabel}</span>
+        <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar text-slate-700 font-semibold whitespace-nowrap">
+          <span className="inline-block w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+          <span className="text-slate-900 font-bold">{pickupLabel}</span>
+          {enRouteAreas.length > 0 &&
+            enRouteAreas.map((area) => (
+              <React.Fragment key={area.name}>
+                <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
+                <span className="text-blue-800 font-semibold">{area.name}</span>
+              </React.Fragment>
+            ))}
+          <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
+          <span className="inline-block w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+          <span className="text-slate-900 font-bold">{dropLabel}</span>
         </div>
 
         {onOpenFullMap && (
