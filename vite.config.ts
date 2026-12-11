@@ -60,6 +60,8 @@ export default defineConfig(({ command }) => {
                 } else if (urlPath === '/api/bookings') {
                   handlerMod = await import('./api/bookings.js');
                 } else if (
+                  urlPath === '/api/cashfree/create-order' ||
+                  urlPath === '/api/cashfree/verify-order' ||
                   urlPath === '/api/payment-gateway' ||
                   urlPath === '/api/create-order' ||
                   urlPath === '/api/verify-payment' ||

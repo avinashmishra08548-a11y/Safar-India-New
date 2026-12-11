@@ -11,8 +11,7 @@ import {
   AlertCircle,
   Tag,
   RefreshCw,
-  Clock,
-  Download
+  Clock
 } from 'lucide-react';
 import { CabVehicle, CustomerUser, TripType, BookingRecord } from '../types';
 import {
@@ -36,18 +35,10 @@ import {
   markBookingNotificationDispatched
 } from '../utils/smsService';
 import {
-  launchRazorpayStandardCheckout,
-  loadRazorpayScript,
-  detectInstalledUpiApps,
-  ensureAndroidWebViewUpiSupport,
-  createDynamicQrOnServer,
-  checkPaymentStatusOnServer,
-  closeDynamicQrOnServer,
-  generateFallbackUpiQrDataUrl,
-  logClientPaymentEvent,
-  MERCHANT_FALLBACK_UPI_ID,
-  PreferredPaymentMethod
-} from '../utils/razorpayService';
+  launchCashfreeModalCheckout,
+  loadCashfreeSdk,
+  verifyCashfreeOrder
+} from '../utils/cashfreeService';
 import {
   generateNextSequentialBookingId,
   peekNextSequentialBookingId,
@@ -98,22 +89,6 @@ interface BookingModalProps {
   routeGeometry?: Array<[number, number]>;
   onBookingSuccess: (booking: BookingRecord) => void;
 }
-
-const PAYMENT_GATEWAY_METHODS: {
-  id: PreferredPaymentMethod;
-  label: string;
-  subLabel: string;
-  dotColor: string;
-  isCard?: boolean;
-  isQr?: boolean;
-}[] = [
-  { id: 'gpay', label: 'Google Pay', subLabel: 'Instant UPI Intent', dotColor: 'bg-emerald-500' },
-  { id: 'phonepe', label: 'PhonePe', subLabel: 'Instant UPI Intent', dotColor: 'bg-purple-600' },
-  { id: 'paytm', label: 'Paytm UPI', subLabel: 'Instant UPI Intent', dotColor: 'bg-sky-500' },
-  { id: 'bhim', label: 'BHIM UPI', subLabel: 'All Bank UPI Apps', dotColor: 'bg-orange-500' },
-  { id: 'qr', label: 'UPI QR Code', subLabel: 'Official Dynamic QR', dotColor: 'bg-amber-500', isQr: true },
-  { id: 'card_netbanking', label: 'Cards & Banking', subLabel: 'Visa, RuPay, Banks', dotColor: 'bg-slate-700', isCard: true },
-];
 
 export const BookingModal: React.FC<BookingModalProps> = ({
   isOpen,
@@ -222,45 +197,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [sessionBookingId, setSessionBookingId] = useState<string>(() => peekNextSequentialBookingId());
   const hasReservedSessionIdRef = useRef<boolean>(false);
 
-  // Payment choice: 20% advance or 100% full
+  // Payment choice: 20% advance or 100% full via Cashfree v3 Checkout
   const [paymentMode, setPaymentMode] = useState<'advance_20' | 'full'>('advance_20');
-  const [selectedGatewayMethod, setSelectedGatewayMethod] = useState<PreferredPaymentMethod>('qr');
   const [isProcessing, setIsProcessing] = useState(false);
-  const [processingStatus, setProcessingStatus] = useState('Creating secure Razorpay order...');
-  const [errorMessage, setErrorMessage] = useState('');
-
-  // Official Razorpay Dynamic UPI QR state + Instant Client-Side Fallback UPI QR state
-  const [activeDynamicQr, setActiveDynamicQr] = useState<{
-    qrId: string;
-    imageUrl: string;
-    amountInRupees: number;
-    bookingId: string;
-    closeBy: number;
-    status: 'active' | 'expired' | 'paid' | 'failed';
-  } | null>(null);
-  const [isGeneratingQr, setIsGeneratingQr] = useState<boolean>(false);
-  const [qrSecondsRemaining, setQrSecondsRemaining] = useState<number>(0);
+  const [processingStatus, setProcessingStatus] = useState('Initializing secure Cashfree payment...');
   const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
-  const [fallbackUpiQr, setFallbackUpiQr] = useState<{
-    dataUrl: string;
-    upiUri: string;
-    amountInRupees: number;
-    bookingId: string;
-    apiDebugError: string;
-    httpStatus?: number;
-  } | null>(null);
-  const [fallbackUtrInput, setFallbackUtrInput] = useState<string>('');
-  const [isSubmittingUtr, setIsSubmittingUtr] = useState<boolean>(false);
-  const qrRequestSeqRef = useRef<number>(0);
-
-  // Pending / Processing payment recovery state
-  const [pendingVerification, setPendingVerification] = useState<{
-    paymentId?: string;
-    orderId?: string;
-    qrId?: string;
-    bookingId: string;
-    message: string;
-  } | null>(null);
+  const [lastCashfreeOrderId, setLastCashfreeOrderId] = useState<string>('');
+  const [errorMessage, setErrorMessage] = useState('');
 
   const bottomAlertRef = useRef<HTMLDivElement | null>(null);
 
@@ -275,13 +218,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       setIncludeTollsState(Boolean(externalIncludeTolls ?? (fareDetails.highwayToll > 0)));
       setReturnDateState(returnDate || pickupDate);
       setReturnTimeState(returnTime || '06:00 PM');
-      setSelectedGatewayMethod('qr');
       setErrorMessage('');
       setIsProcessing(false);
-      setActiveDynamicQr(null);
-      setFallbackUpiQr(null);
-      setFallbackUtrInput('');
-      setPendingVerification(null);
+      setIsCheckingStatus(false);
+      setLastCashfreeOrderId('');
       hasReservedSessionIdRef.current = false;
       setSessionBookingId(peekNextSequentialBookingId());
     }
@@ -328,32 +268,19 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     }
   };
 
-  // Pre-warm Razorpay Checkout SDK & Android 11+ UPI Intent detection as soon as BookingModal opens
+  // Pre-warm Cashfree v3 Checkout SDK as soon as BookingModal opens
   useEffect(() => {
     if (isOpen) {
-      ensureAndroidWebViewUpiSupport();
-      const installed = detectInstalledUpiApps();
-      if (installed.platform === 'desktop') {
-        setSelectedGatewayMethod('qr');
-      } else if (installed.gpay) {
-        setSelectedGatewayMethod('gpay');
-      } else if (installed.phonepe) {
-        setSelectedGatewayMethod('phonepe');
-      } else if (installed.paytm) {
-        setSelectedGatewayMethod('paytm');
-      } else if (installed.bhim) {
-        setSelectedGatewayMethod('bhim');
-      }
-      loadRazorpayScript().catch(() => {});
+      loadCashfreeSdk().catch(() => {});
     }
   }, [isOpen]);
 
-  // Whenever an error occurs, make sure the error alert right above the Pay button is scrolled into view
+  // Whenever an error occurs, make sure the alert right above the Pay button is scrolled into view
   useEffect(() => {
-    if (isOpen && (errorMessage || pendingVerification) && bottomAlertRef.current) {
+    if (isOpen && errorMessage && bottomAlertRef.current) {
       bottomAlertRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-  }, [isOpen, errorMessage, pendingVerification]);
+  }, [isOpen, errorMessage]);
 
   // Live fare calculation synchronized with server
   const activeFare = computeTripFare({
@@ -404,23 +331,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const payableNowAmount = paymentMode === 'advance_20' ? activeFare.advanceFare : activeFare.totalFare;
   const balanceDueAmount = paymentMode === 'advance_20' ? activeFare.balanceDue : 0;
 
-  // Invalidate displayed QR if payable amount changes (e.g. user toggles 20% advance vs 100% full or tolls)
-  useEffect(() => {
-    if (activeDynamicQr && activeDynamicQr.amountInRupees !== payableNowAmount) {
-      closeDynamicQrOnServer({
-        qrId: activeDynamicQr.qrId,
-        bookingId: activeDynamicQr.bookingId,
-        paymentMode
-      }).catch(() => {});
-      setActiveDynamicQr(null);
-    }
-  }, [payableNowAmount, activeDynamicQr, paymentMode]);
-
   const buildCurrentBookingDraft = useCallback(
-    (resolvedBookingId: string, activeMethod: PreferredPaymentMethod): BookingRecord => {
+    (resolvedBookingId: string, paymentChannelLabel = 'UPI / QR'): BookingRecord => {
       const cleanPhone = sanitize10DigitPhone(customerPhone) || '9570571516';
-      const methodObj = PAYMENT_GATEWAY_METHODS.find((m) => m.id === activeMethod);
-      const methodLabel = methodObj ? methodObj.label : 'UPI / QR';
+      const methodLabel = paymentChannelLabel || 'UPI / QR';
       const boundedGeometry = Array.isArray(routeGeometry) ? routeGeometry.slice(0, 40) : undefined;
       const fareSnapshot = buildBookingFareSnapshot(activeFare, routeProvider || 'google_maps');
 
@@ -473,8 +387,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         paymentMode,
         paymentMethod:
           paymentMode === 'advance_20'
-            ? `Razorpay ${methodLabel} (20% Advance)`
-            : `Razorpay ${methodLabel} (100% Full Fare)`,
+            ? `Cashfree ${methodLabel} (20% Advance)`
+            : `Cashfree ${methodLabel} (100% Full Fare)`,
+        paymentStatus: 'PAID',
         transactionId: '',
         customerName: customerName.trim() || 'Guest Passenger',
         customerPhone: cleanPhone,
@@ -550,25 +465,16 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     async (
       paymentId: string,
       bookingDraft: BookingRecord,
-      verifiedBooking?: BookingRecord,
+      cashfreeOrderId?: string,
       serverNotificationsDispatched?: boolean
     ) => {
-      const finalConfirmedBooking: BookingRecord = verifiedBooking
-        ? {
-            ...bookingDraft,
-            ...verifiedBooking,
-            highwayToll: verifiedBooking.highwayToll ?? bookingDraft.highwayToll,
-            statePermitTax: verifiedBooking.statePermitTax ?? bookingDraft.statePermitTax,
-            himachalEntryFee: verifiedBooking.himachalEntryFee ?? bookingDraft.himachalEntryFee,
-            hillStationCharge: verifiedBooking.hillStationCharge ?? bookingDraft.hillStationCharge,
-            nightCharge: verifiedBooking.nightCharge ?? bookingDraft.nightCharge,
-            tripDays: verifiedBooking.tripDays ?? bookingDraft.tripDays
-          }
-        : {
-            ...bookingDraft,
-            status: 'confirmed',
-            transactionId: paymentId
-          };
+      const finalConfirmedBooking: BookingRecord = {
+        ...bookingDraft,
+        status: 'confirmed',
+        paymentStatus: 'PAID',
+        cashfreeOrderId: cashfreeOrderId || bookingDraft.cashfreeOrderId,
+        transactionId: paymentId
+      };
 
       try {
         await saveBookingToCloudDatabase(finalConfirmedBooking);
@@ -576,7 +482,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         console.warn('Cloud booking database persistence notice:', dbErr);
       }
 
-      // Mark open ride_searches as BOOKED and invoke Supabase Edge Function `notify-booking-confirmed`
+      // Mark open ride_searches as BOOKED and invoke Supabase Edge Function `whatsapp-service` (BOOKING_CONFIRMED)
       const cleanBookingCode = String(finalConfirmedBooking.id || '')
         .replace(/^#/, '')
         .trim()
@@ -610,63 +516,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         try {
           await sendDualBookingNotifications(finalConfirmedBooking);
         } catch (smsError) {
-          console.warn('Traccar Cloud automated dual notification notice:', smsError);
+          console.warn('Dual notification dispatch notice:', smsError);
         }
       }
 
       setIsProcessing(false);
       setIsCheckingStatus(false);
-      setActiveDynamicQr(null);
-      setPendingVerification(null);
+      setLastCashfreeOrderId('');
       onBookingSuccess(finalConfirmedBooking);
     },
     [onBookingSuccess]
   );
-
-  // Countdown timer & automatic 4-second status polling when Official Dynamic UPI QR is active
-  useEffect(() => {
-    if (!isOpen || !activeDynamicQr || activeDynamicQr.status !== 'active') {
-      return;
-    }
-
-    const updateTimer = () => {
-      const nowSec = Math.floor(Date.now() / 1000);
-      const remaining = Math.max(0, activeDynamicQr.closeBy - nowSec);
-      setQrSecondsRemaining(remaining);
-      if (remaining <= 0) {
-        setActiveDynamicQr((prev) => (prev ? { ...prev, status: 'expired' } : null));
-      }
-    };
-
-    updateTimer();
-    const timerInterval = setInterval(updateTimer, 1000);
-
-    const pollInterval = setInterval(async () => {
-      const draft = buildCurrentBookingDraft(activeDynamicQr.bookingId, 'qr');
-      const statusRes = await checkPaymentStatusOnServer({
-        bookingId: activeDynamicQr.bookingId,
-        qrId: activeDynamicQr.qrId,
-        bookingDraft: draft
-      });
-      if (statusRes.status === 'paid' && statusRes.verified && statusRes.booking) {
-        clearInterval(pollInterval);
-        clearInterval(timerInterval);
-        await finalizeVerifiedBookingSuccess(
-          statusRes.paymentId || statusRes.booking.transactionId,
-          draft,
-          statusRes.booking,
-          true
-        );
-      } else if (statusRes.status === 'expired') {
-        setActiveDynamicQr((prev) => (prev ? { ...prev, status: 'expired' } : null));
-      }
-    }, 3000);
-
-    return () => {
-      clearInterval(timerInterval);
-      clearInterval(pollInterval);
-    };
-  }, [isOpen, activeDynamicQr, buildCurrentBookingDraft, finalizeVerifiedBookingSuccess]);
 
   if (!isOpen) return null;
 
@@ -707,462 +567,123 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     return reservedId;
   };
 
-  const handleManualStatusCheck = async () => {
-    if (isCheckingStatus) return;
+  const handleReverifyLastCashfreeOrder = async () => {
+    if (isCheckingStatus || isProcessing || !lastCashfreeOrderId) return;
     setIsCheckingStatus(true);
     setErrorMessage('');
     try {
-      const targetBookingId =
-        pendingVerification?.bookingId || activeDynamicQr?.bookingId || sessionBookingId;
-      const draft = buildCurrentBookingDraft(targetBookingId, selectedGatewayMethod);
-      const res = await checkPaymentStatusOnServer({
-        bookingId: targetBookingId,
-        qrId: activeDynamicQr?.qrId || pendingVerification?.qrId,
-        orderId: pendingVerification?.orderId,
-        paymentId: pendingVerification?.paymentId,
-        bookingDraft: draft
-      });
-
-      if (res.status === 'paid' && res.verified && res.booking) {
+      const verifyRes = await verifyCashfreeOrder(lastCashfreeOrderId);
+      if (verifyRes.paid && verifyRes.order_status === 'PAID') {
+        const bookingId = await getOrReserveSessionBookingId();
+        const draft = buildCurrentBookingDraft(
+          bookingId,
+          verifyRes.payment_method || 'UPI / QR'
+        );
         await finalizeVerifiedBookingSuccess(
-          res.paymentId || res.booking.transactionId,
+          verifyRes.cf_payment_id || verifyRes.order_id || lastCashfreeOrderId,
           draft,
-          res.booking,
-          true
+          verifyRes.order_id || lastCashfreeOrderId,
+          false
         );
         return;
       }
-
-      if (res.status === 'processing') {
-        setErrorMessage(
-          'Your payment is still being processed by your bank/UPI app. Please wait 10–15 seconds and tap "Verify Payment Status" again.'
-        );
-      } else if (res.status === 'failed') {
-        setPendingVerification(null);
-        setErrorMessage(
-          res.error || 'The previous payment attempt failed or was declined. No amount was captured — you can safely retry.'
-        );
-      } else {
-        setErrorMessage(
-          'No completed payment was found yet for this booking. If you have not paid yet, please scan the QR or tap Pay below.'
-        );
-      }
+      setErrorMessage('Payment incomplete, please try again.');
+    } catch {
+      setErrorMessage('Payment incomplete, please try again.');
     } finally {
       setIsCheckingStatus(false);
     }
   };
 
-  const handleSaveQrImage = useCallback(() => {
-    const rawUrl = String(activeDynamicQr?.imageUrl || fallbackUpiQr?.dataUrl || '').trim();
-    const targetBookingId = activeDynamicQr?.bookingId || fallbackUpiQr?.bookingId || sessionBookingId;
-    const isSafeUrl =
-      rawUrl.startsWith('https://') || rawUrl.startsWith('data:image/');
-    if (!isSafeUrl) return;
-    try {
-      const link = document.createElement('a');
-      link.href = rawUrl;
-      link.download = `SafarIndiaCabs-QR-${targetBookingId}.png`;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-    } catch {
-      // Fallback: ignore if browser blocks programmatic download
-    }
-  }, [activeDynamicQr, fallbackUpiQr, sessionBookingId]);
-
-  const activateClientFallbackQr = useCallback(
-    async (bookingId: string, amountRupees: number, exactErrorMsg: string, httpStatus?: number) => {
-      console.error('[SafarIndiaCabs QR API Error — Using Instant Client Fallback UPI QR]', {
-        bookingId,
-        amountRupees,
-        httpStatus,
-        error: exactErrorMsg
-      });
-      try {
-        const { upiUri, dataUrl } = await generateFallbackUpiQrDataUrl({
-          amountInRupees: amountRupees,
-          bookingId
-        });
-        setFallbackUpiQr({
-          dataUrl,
-          upiUri,
-          amountInRupees: amountRupees,
-          bookingId,
-          apiDebugError: exactErrorMsg,
-          httpStatus
-        });
-      } catch (qrGenErr: any) {
-        console.error('[SafarIndiaCabs Client QR Generator Error]', qrGenErr);
-        setErrorMessage(exactErrorMsg);
-      }
-    },
-    []
-  );
-
-  const handleGenerateOfficialDynamicQr = useCallback(
-    async (forceNewQr = false, isAutoPrefetch = false) => {
-      if (!isAutoPrefetch && isProcessing) return;
-
-      let cleanPhone = sanitize10DigitPhone(customerPhone || currentUser?.phone || '');
-      if (!isAutoPrefetch) {
-        const validated = validatePassengerForm();
-        if (!validated) return;
-        cleanPhone = validated;
-      }
-
-      const seqId = ++qrRequestSeqRef.current;
-      setSelectedGatewayMethod('qr');
-      if (!isAutoPrefetch) {
-        setErrorMessage('');
-      }
-      setIsGeneratingQr(true);
-
-      try {
-        const bookingId = isAutoPrefetch
-          ? sessionBookingId
-          : await getOrReserveSessionBookingId();
-        const draft = buildCurrentBookingDraft(bookingId, 'qr');
-
-        const qrRes = await createDynamicQrOnServer({
-          bookingId,
-          tripType,
-          cabId: cab.id,
-          distanceKm: fareDetails.distanceKm,
-          extraKm: extraKmState,
-          stops,
-          waitingMinutes,
-          tripDays: activeFare.daysCount || tripDays || 1,
-          routeVerified,
-          pickupCity,
-          dropCity,
-          pickupAddress: pickupAddress.trim() || pickupCity,
-          pickupDate,
-          pickupTime,
-          returnDate: tripType === 'roundtrip' || tripType === 'multiday' ? returnDateState : undefined,
-          returnTime: tripType === 'roundtrip' || tripType === 'multiday' ? returnTimeState : undefined,
-          routeGeometry,
-          localPackageId,
-          includeTolls: includeTollsState,
-          estimatedTollInr: resolvedModalTollInr,
-          tollSource: activeFare.tollSource,
-          addonCarrier,
-          addonPet,
-          addonAssuredModel,
-          promoCode: activeFare.promoCodeApplied || undefined,
-          promoDiscount: activeFare.promoDiscount || 0,
-          paymentMode,
-          customerName: (customerName || currentUser?.name || 'Traveler').trim(),
-          customerPhone: cleanPhone || '9570571516',
-          customerEmail: (customerEmail || currentUser?.email || '').trim() || undefined,
-          clientExpectedAmountRupees: payableNowAmount,
-          clientTotalFareRupees: activeFare.totalFare,
-          forceNewQr
-        });
-
-        // Ignore stale in-flight responses if user changed amount/mode
-        if (seqId !== qrRequestSeqRef.current) return;
-
-        if (qrRes.alreadyPaid && qrRes.verifiedBooking) {
-          setIsGeneratingQr(false);
-          await finalizeVerifiedBookingSuccess(
-            qrRes.verifiedBooking.transactionId || 'VERIFIED_PAID',
-            draft,
-            qrRes.verifiedBooking,
-            true
-          );
-          return;
-        }
-
-        const resolvedImageUrl = qrRes.imageUrl || qrRes.image_url;
-        if (qrRes.success && resolvedImageUrl && qrRes.qrId) {
-          setActiveDynamicQr({
-            qrId: qrRes.qrId,
-            imageUrl: resolvedImageUrl,
-            amountInRupees: qrRes.amountInRupees || payableNowAmount,
-            bookingId: qrRes.bookingId || bookingId,
-            closeBy: qrRes.closeBy || Math.floor(Date.now() / 1000) + 900,
-            status: 'active'
-          });
-          setFallbackUpiQr(null);
-          setIsGeneratingQr(false);
-          return;
-        }
-
-        const exactApiError =
-          qrRes.razorpayError ||
-          qrRes.reason ||
-          qrRes.error ||
-          `Razorpay QR API unavailable (HTTP ${qrRes.razorpayHttpStatus ?? 'ERR'})`;
-        setActiveDynamicQr(null);
-        await activateClientFallbackQr(
-          qrRes.bookingId || bookingId,
-          qrRes.amountInRupees || payableNowAmount,
-          exactApiError,
-          qrRes.razorpayHttpStatus
-        );
-        setIsGeneratingQr(false);
-      } catch (err: any) {
-        if (seqId !== qrRequestSeqRef.current) return;
-        const exactErr = err?.message || 'Razorpay QR API request failed or timed out.';
-        setActiveDynamicQr(null);
-        await activateClientFallbackQr(sessionBookingId, payableNowAmount, exactErr, 0);
-        setIsGeneratingQr(false);
-      }
-    },
-    [
-      isProcessing,
-      customerPhone,
-      currentUser?.phone,
-      currentUser?.name,
-      currentUser?.email,
-      sessionBookingId,
-      buildCurrentBookingDraft,
-      tripType,
-      cab.id,
-      fareDetails.distanceKm,
-      extraKmState,
-      stops,
-      waitingMinutes,
-      activeFare.daysCount,
-      activeFare.tollSource,
-      activeFare.promoCodeApplied,
-      activeFare.promoDiscount,
-      activeFare.totalFare,
-      tripDays,
-      routeVerified,
-      pickupCity,
-      dropCity,
-      pickupAddress,
-      pickupDate,
-      pickupTime,
-      returnDateState,
-      returnTimeState,
-      routeGeometry,
-      localPackageId,
-      includeTollsState,
-      resolvedModalTollInr,
-      addonCarrier,
-      addonPet,
-      addonAssuredModel,
-      paymentMode,
-      customerName,
-      customerEmail,
-      payableNowAmount,
-      finalizeVerifiedBookingSuccess,
-      activateClientFallbackQr
-    ]
-  );
-
-  // Immediately generate QR code whenever the payment modal opens, QR method is active, or payable amount changes
-  useEffect(() => {
-    if (!isOpen || selectedGatewayMethod !== 'qr') return;
-    if (
-      (activeDynamicQr &&
-        activeDynamicQr.status === 'active' &&
-        activeDynamicQr.amountInRupees === payableNowAmount) ||
-      (fallbackUpiQr &&
-        fallbackUpiQr.amountInRupees === payableNowAmount &&
-        fallbackUpiQr.bookingId === sessionBookingId)
-    ) {
-      return;
-    }
-    handleGenerateOfficialDynamicQr(false, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, selectedGatewayMethod, payableNowAmount, sessionBookingId]);
-
-  const handleConfirmDirectUpiQrWithUtr = async () => {
-    if (isSubmittingUtr || isProcessing) return;
-    const cleanPhone = validatePassengerForm();
-    if (!cleanPhone) return;
-
-    const cleanUtr = fallbackUtrInput.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-    if (cleanUtr.length < 8) {
-      setErrorMessage(
-        'Please enter your valid 12-digit UPI UTR / Transaction Reference Number after scanning & paying on the QR code.'
-      );
-      return;
-    }
-
-    setErrorMessage('');
-    setIsSubmittingUtr(true);
-    try {
-      const bookingId = await getOrReserveSessionBookingId();
-      const draft = buildCurrentBookingDraft(bookingId, 'qr');
-      const paymentRefId = `UPI_UTR_${cleanUtr}`;
-      const directPaidDraft: BookingRecord = {
-        ...draft,
-        paymentMethod:
-          paymentMode === 'advance_20'
-            ? `Direct UPI QR (${MERCHANT_FALLBACK_UPI_ID} · UTR ${cleanUtr})`
-            : `Direct UPI QR Full (${MERCHANT_FALLBACK_UPI_ID} · UTR ${cleanUtr})`,
-        transactionId: paymentRefId,
-        status: 'confirmed'
-      };
-
-      await logClientPaymentEvent({
-        bookingId,
-        customerName: customerName.trim(),
-        customerPhone: cleanPhone,
-        bookingAmount: activeFare.totalFare,
-        advanceAmount: payableNowAmount,
-        payableAmount: payableNowAmount,
-        paymentId: paymentRefId,
-        paymentMethod: 'direct_upi_qr',
-        paymentStatus: 'direct_upi_utr_submitted',
-        gatewayResponse: `Customer submitted UPI UTR ${cleanUtr} for ${MERCHANT_FALLBACK_UPI_ID}`
-      });
-
-      await finalizeVerifiedBookingSuccess(paymentRefId, directPaidDraft, directPaidDraft, false);
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Unable to confirm booking right now. Please try again.');
-    } finally {
-      setIsSubmittingUtr(false);
-    }
-  };
-
-  const handlePayAndConfirm = async (
-    overrideMethod?: PreferredPaymentMethod,
-    bypassStandaloneQr = false
-  ) => {
-    if (isProcessing) return;
-
-    const activeMethod = overrideMethod || selectedGatewayMethod;
-    if (overrideMethod) {
-      setSelectedGatewayMethod(overrideMethod);
-    }
-
-    // If user selected QR and we haven't tried the official standalone Dynamic QR API yet, run that first
-    if (activeMethod === 'qr' && !bypassStandaloneQr) {
-      await handleGenerateOfficialDynamicQr(false);
-      return;
-    }
+  const handlePayAndConfirm = async () => {
+    if (isProcessing || isCheckingStatus) return;
 
     const cleanPhone = validatePassengerForm();
     if (!cleanPhone) return;
 
     setErrorMessage('');
     setIsProcessing(true);
-    setProcessingStatus('Verifying booking status & creating secure Razorpay order...');
+    setProcessingStatus('Initializing secure Cashfree payment session...');
 
-    const bookingId = await getOrReserveSessionBookingId();
-    const bookingDraft = buildCurrentBookingDraft(bookingId, activeMethod);
-
-    // Save/update registered customer directory
     try {
-      const raw = localStorage.getItem('safar_registered_customers');
-      const list: CustomerUser[] = raw ? JSON.parse(raw) : [];
-      if (!list.some((c) => c.phone === cleanPhone)) {
-        list.push({
-          id: `USR-${cleanPhone}`,
-          name: customerName.trim(),
-          phone: cleanPhone,
-          email: customerEmail.trim() || undefined,
-          gstNumber: needGst ? gstNumber.trim().toUpperCase() : undefined,
-          companyName: needGst ? gstCompanyName.trim() : undefined,
-          createdAt: new Date().toISOString()
-        });
-        localStorage.setItem('safar_registered_customers', JSON.stringify(list));
-      }
-    } catch {}
+      const bookingId = await getOrReserveSessionBookingId();
 
-    // Before creating a new payment attempt, verify if an existing QR/Order was already paid
-    if (activeDynamicQr?.qrId || pendingVerification?.orderId || pendingVerification?.paymentId) {
-      const preCheck = await checkPaymentStatusOnServer({
+      // Save/update registered customer directory
+      try {
+        const raw = localStorage.getItem('safar_registered_customers');
+        const list: CustomerUser[] = raw ? JSON.parse(raw) : [];
+        if (!list.some((c) => c.phone === cleanPhone)) {
+          list.push({
+            id: `USR-${cleanPhone}`,
+            name: customerName.trim(),
+            phone: cleanPhone,
+            email: customerEmail.trim() || undefined,
+            gstNumber: needGst ? gstNumber.trim().toUpperCase() : undefined,
+            companyName: needGst ? gstCompanyName.trim() : undefined,
+            createdAt: new Date().toISOString()
+          });
+          localStorage.setItem('safar_registered_customers', JSON.stringify(list));
+        }
+      } catch {}
+
+      // Prevent duplicate payment if customer already paid on the previous Cashfree order in this session
+      if (lastCashfreeOrderId) {
+        setProcessingStatus('Checking previous payment status...');
+        const existingCheck = await verifyCashfreeOrder(lastCashfreeOrderId);
+        if (existingCheck.paid && existingCheck.order_status === 'PAID') {
+          const confirmedDraft = buildCurrentBookingDraft(
+            bookingId,
+            existingCheck.payment_method || 'UPI / QR'
+          );
+          await finalizeVerifiedBookingSuccess(
+            existingCheck.cf_payment_id || existingCheck.order_id || lastCashfreeOrderId,
+            confirmedDraft,
+            existingCheck.order_id || lastCashfreeOrderId,
+            false
+          );
+          return;
+        }
+      }
+
+      const checkoutOutcome = await launchCashfreeModalCheckout({
         bookingId,
-        qrId: activeDynamicQr?.qrId || pendingVerification?.qrId,
-        orderId: pendingVerification?.orderId,
-        paymentId: pendingVerification?.paymentId,
-        bookingDraft
+        orderAmount: payableNowAmount,
+        customerName: customerName.trim(),
+        customerPhone: cleanPhone,
+        customerEmail: customerEmail.trim() || undefined,
+        orderNote: `SafarIndiaCabs ${bookingId} (${pickupCity} to ${dropCity})`,
+        onStatusChange: (statusText) => setProcessingStatus(statusText),
+        onOrderCreated: (createdOrderId) => setLastCashfreeOrderId(createdOrderId)
       });
-      if (preCheck.status === 'paid' && preCheck.verified && preCheck.booking) {
+
+      if (checkoutOutcome.paid && checkoutOutcome.orderStatus === 'PAID') {
+        setProcessingStatus('Payment verified! Confirming your cab & sending WhatsApp receipt...');
+        const confirmedDraft = buildCurrentBookingDraft(
+          bookingId,
+          checkoutOutcome.paymentMethod || 'UPI / QR'
+        );
         await finalizeVerifiedBookingSuccess(
-          preCheck.paymentId || preCheck.booking.transactionId,
-          bookingDraft,
-          preCheck.booking,
-          true
+          checkoutOutcome.cfPaymentId || checkoutOutcome.orderId || `CF_${Date.now()}`,
+          confirmedDraft,
+          checkoutOutcome.orderId,
+          false
         );
         return;
       }
-    }
 
-    // Create server-side Razorpay Order, open Razorpay Standard Checkout, and verify payment on server
-    await launchRazorpayStandardCheckout({
-      amountInRupees: payableNowAmount,
-      totalFareRupees: activeFare.totalFare,
-      bookingId,
-      tripType,
-      cabId: cab.id,
-      distanceKm: fareDetails.distanceKm,
-      extraKm: extraKmState,
-      stops,
-      waitingMinutes,
-      tripDays: activeFare.daysCount || tripDays || 1,
-      routeVerified,
-      pickupCity,
-      dropCity,
-      pickupAddress: pickupAddress.trim(),
-      pickupDate: `${pickupDate} at ${pickupTime}`,
-      pickupDateRaw: pickupDate,
-      pickupTimeRaw: pickupTime,
-      returnDateRaw: tripType === 'roundtrip' || tripType === 'multiday' ? returnDateState : undefined,
-      returnTimeRaw: tripType === 'roundtrip' || tripType === 'multiday' ? returnTimeState : undefined,
-      routeGeometry,
-      localPackageId,
-      includeTolls: includeTollsState,
-      estimatedTollInr: resolvedModalTollInr,
-      tollSource: activeFare.tollSource,
-      addonCarrier,
-      addonPet,
-      addonAssuredModel,
-      promoCode: activeFare.promoCodeApplied || undefined,
-      promoDiscount: activeFare.promoDiscount || 0,
-      customerName: customerName.trim(),
-      customerPhone: cleanPhone,
-      customerEmail: customerEmail.trim() || undefined,
-      cabName: `${cab.name} (${cab.models})`,
-      paymentMode,
-      preferredMethod: activeMethod,
-      bookingDraft,
-      onStatusChange: (statusText) => {
-        setProcessingStatus(statusText);
-      },
-      onSuccess: async (
-        paymentId: string,
-        verifiedBooking?: BookingRecord,
-        serverNotificationsDispatched?: boolean
-      ) => {
-        await finalizeVerifiedBookingSuccess(
-          paymentId,
-          bookingDraft,
-          verifiedBooking,
-          serverNotificationsDispatched
-        );
-      },
-      onVerificationPending: (info) => {
-        setIsProcessing(false);
-        setPendingVerification(info);
-        setErrorMessage('');
-      },
-      onDismiss: () => {
-        setIsProcessing(false);
-        setErrorMessage(
-          'Payment checkout was closed before completing payment. Your booking is not yet confirmed — you can safely retry below.'
-        );
-      },
-      onError: (errMsg?: string) => {
-        setIsProcessing(false);
-        setErrorMessage(
-          errMsg || 'Payment could not be completed or verified. Please try again.'
-        );
-      }
-    });
+      setIsProcessing(false);
+      setErrorMessage(
+        checkoutOutcome.errorMessage || 'Payment incomplete, please try again.'
+      );
+    } catch (err: any) {
+      setIsProcessing(false);
+      setErrorMessage(err?.message || 'Payment incomplete, please try again.');
+    }
   };
 
   return (
     <div
-      className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs z-[1000000] flex items-start sm:items-center justify-center p-2.5 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs z-[10050] flex items-start sm:items-center justify-center p-2.5 sm:p-5 overflow-y-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isProcessing) {
           onClose();
@@ -1810,15 +1331,15 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           </div>
         </div>
 
-        {/* Payment Options: 20% Advance or 100% Full Fare */}
+        {/* Payment Options: 20% Advance or 100% Full Fare via Cashfree v3 Checkout */}
         <div className="space-y-3.5 border-t border-slate-100 pt-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-              3. Pay via Razorpay UPI / QR or Cards
+              3. Pay via Cashfree (Instant UPI QR, Apps &amp; Cards)
             </h4>
-            <span className="text-[11px] text-amber-800 font-bold bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-              <QrCode className="w-3 h-3 text-amber-600" />
-              <span>Instant UPI &amp; QR</span>
+            <span className="text-[11px] text-emerald-800 font-bold bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full flex items-center gap-1 shrink-0">
+              <QrCode className="w-3 h-3 text-emerald-600" />
+              <span>Auto-Verified QR</span>
             </span>
           </div>
 
@@ -1860,304 +1381,42 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             </div>
           </div>
 
-          {/* 3. Official Razorpay Payment Methods: UPI Intent Apps, Official Dynamic UPI QR & Cards/Banking */}
-          <div className="bg-slate-50 p-3.5 sm:p-4 rounded-2xl border border-slate-200 space-y-3.5">
-            <div className="flex items-center justify-between text-xs">
+          {/* Cashfree Native Checkout Summary Card */}
+          <div className="bg-slate-50 p-3.5 sm:p-4 rounded-2xl border border-slate-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-slate-800 flex items-center gap-1.5">
-                <Smartphone className="w-3.5 h-3.5 text-amber-600" />
-                <span>Choose Payment Method (UPI App, Dynamic QR, or Cards):</span>
+                <Smartphone className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Cashfree Official Checkout Popup</span>
               </span>
               <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full flex items-center gap-1">
                 <CheckCircle className="w-3 h-3 text-emerald-600" />
-                <span>Official Razorpay Gateway</span>
+                <span>Instant Confirmation · No UTR Needed</span>
               </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
-              {PAYMENT_GATEWAY_METHODS.map((method) => {
-                const isSelected = selectedGatewayMethod === method.id;
-                return (
-                  <button
-                    key={method.id}
-                    type="button"
-                    disabled={isProcessing}
-                    onClick={() => {
-                      setSelectedGatewayMethod(method.id);
-                      setErrorMessage('');
-                      if (method.id !== 'qr') {
-                        if (activeDynamicQr) {
-                          closeDynamicQrOnServer({
-                            qrId: activeDynamicQr.qrId,
-                            bookingId: activeDynamicQr.bookingId,
-                            paymentMode
-                          }).catch(() => {});
-                          setActiveDynamicQr(null);
-                        }
-                      }
-                    }}
-                    className={`min-h-[48px] px-3 py-2.5 rounded-xl text-left transition-all flex items-center justify-between gap-2 cursor-pointer active:scale-95 ${
-                      isSelected
-                        ? 'bg-amber-400/20 border-2 border-amber-500 text-slate-950 shadow-xs ring-2 ring-amber-400/25'
-                        : 'bg-white border border-slate-200 hover:border-amber-400 text-slate-800 shadow-2xs'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      {method.isQr ? (
-                        <QrCode className="w-4 h-4 text-amber-600 shrink-0" />
-                      ) : method.isCard ? (
-                        <CreditCard className="w-4 h-4 text-slate-700 shrink-0" />
-                      ) : (
-                        <span className={`w-2.5 h-2.5 rounded-full ${method.dotColor} shrink-0`} />
-                      )}
-                      <span className="min-w-0">
-                        <span className="block font-extrabold text-slate-900 truncate leading-tight">
-                          {method.label}
-                        </span>
-                        <span className="block text-[10px] font-medium text-slate-500 truncate leading-tight mt-0.5">
-                          {method.subLabel}
-                        </span>
-                      </span>
-                    </span>
-                    {isSelected && (
-                      <CheckCircle className="w-4 h-4 text-amber-700 shrink-0" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Instant UPI QR Code Panel (Official Razorpay Dynamic QR + Instant Client-Side UPI QR Fallback) */}
-            {selectedGatewayMethod === 'qr' && (
-              <div className="bg-white border-2 border-amber-400 rounded-2xl p-4 shadow-xs space-y-3.5 animate-in fade-in">
-                {activeDynamicQr ? (
-                  <div className="flex flex-col items-center text-center space-y-3">
-                    <div className="w-full flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                      <div className="text-left">
-                        <div className="text-xs font-black text-slate-950 flex items-center gap-1.5">
-                          <QrCode className="w-4 h-4 text-amber-600 shrink-0" />
-                          <span>Scan &amp; Pay via Razorpay UPI QR</span>
-                        </div>
-                        <p className="text-[11px] text-slate-600">
-                          Booking ID <strong className="font-mono text-slate-950">{activeDynamicQr.bookingId}</strong> · Auto-verified QR
-                        </p>
-                      </div>
-                      <span className="px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 font-black text-xs font-mono tabular-nums">
-                        {formatINR(activeDynamicQr.amountInRupees)}
-                      </span>
-                    </div>
-
-                    {activeDynamicQr.status === 'active' ? (
-                      <>
-                        <div className="p-3.5 bg-white border-2 border-slate-200 rounded-2xl shadow-xs inline-flex flex-col items-center">
-                          <img
-                            src={activeDynamicQr.imageUrl}
-                            alt={`Razorpay Dynamic UPI QR for ${activeDynamicQr.bookingId}`}
-                            className="w-52 h-52 sm:w-56 sm:h-56 object-contain rounded-lg"
-                            onError={() => {
-                              const targetId = activeDynamicQr.bookingId;
-                              const targetAmt = activeDynamicQr.amountInRupees;
-                              setActiveDynamicQr(null);
-                              activateClientFallbackQr(
-                                targetId,
-                                targetAmt,
-                                'Razorpay QR image_url failed to load in browser.'
-                              );
-                            }}
-                          />
-                          <div className="mt-2.5 flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200 tabular-nums">
-                            <Clock className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>
-                              Expires in {Math.floor(qrSecondsRemaining / 60)}:
-                              {String(qrSecondsRemaining % 60).padStart(2, '0')} · Auto-verifying payment
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="text-[11px] text-slate-600 max-w-md space-y-1">
-                          <p>
-                            Scan with <strong className="text-slate-900">Google Pay · PhonePe · Paytm · BHIM</strong>
-                          </p>
-                          <p className="text-slate-500">
-                            Booking confirms automatically the moment your UPI payment succeeds.
-                          </p>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-center gap-2 w-full pt-1">
-                          <button
-                            type="button"
-                            disabled={isCheckingStatus}
-                            onClick={handleManualStatusCheck}
-                            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black text-xs transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-                          >
-                            {isCheckingStatus ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <CheckCircle className="w-4 h-4" />
-                            )}
-                            <span>I Have Paid — Verify Now</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleSaveQrImage}
-                            className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5 text-sky-700" />
-                            <span>Save QR Image</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isProcessing}
-                            onClick={() => handlePayAndConfirm('qr', true)}
-                            className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <QrCode className="w-3.5 h-3.5 text-amber-600" />
-                            <span>Razorpay Checkout QR</span>
-                          </button>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="py-4 space-y-3">
-                        <div className="text-xs font-extrabold text-rose-700 bg-rose-50 border border-rose-200 px-3 py-2 rounded-xl">
-                          This Dynamic QR Code has expired. Generate a fresh QR code to complete payment.
-                        </div>
-                        <button
-                          type="button"
-                          disabled={isProcessing || isGeneratingQr}
-                          onClick={() => handleGenerateOfficialDynamicQr(true)}
-                          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs transition inline-flex items-center gap-2 cursor-pointer shadow-xs"
-                        >
-                          <RefreshCw className="w-4 h-4" />
-                          <span>Generate Fresh QR ({formatINR(payableNowAmount)})</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ) : fallbackUpiQr ? (
-                  <div className="flex flex-col items-center text-center space-y-3">
-                    <div className="w-full flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                      <div className="text-left">
-                        <div className="text-xs font-black text-slate-950 flex items-center gap-1.5">
-                          <QrCode className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span>Scan &amp; Pay Instant UPI QR</span>
-                        </div>
-                        <p className="text-[11px] text-slate-600">
-                          Booking ID <strong className="font-mono text-slate-950">{fallbackUpiQr.bookingId}</strong> · UPI{' '}
-                          <strong className="font-mono text-slate-900">{MERCHANT_FALLBACK_UPI_ID}</strong>
-                        </p>
-                      </div>
-                      <span className="px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 font-black text-xs font-mono tabular-nums shrink-0">
-                        {formatINR(fallbackUpiQr.amountInRupees)}
-                      </span>
-                    </div>
-
-                    <div className="p-3.5 bg-white border-2 border-slate-200 rounded-2xl shadow-xs inline-flex flex-col items-center">
-                      <img
-                        src={fallbackUpiQr.dataUrl}
-                        alt={`Instant UPI QR for ${fallbackUpiQr.bookingId}`}
-                        className="w-52 h-52 sm:w-56 sm:h-56 object-contain rounded-lg"
-                      />
-                      <div className="mt-2 flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
-                        <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Scan with GPay · PhonePe · Paytm · BHIM</span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-center gap-2 w-full">
-                      <button
-                        type="button"
-                        onClick={handleSaveQrImage}
-                        className="min-h-[42px] px-3.5 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5 text-sky-700" />
-                        <span>Save QR Image</span>
-                      </button>
-                      <a
-                        href={fallbackUpiQr.upiUri}
-                        className="min-h-[42px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition flex items-center gap-1.5"
-                      >
-                        <Smartphone className="w-3.5 h-3.5" />
-                        <span>Open UPI App ({formatINR(fallbackUpiQr.amountInRupees)})</span>
-                      </a>
-                      <button
-                        type="button"
-                        disabled={isProcessing}
-                        onClick={() => handlePayAndConfirm('qr', true)}
-                        className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <QrCode className="w-3.5 h-3.5 text-amber-600" />
-                        <span>Razorpay Checkout</span>
-                      </button>
-                    </div>
-
-                    {/* Direct UPI Payment UTR Confirmation Box */}
-                    <div className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-left space-y-2">
-                      <label
-                        htmlFor="direct-upi-utr-input"
-                        className="block text-[11px] font-extrabold text-slate-800"
-                      >
-                        Paid via QR? Enter 12-Digit UPI UTR / Ref No. to Confirm Instantly:
-                      </label>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          id="direct-upi-utr-input"
-                          type="text"
-                          value={fallbackUtrInput}
-                          onChange={(e) => {
-                            setFallbackUtrInput(e.target.value.replace(/[^A-Za-z0-9]/g, '').slice(0, 22));
-                            if (errorMessage) setErrorMessage('');
-                          }}
-                          placeholder="e.g. 412895630142"
-                          className="flex-1 min-h-[42px] bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-emerald-500"
-                        />
-                        <button
-                          type="button"
-                          disabled={isSubmittingUtr || isProcessing}
-                          onClick={handleConfirmDirectUpiQrWithUtr}
-                          className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black text-xs transition flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-                        >
-                          {isSubmittingUtr ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <CheckCircle className="w-3.5 h-3.5" />
-                          )}
-                          <span>Confirm Booking</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Exact Razorpay QR API Debug Info */}
-                    <div className="w-full bg-amber-50/70 border border-amber-200/90 rounded-xl px-3 py-2 text-left flex items-start justify-between gap-2 text-[10.5px] text-amber-950">
-                      <div className="min-w-0">
-                        <span className="font-extrabold">Razorpay QR API Fallback Notice: </span>
-                        <span className="font-mono break-all text-amber-900">
-                          {fallbackUpiQr.apiDebugError}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isGeneratingQr}
-                        onClick={() => handleGenerateOfficialDynamicQr(true, false)}
-                        className="px-2 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold text-[10px] hover:bg-amber-100 transition shrink-0 cursor-pointer inline-flex items-center gap-1"
-                      >
-                        <RefreshCw className={`w-3 h-3 ${isGeneratingQr ? 'animate-spin' : ''}`} />
-                        <span>Retry API</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="py-6 flex flex-col items-center justify-center text-center gap-2.5">
-                    <Loader2 className="w-7 h-7 animate-spin text-amber-600" />
-                    <div className="text-xs font-extrabold text-slate-900">
-                      Generating Instant UPI QR Code ({formatINR(payableNowAmount)})...
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      Connecting to Razorpay QR API for Booking ID{' '}
-                      <strong className="font-mono text-slate-800">{sessionBookingId}</strong>
-                    </p>
-                  </div>
-                )}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+              <div className="bg-white rounded-xl border border-slate-200/90 px-3 py-2 flex items-center gap-2">
+                <QrCode className="w-4 h-4 text-amber-600 shrink-0" />
+                <div>
+                  <div className="font-extrabold text-slate-900 leading-tight">Dynamic UPI QR</div>
+                  <div className="text-[10px] text-slate-500">5-min timer · Instant scan</div>
+                </div>
               </div>
-            )}
+              <div className="bg-white rounded-xl border border-slate-200/90 px-3 py-2 flex items-center gap-2">
+                <Smartphone className="w-4 h-4 text-emerald-600 shrink-0" />
+                <div>
+                  <div className="font-extrabold text-slate-900 leading-tight">All UPI Apps</div>
+                  <div className="text-[10px] text-slate-500">GPay · PhonePe · Paytm</div>
+                </div>
+              </div>
+              <div className="bg-white rounded-xl border border-slate-200/90 px-3 py-2 flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-slate-700 shrink-0" />
+                <div>
+                  <div className="font-extrabold text-slate-900 leading-tight">Cards &amp; Banking</div>
+                  <div className="text-[10px] text-slate-500">Visa · RuPay · NetBanking</div>
+                </div>
+              </div>
+            </div>
 
             {/* Compact Payable Summary Strip */}
             <div className="flex items-center justify-between bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/90 text-xs">
@@ -2170,7 +1429,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             </div>
           </div>
 
-          {/* Visible Status / Pending Verification / Error Alert Directly Above the Pay Button */}
+          {/* Visible Status / Error Alert Directly Above the Pay Button */}
           <div ref={bottomAlertRef} className="space-y-2.5">
             {isProcessing && (
               <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-2xl text-slate-900 text-xs flex items-center justify-between gap-2.5 font-bold shadow-2xs">
@@ -2182,48 +1441,12 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   type="button"
                   onClick={() => {
                     setIsProcessing(false);
-                    setErrorMessage('Payment attempt was reset. You can safely retry or verify status below.');
+                    setErrorMessage('Payment incomplete, please try again.');
                   }}
                   className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-300 text-[11px] font-extrabold transition shrink-0 cursor-pointer"
                 >
-                  Cancel / Reset
+                  Cancel
                 </button>
-              </div>
-            )}
-
-            {!isProcessing && pendingVerification && (
-              <div className="p-3.5 bg-blue-50 border-2 border-blue-300 rounded-2xl text-blue-950 text-xs space-y-2.5 shadow-xs">
-                <div className="flex items-start gap-2.5">
-                  <Clock className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
-                  <div className="space-y-0.5">
-                    <div className="font-extrabold text-blue-900">
-                      PAYMENT PROCESSING — VERIFY STATUS ({pendingVerification.bookingId})
-                    </div>
-                    <div className="leading-relaxed text-blue-800">{pendingVerification.message}</div>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={isCheckingStatus}
-                    onClick={handleManualStatusCheck}
-                    className="px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-black text-xs transition flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {isCheckingStatus ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    )}
-                    <span>Verify Payment Status Now</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handlePayAndConfirm()}
-                    className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-blue-300 font-bold text-xs transition cursor-pointer"
-                  >
-                    Retry Payment
-                  </button>
-                </div>
               </div>
             )}
 
@@ -2235,110 +1458,72 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 <div className="flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                   <div className="space-y-0.5">
-                    <div className="font-extrabold text-rose-800">Payment Action Notice</div>
+                    <div className="font-extrabold text-rose-800">Payment Not Completed</div>
                     <div className="leading-relaxed">{errorMessage}</div>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <button
                     type="button"
-                    onClick={() => handlePayAndConfirm()}
-                    className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-extrabold text-[11px] transition flex items-center gap-1 cursor-pointer"
+                    onClick={handlePayAndConfirm}
+                    className="px-3.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-extrabold text-[11px] transition flex items-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>Retry Payment ({formatINR(payableNowAmount)})</span>
                   </button>
-                  <button
-                    type="button"
-                    disabled={isCheckingStatus}
-                    onClick={handleManualStatusCheck}
-                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-rose-300 font-bold text-[11px] transition flex items-center gap-1 cursor-pointer"
-                  >
-                    {isCheckingStatus ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <CheckCircle className="w-3 h-3 text-emerald-600" />
-                    )}
-                    <span>Already Paid? Verify Status</span>
-                  </button>
+                  {lastCashfreeOrderId && (
+                    <button
+                      type="button"
+                      disabled={isCheckingStatus}
+                      onClick={handleReverifyLastCashfreeOrder}
+                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-rose-300 font-bold text-[11px] transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {isCheckingStatus ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Clock className="w-3 h-3 text-emerald-600" />
+                      )}
+                      <span>Already Paid? Re-verify</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
           </div>
 
-          {/* Primary Action Button: Context-aware for QR vs Instant UPI/Card */}
+          {/* Primary Action Button: Pay & Confirm Booking via Cashfree v3 Modal */}
           <div className="pt-1">
             <button
               type="button"
-              disabled={isProcessing || isCheckingStatus || isSubmittingUtr}
-              onClick={() => {
-                if (selectedGatewayMethod === 'qr') {
-                  if (activeDynamicQr?.status === 'active') {
-                    handleManualStatusCheck();
-                  } else if (fallbackUpiQr) {
-                    if (fallbackUtrInput.trim().length >= 8) {
-                      handleConfirmDirectUpiQrWithUtr();
-                    } else {
-                      handlePayAndConfirm('qr', true);
-                    }
-                  } else {
-                    handleGenerateOfficialDynamicQr(false, false);
-                  }
-                } else {
-                  handlePayAndConfirm();
-                }
-              }}
+              disabled={isProcessing || isCheckingStatus}
+              onClick={handlePayAndConfirm}
               className="w-full min-h-[52px] py-4 px-6 rounded-2xl bg-amber-400 hover:bg-amber-500 disabled:opacity-60 text-slate-950 font-black text-sm sm:text-base transition shadow-md hover:shadow-lg flex items-center justify-center gap-2 active:scale-98 cursor-pointer"
             >
-              {isProcessing || isCheckingStatus || isSubmittingUtr ? (
+              {isProcessing || isCheckingStatus ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin text-slate-950" />
                   <span>
-                    {isSubmittingUtr
-                      ? 'Confirming booking...'
-                      : isCheckingStatus
+                    {isCheckingStatus
                       ? 'Verifying payment status...'
                       : processingStatus}
                   </span>
                 </>
-              ) : selectedGatewayMethod === 'qr' && activeDynamicQr?.status === 'active' ? (
-                <>
-                  <CheckCircle className="w-5 h-5 text-slate-950" />
-                  <span>I Have Paid — Verify Payment ({formatINR(payableNowAmount)})</span>
-                </>
-              ) : selectedGatewayMethod === 'qr' && fallbackUpiQr ? (
-                fallbackUtrInput.trim().length >= 8 ? (
-                  <>
-                    <CheckCircle className="w-5 h-5 text-slate-950" />
-                    <span>Confirm Booking with UTR ({formatINR(payableNowAmount)})</span>
-                  </>
-                ) : (
-                  <>
-                    <QrCode className="w-5 h-5 text-slate-950" />
-                    <span>Pay via Razorpay Checkout ({formatINR(payableNowAmount)})</span>
-                  </>
-                )
-              ) : selectedGatewayMethod === 'qr' ? (
-                <>
-                  <QrCode className="w-5 h-5 text-slate-950" />
-                  <span>Generate UPI QR Code ({formatINR(payableNowAmount)})</span>
-                </>
               ) : (
                 <>
-                  <CreditCard className="w-5 h-5 text-slate-950" />
-                  <span>Pay {formatINR(payableNowAmount)} &amp; Confirm</span>
+                  <QrCode className="w-5 h-5 text-slate-950" />
+                  <span>Pay {formatINR(payableNowAmount)} &amp; Confirm Booking</span>
                 </>
               )}
             </button>
           </div>
 
-          <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 pt-1">
             <span className="flex items-center gap-1 font-medium">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span>100% Secure Razorpay UPI, QR &amp; Card Gateway</span>
+              <span>100% Secure Cashfree UPI, QR &amp; Card Gateway</span>
             </span>
             <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-              Instant SMS Confirmation
+              Auto-Verified · Instant WhatsApp &amp; SMS
             </span>
           </div>
 

@@ -656,7 +656,7 @@ export async function saveBookingToCloudDatabase(booking: BookingRecord): Promis
     } catch {}
   }
 
-  // 1. Persist to Supabase `bookings` table (supports both exact 17-column `booking_code` schema and extended `booking_id` schema)
+  // 1. Persist to Supabase `bookings` table (attempts payment_status: 'PAID' first, then falls back cleanly to exact 17-column schema)
   const supabasePayload = mapBookingToSupabaseRow(normalizedBooking);
   const exactBookingCodePayload = {
     booking_code: supabasePayload.booking_code || cleanId,
@@ -679,30 +679,41 @@ export async function saveBookingToCloudDatabase(booking: BookingRecord): Promis
     created_at: supabasePayload.created_at
   };
 
+  const bookingWithPaymentStatusPayload = {
+    ...exactBookingCodePayload,
+    payment_status: normalizedBooking.paymentStatus || 'PAID'
+  };
+
   try {
-    const { error: exactUpsertErr } = await supabase
+    const { error: paidUpsertErr } = await supabase
       .from('bookings')
-      .upsert(exactBookingCodePayload, { onConflict: 'booking_code' });
+      .upsert(bookingWithPaymentStatusPayload, { onConflict: 'booking_code' });
 
-    if (exactUpsertErr) {
-      const { error: upsertErr } = await supabase
+    if (paidUpsertErr) {
+      const { error: exactUpsertErr } = await supabase
         .from('bookings')
-        .upsert(supabasePayload, { onConflict: 'booking_id' });
+        .upsert(exactBookingCodePayload, { onConflict: 'booking_code' });
 
-      if (upsertErr) {
-        const { data: existingRows } = await supabase
+      if (exactUpsertErr) {
+        const { error: upsertErr } = await supabase
           .from('bookings')
-          .select('booking_id')
-          .eq('booking_id', cleanId)
-          .limit(1);
+          .upsert(supabasePayload, { onConflict: 'booking_id' });
 
-        if (Array.isArray(existingRows) && existingRows.length > 0) {
-          await supabase
+        if (upsertErr) {
+          const { data: existingRows } = await supabase
             .from('bookings')
-            .update(supabasePayload)
-            .eq('booking_id', cleanId);
-        } else {
-          await supabase.from('bookings').insert([exactBookingCodePayload]);
+            .select('booking_id')
+            .eq('booking_id', cleanId)
+            .limit(1);
+
+          if (Array.isArray(existingRows) && existingRows.length > 0) {
+            await supabase
+              .from('bookings')
+              .update(supabasePayload)
+              .eq('booking_id', cleanId);
+          } else {
+            await supabase.from('bookings').insert([exactBookingCodePayload]);
+          }
         }
       }
     }

@@ -113,22 +113,11 @@ main.safar-main-scroll {
   -webkit-overflow-scrolling: touch;
 }
 
-/* 5. Razorpay Modal / Iframe Overlap Fix */
-.razorpay-container {
+/* 5. Cashfree v3 Checkout Modal / Iframe Overlay Fix */
+iframe[src*="cashfree.com"],
+div[id*="cashfree"],
+div[class*="cashfree"] {
   z-index: 2147483647 !important;
-  padding-bottom: 60px !important;
-  box-sizing: border-box !important;
-}
-
-.razorpay-backdrop {
-  z-index: 2147483646 !important;
-}
-
-.razorpay-checkout-frame,
-.razorpay-container iframe {
-  z-index: 2147483647 !important;
-  max-height: calc(100% - 60px) !important;
-  margin-bottom: 55px !important;
 }
 
 /* 6. Floating WhatsApp Chat Button Position (Well above Fixed Bottom Nav) */

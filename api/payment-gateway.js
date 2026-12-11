@@ -49,6 +49,376 @@ import {
 
 const RAZORPAY_API_BASE = 'https://api.razorpay.com/v1';
 const RAZORPAY_ORDERS_API_URL = 'https://api.razorpay.com/v1/orders';
+const CASHFREE_API_VERSION = '2023-08-01';
+const CASHFREE_PROD_ORDERS_URL = 'https://api.cashfree.com/pg/orders';
+const CASHFREE_SANDBOX_ORDERS_URL = 'https://sandbox.cashfree.com/pg/orders';
+const CASHFREE_ORDER_ID_REGEX = /^[A-Za-z0-9_-]{3,64}$/;
+
+function resolveCashfreeConfig() {
+  const appId = cleanEnvVar(process.env.CASHFREE_APP_ID || '');
+  const secretKey = cleanEnvVar(process.env.CASHFREE_SECRET_KEY || '');
+  const rawEnv = cleanEnvVar(process.env.CASHFREE_ENV || 'PRODUCTION').toUpperCase();
+  const isProduction = rawEnv === 'PRODUCTION' || rawEnv === 'PROD';
+  return {
+    appId,
+    secretKey,
+    env: isProduction ? 'PRODUCTION' : 'SANDBOX',
+    mode: isProduction ? 'production' : 'sandbox',
+    ordersBaseUrl: isProduction ? CASHFREE_PROD_ORDERS_URL : CASHFREE_SANDBOX_ORDERS_URL
+  };
+}
+
+function buildCashfreeHeaders(appId, secretKey) {
+  return {
+    'x-client-id': appId,
+    'x-client-secret': secretKey,
+    'x-api-version': CASHFREE_API_VERSION,
+    'Content-Type': 'application/json',
+    Accept: 'application/json'
+  };
+}
+
+function parseQueryParams(req) {
+  const merged = { ...(req.query || {}) };
+  try {
+    const parsedUrl = new URL(req.url || '/', 'https://safarindiacabs.com');
+    parsedUrl.searchParams.forEach((v, k) => {
+      if (merged[k] === undefined || merged[k] === '') {
+        merged[k] = v;
+      }
+    });
+  } catch {}
+  return merged;
+}
+
+export async function handleCashfreeCreateOrder(req, res, body) {
+  const { appId, secretKey, env, mode, ordersBaseUrl } = resolveCashfreeConfig();
+
+  if (!appId || !secretKey) {
+    return res.status(500).json({
+      success: false,
+      error:
+        'Cashfree payment gateway credentials (CASHFREE_APP_ID / CASHFREE_SECRET_KEY) are not configured on the server.'
+    });
+  }
+
+  const rawAmount = Number(body.order_amount ?? body.amount ?? 0);
+  if (!Number.isFinite(rawAmount) || rawAmount < 1 || rawAmount > 500000) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid order_amount. Payable amount must be between ₹1 and ₹5,00,000.'
+    });
+  }
+  const orderAmount = Number(rawAmount.toFixed(2));
+  const orderCurrency = String(body.order_currency || 'INR').trim().toUpperCase();
+  if (orderCurrency !== 'INR') {
+    return res.status(400).json({
+      success: false,
+      error: 'Only INR currency is supported.'
+    });
+  }
+
+  const rawDetails =
+    body.customer_details && typeof body.customer_details === 'object'
+      ? body.customer_details
+      : {};
+  const cleanPhone = sanitize10Digit(
+    rawDetails.customer_phone || body.customer_phone || body.customerPhone || ''
+  );
+  if (cleanPhone.length !== 10) {
+    return res.status(400).json({
+      success: false,
+      error: 'A valid 10-digit customer_phone is required to create a Cashfree order.'
+    });
+  }
+
+  const rawCustomerName = String(
+    rawDetails.customer_name || body.customer_name || body.customerName || 'Traveler'
+  )
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 100);
+  const customerName = rawCustomerName.length >= 2 ? rawCustomerName : 'Traveler';
+
+  const rawEmail = String(
+    rawDetails.customer_email || body.customer_email || body.customerEmail || ''
+  ).trim();
+  const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail);
+  const customerEmail = isValidEmail
+    ? rawEmail.slice(0, 100)
+    : `booking.${cleanPhone}@safarindiacabs.com`;
+
+  const rawCustomerId = String(
+    rawDetails.customer_id || body.customer_id || `CUST_${cleanPhone}`
+  )
+    .trim()
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .slice(0, 45);
+  const customerId = rawCustomerId.length >= 3 ? rawCustomerId : `CUST_${cleanPhone}`;
+
+  const rawOrderId = String(body.order_id || '')
+    .trim()
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .slice(0, 48);
+  const cleanBookingId = String(body.booking_id || body.bookingId || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 18);
+  const orderId =
+    rawOrderId && CASHFREE_ORDER_ID_REGEX.test(rawOrderId)
+      ? rawOrderId
+      : cleanBookingId
+      ? `SIC_${cleanBookingId}_${Date.now()}`.slice(0, 48)
+      : `SIC_${Date.now()}`;
+
+  const orderNote = String(
+    body.order_note ||
+      (cleanBookingId
+        ? `SafarIndiaCabs Booking ${cleanBookingId}`
+        : 'SafarIndiaCabs Outstation Cab Booking')
+  )
+    .trim()
+    .slice(0, 200);
+
+  const payload = {
+    order_id: orderId,
+    order_amount: orderAmount,
+    order_currency: 'INR',
+    customer_details: {
+      customer_id: customerId,
+      customer_name: customerName,
+      customer_phone: cleanPhone,
+      customer_email: customerEmail
+    },
+    order_note: orderNote
+  };
+
+  try {
+    const cfRes = await fetch(ordersBaseUrl, {
+      method: 'POST',
+      headers: buildCashfreeHeaders(appId, secretKey),
+      body: JSON.stringify(payload)
+    });
+
+    const cfData = await cfRes.json().catch(() => ({}));
+
+    if (!cfRes.ok || !cfData?.payment_session_id) {
+      const cfMsg =
+        cfData?.message ||
+        cfData?.error ||
+        `Cashfree order creation failed (HTTP ${cfRes.status}).`;
+
+      appendPaymentAuditLog({
+        bookingId: cleanBookingId || orderId,
+        customerName,
+        customerPhone: cleanPhone,
+        payableAmount: orderAmount,
+        razorpayOrderId: orderId,
+        paymentMethod: 'cashfree_upi_qr',
+        paymentStatus: 'order_creation_failed',
+        failureReason: cfMsg,
+        gatewayResponse: JSON.stringify({
+          status: cfRes.status,
+          code: cfData?.code || null,
+          type: cfData?.type || null,
+          message: cfMsg
+        })
+      });
+
+      return res.status(cfRes.status >= 400 && cfRes.status < 600 ? cfRes.status : 502).json({
+        success: false,
+        error: cfMsg,
+        cashfree_code: cfData?.code || null,
+        cashfree_type: cfData?.type || null,
+        environment: env
+      });
+    }
+
+    appendPaymentAuditLog({
+      bookingId: cleanBookingId || orderId,
+      customerName,
+      customerPhone: cleanPhone,
+      payableAmount: orderAmount,
+      razorpayOrderId: cfData.order_id || orderId,
+      paymentMethod: 'cashfree_upi_qr',
+      paymentStatus: 'order_created',
+      gatewayResponse: `Cashfree order created (${env}): ${cfData.order_id || orderId}`
+    });
+
+    return res.status(200).json({
+      success: true,
+      order_id: cfData.order_id || orderId,
+      cf_order_id: cfData.cf_order_id || null,
+      payment_session_id: cfData.payment_session_id,
+      order_amount: cfData.order_amount ?? orderAmount,
+      order_currency: cfData.order_currency || 'INR',
+      order_status: cfData.order_status || 'ACTIVE',
+      environment: env,
+      mode
+    });
+  } catch (err) {
+    return sendSafeError(
+      res,
+      502,
+      'Unable to reach Cashfree payment gateway right now. Please try again.',
+      'cashfree_create_order',
+      err
+    );
+  }
+}
+
+export async function handleCashfreeVerifyOrder(req, res, body = {}) {
+  const { appId, secretKey, env, ordersBaseUrl } = resolveCashfreeConfig();
+
+  if (!appId || !secretKey) {
+    return res.status(500).json({
+      success: false,
+      verified: false,
+      paid: false,
+      error:
+        'Cashfree payment gateway credentials (CASHFREE_APP_ID / CASHFREE_SECRET_KEY) are not configured on the server.'
+    });
+  }
+
+  const query = parseQueryParams(req);
+  const orderId = String(query.order_id || body?.order_id || '').trim();
+
+  if (!orderId || !CASHFREE_ORDER_ID_REGEX.test(orderId)) {
+    return res.status(400).json({
+      success: false,
+      verified: false,
+      paid: false,
+      error: 'A valid order_id is required for payment verification.'
+    });
+  }
+
+  const headers = buildCashfreeHeaders(appId, secretKey);
+
+  try {
+    const orderRes = await fetch(`${ordersBaseUrl}/${encodeURIComponent(orderId)}`, {
+      method: 'GET',
+      headers
+    });
+
+    const orderData = await orderRes.json().catch(() => ({}));
+
+    if (!orderRes.ok) {
+      return res
+        .status(orderRes.status >= 400 && orderRes.status < 600 ? orderRes.status : 502)
+        .json({
+          success: false,
+          verified: false,
+          paid: false,
+          order_id: orderId,
+          error:
+            orderData?.message ||
+            `Unable to verify order status with Cashfree (HTTP ${orderRes.status}).`
+        });
+    }
+
+    const orderStatus = String(orderData?.order_status || '').trim().toUpperCase();
+    const isPaid = orderStatus === 'PAID';
+
+    let cfPaymentId = '';
+    let bankReference = '';
+    let paymentMethodGroup = 'UPI / QR';
+
+    if (isPaid) {
+      try {
+        const paymentsRes = await fetch(
+          `${ordersBaseUrl}/${encodeURIComponent(orderId)}/payments`,
+          {
+            method: 'GET',
+            headers
+          }
+        );
+        if (paymentsRes.ok) {
+          const paymentsList = await paymentsRes.json().catch(() => []);
+          const successfulPayment = Array.isArray(paymentsList)
+            ? paymentsList.find(
+                (p) => String(p?.payment_status || '').toUpperCase() === 'SUCCESS'
+              ) || paymentsList[0]
+            : null;
+          if (successfulPayment) {
+            cfPaymentId = String(successfulPayment.cf_payment_id || '').trim();
+            bankReference = String(successfulPayment.bank_reference || '').trim();
+            const rawGroup = String(successfulPayment.payment_group || '').toLowerCase();
+            if (rawGroup.includes('upi')) {
+              paymentMethodGroup = 'UPI / QR';
+            } else if (rawGroup.includes('card')) {
+              paymentMethodGroup = 'Card';
+            } else if (rawGroup.includes('net_banking')) {
+              paymentMethodGroup = 'NetBanking';
+            } else if (rawGroup.includes('wallet')) {
+              paymentMethodGroup = 'Wallet';
+            }
+          }
+        }
+      } catch {
+        // Best-effort payment metadata fetch; order_status === PAID is already verified
+      }
+
+      appendPaymentAuditLog({
+        bookingId: String(body?.booking_id || orderId),
+        customerName: orderData?.customer_details?.customer_name || '',
+        customerPhone: orderData?.customer_details?.customer_phone || '',
+        payableAmount: Number(orderData?.order_amount || 0),
+        razorpayOrderId: orderId,
+        paymentId: cfPaymentId || orderId,
+        paymentMethod: `cashfree_${paymentMethodGroup.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+        paymentStatus: 'verified_paid',
+        gatewayResponse: `Cashfree order ${orderId} verified PAID (${env})${cfPaymentId ? ` · cf_payment_id=${cfPaymentId}` : ''}`
+      });
+
+      return res.status(200).json({
+        success: true,
+        verified: true,
+        paid: true,
+        order_id: orderData.order_id || orderId,
+        cf_order_id: orderData.cf_order_id || null,
+        order_status: 'PAID',
+        payment_status: 'PAID',
+        order_amount: orderData.order_amount ?? null,
+        order_currency: orderData.order_currency || 'INR',
+        cf_payment_id: cfPaymentId || null,
+        bank_reference: bankReference || null,
+        payment_method: paymentMethodGroup,
+        environment: env
+      });
+    }
+
+    appendPaymentAuditLog({
+      bookingId: String(body?.booking_id || orderId),
+      payableAmount: Number(orderData?.order_amount || 0),
+      razorpayOrderId: orderId,
+      paymentMethod: 'cashfree_upi_qr',
+      paymentStatus: `unpaid_${orderStatus.toLowerCase() || 'active'}`,
+      gatewayResponse: `Cashfree verify returned order_status=${orderStatus || 'UNKNOWN'}`
+    });
+
+    return res.status(200).json({
+      success: true,
+      verified: false,
+      paid: false,
+      order_id: orderData.order_id || orderId,
+      order_status: orderStatus || 'ACTIVE',
+      payment_status: orderStatus || 'UNPAID',
+      order_amount: orderData.order_amount ?? null,
+      order_currency: orderData.order_currency || 'INR',
+      message: 'Payment incomplete, please try again.',
+      environment: env
+    });
+  } catch (err) {
+    return sendSafeError(
+      res,
+      502,
+      'Unable to verify payment status with Cashfree right now. Please try again.',
+      'cashfree_verify_order',
+      err
+    );
+  }
+}
 
 function verifyWebhookSignatureTimingSafe(rawBodyString, signatureHeader, webhookSecret) {
   if (!rawBodyString || !signatureHeader || !webhookSecret) {
@@ -1248,6 +1618,21 @@ export default async function handler(req, res) {
   const webhookSignature =
     req.headers?.['x-razorpay-signature'] || req.headers?.['X-Razorpay-Signature'] || '';
 
+  const reqUrlTop = String(req.url || '');
+  const topQuery = parseQueryParams(req);
+  const topEndpoint = String(topQuery.endpoint || '').toLowerCase();
+
+  // ===========================================================================
+  // CASHFREE AUTOMATIC ORDER VERIFICATION (GET /api/cashfree/verify-order?order_id=...)
+  // ===========================================================================
+  if (
+    req.method === 'GET' &&
+    (reqUrlTop.includes('/api/cashfree/verify-order') ||
+      topEndpoint === 'cashfree-verify-order')
+  ) {
+    return await handleCashfreeVerifyOrder(req, res, {});
+  }
+
   // ===========================================================================
   // GET: Fetch Sanitized Admin Payment Audit Logs & Gateway Diagnostics (Admin Only)
   // ===========================================================================
@@ -1355,10 +1740,34 @@ export default async function handler(req, res) {
         : JSON.stringify(req.body || {});
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
     const reqUrl = String(req.url || '');
-    const queryEndpoint = String(req.query?.endpoint || body?.endpoint || '').toLowerCase();
+    const queryEndpoint = String(
+      topQuery.endpoint || req.query?.endpoint || body?.endpoint || ''
+    ).toLowerCase();
 
     // =========================================================================
-    // ROUTE 0A: /api/create-order (Create Razorpay Order)
+    // ROUTE CF-A: /api/cashfree/create-order (Cashfree v3 Order Creation)
+    // =========================================================================
+    if (
+      reqUrl.includes('/api/cashfree/create-order') ||
+      queryEndpoint === 'cashfree-create-order' ||
+      body.action === 'cashfree_create_order'
+    ) {
+      return await handleCashfreeCreateOrder(req, res, body);
+    }
+
+    // =========================================================================
+    // ROUTE CF-B: /api/cashfree/verify-order (Cashfree v3 Order Verification)
+    // =========================================================================
+    if (
+      reqUrl.includes('/api/cashfree/verify-order') ||
+      queryEndpoint === 'cashfree-verify-order' ||
+      body.action === 'cashfree_verify_order'
+    ) {
+      return await handleCashfreeVerifyOrder(req, res, body);
+    }
+
+    // =========================================================================
+    // ROUTE 0A: /api/create-order (Legacy Razorpay Order)
     // =========================================================================
     if (
       reqUrl.includes('/create-order') ||
