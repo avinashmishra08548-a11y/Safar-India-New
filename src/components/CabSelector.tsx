@@ -340,7 +340,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
             )}
             <span className="text-slate-300" aria-hidden="true">·</span>
             <span className="font-mono font-bold text-slate-900">
-              Total: {sampleFare.billedDistanceKm} KM
+              Total: {tripType === 'local' ? sampleFare.billedDistanceKm : tripType === 'roundtrip' || tripType === 'multiday' ? Math.round(distanceKm * 2) : Math.round(distanceKm)} KM
             </span>
             {tripType === 'oneway' && sampleFare.estimatedDropTime && (
               <>
@@ -694,11 +694,33 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                 {/* Transparent Pre-Booking Fare Breakdown (Itemized Separate Breakup) */}
                 <div className="mb-3 p-3 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-1.5 text-[11px]">
                   <div className="flex items-center justify-between font-extrabold text-slate-900 border-b border-slate-200 pb-1">
-                    <span>Itemized Fare Breakup ({activeFare.billedDistanceKm} KM)</span>
+                    <span>
+                      Itemized Fare Breakup (
+                      {tripType === 'local'
+                        ? activeFare.billedDistanceKm
+                        : tripType === 'roundtrip' || tripType === 'multiday'
+                        ? Math.round(distanceKm * 2)
+                        : Math.round(distanceKm)}{' '}
+                      KM)
+                    </span>
                     <span className="text-emerald-700">100% Honest Pricing</span>
                   </div>
                   <div className="flex justify-between text-slate-600">
-                    <span>Base Cab Fare ({activeFare.billedDistanceKm} KM):</span>
+                    <span>
+                      Base Cab Fare (
+                      {(() => {
+                        const actualKm =
+                          tripType === 'local'
+                            ? activeFare.billedDistanceKm
+                            : tripType === 'roundtrip' || tripType === 'multiday'
+                            ? Math.round(distanceKm * 2)
+                            : Math.round(distanceKm);
+                        return activeFare.billedDistanceKm > actualKm
+                          ? `Min. ${activeFare.billedDistanceKm} KM package`
+                          : `${actualKm} KM`;
+                      })()}
+                      ):
+                    </span>
                     <span className="font-mono font-bold text-slate-900">
                       ₹{Math.max(0, activeFare.baseFare - (activeFare.hillStationCharge || 0)).toLocaleString('en-IN')}
                     </span>

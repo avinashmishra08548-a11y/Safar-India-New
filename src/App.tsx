@@ -643,7 +643,7 @@ export default function App() {
               // computeTripFare multiplies distanceKm * 2 for roundtrip, so store exact half (totalCircuitKm / 2)
               setRouteRequiresManualQuote(false);
               setRouteErrorMessage('');
-              setDistanceKm(Math.max(40, totalCircuitKm / 2));
+              setDistanceKm(Math.max(1, Number((totalCircuitKm / 2).toFixed(1))));
               setEstimatedTollInr(totalCircuitTollInr);
               setGoogleRouteTollInr(outboundGoogleToll);
               setRouteEncodedPolyline(outboundPoly);

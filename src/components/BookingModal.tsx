@@ -385,6 +385,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     routeVerified
   });
 
+  const actualTripDistanceKm =
+    tripType === 'local'
+      ? activeFare.billedDistanceKm
+      : tripType === 'roundtrip' || tripType === 'multiday'
+      ? Math.round(Number(fareDetails.distanceKm || 0) * 2 + Number(extraKmState || 0))
+      : Math.round(Number(fareDetails.distanceKm || 0) + Number(extraKmState || 0));
+
   const resolvedModalTollInr =
     tripType === 'local'
       ? 0
@@ -448,7 +455,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         airportTerminal: airportTerminal.trim() || undefined,
         cabId: cab.id,
         cabName: `${cab.name} (${cab.models})`,
-        distanceKm: activeFare.billedDistanceKm,
+        distanceKm: actualTripDistanceKm > 0 ? actualTripDistanceKm : activeFare.billedDistanceKm,
         baseFare: activeFare.baseFare + activeFare.addonsTotal,
         driverAllowance: activeFare.driverAllowance,
         tollsAndTaxes: activeFare.tollsAndTaxes,
@@ -1274,7 +1281,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             <div>
               <span className="text-[10px] text-slate-500 uppercase font-bold block">Total Distance</span>
               <span className="text-slate-900 font-bold font-mono">
-                {activeFare.billedDistanceKm} KM · Extra: ₹{activeFare.extraKmRate}/km{activeFare.isHillAreaRoute ? ' (Hill)' : ''}
+                {actualTripDistanceKm} KM · Extra: ₹{activeFare.extraKmRate}/km{activeFare.isHillAreaRoute ? ' (Hill)' : ''}
               </span>
             </div>
             <div>
@@ -1293,14 +1300,20 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           {/* Transparent Itemized Fare Breakdown */}
           <div className="bg-white rounded-xl border border-slate-200/90 p-3 space-y-1.5 text-[11px]">
             <div className="flex items-center justify-between font-extrabold text-slate-900 border-b border-slate-100 pb-1">
-              <span>Transparent Itemized Fare Breakdown ({activeFare.billedDistanceKm} KM)</span>
+              <span>Transparent Itemized Fare Breakdown ({actualTripDistanceKm} KM)</span>
               <span className="text-emerald-700 font-bold">
                 100% Honest Pricing
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-1">
               <div className="flex justify-between text-slate-600">
-                <span>Base Cab Fare ({activeFare.billedDistanceKm} KM):</span>
+                <span>
+                  Base Cab Fare (
+                  {activeFare.billedDistanceKm > actualTripDistanceKm
+                    ? `Min. ${activeFare.billedDistanceKm} KM package`
+                    : `${actualTripDistanceKm} KM`}
+                  ):
+                </span>
                 <span className="font-mono font-bold text-slate-900">
                   {formatINR(Math.max(0, activeFare.baseFare - (activeFare.hillStationCharge || 0)))}
                 </span>

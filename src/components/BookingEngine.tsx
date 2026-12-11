@@ -820,6 +820,16 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
     routeVerified: !routeRequiresManualQuote
   });
 
+  // Actual road distance for customer display (so a 49 KM route never shows 130 KM as Total Distance)
+  const actualTripDistanceKm =
+    tripType === 'local'
+      ? routePreviewFare.billedDistanceKm
+      : tripType === 'roundtrip' || tripType === 'multiday'
+      ? roundTripLegs.length > 0
+        ? Math.round(roundTripLegs.reduce((sum, leg) => sum + Number(leg.distanceKm || 0), 0))
+        : Math.round(calculatedDistance * 2)
+      : Math.round(calculatedDistance);
+
   const renderAutocompleteDropdown = (
     predictions: GooglePlacePrediction[],
     isLoading: boolean,
@@ -1385,7 +1395,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                   ))}
                 </div>
                 <span className="font-mono font-extrabold text-emerald-900 bg-emerald-200/70 px-2.5 py-1 rounded-lg shrink-0">
-                  Total: {routePreviewFare.billedDistanceKm} KM
+                  Total: {actualTripDistanceKm} KM
                 </span>
               </div>
             )}
@@ -1883,7 +1893,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
               <RouteIcon className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
                 {routeSummary || `${pickupCity.split(',')[0]} → ${dropCity.split(',')[0]}`} ·{' '}
-                <strong className="text-slate-950 font-mono">{calculatedDistance} KM</strong>
+                <strong className="text-slate-950 font-mono">{actualTripDistanceKm} KM</strong>
                 {travelDuration ? ` · ${travelDuration}` : ''}
               </span>
             </div>
@@ -1907,7 +1917,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
             <span className="font-bold text-slate-900">
               {routeRequiresManualQuote
                 ? 'Distance: Manual Quote'
-                : `Total Distance: ${routePreviewFare.billedDistanceKm} KM`}
+                : `Total Distance: ${actualTripDistanceKm} KM`}
             </span>
             <span className="text-slate-300">•</span>
             <span className="font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg">
