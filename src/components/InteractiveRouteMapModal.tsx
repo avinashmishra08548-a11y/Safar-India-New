@@ -31,9 +31,11 @@ import {
   resolveLocalCoordsSync,
   decodeEncodedPolylineToLatLng,
   getGoogleMapsApiKey,
+  isGoogleMapsJsSdkAllowedOnCurrentHost,
   GMP_ATTRIBUTION_ID
 } from '../utils/googleMapsService';
 import { BookingRecord } from '../types';
+import { LeafletMultiRouteMap } from './LeafletMultiRouteMap';
 
 export type MapModalMode = 'route_preview' | 'pin_pickup' | 'pin_drop' | 'live_tracking';
 
@@ -184,6 +186,17 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
   trackingBooking
 }) => {
   const googleMapsApiKey = getGoogleMapsApiKey();
+  const [googleMapsAuthFailed, setGoogleMapsAuthFailed] = useState(
+    () => !isGoogleMapsJsSdkAllowedOnCurrentHost()
+  );
+
+  useEffect(() => {
+    const onAuthFailed = () => setGoogleMapsAuthFailed(true);
+    window.addEventListener('sic-gmaps-auth-failed', onAuthFailed);
+    return () => window.removeEventListener('sic-gmaps-auth-failed', onAuthFailed);
+  }, []);
+
+  const canRenderGoogleMap = Boolean(googleMapsApiKey) && !googleMapsAuthFailed;
 
   const [activeMode, setActiveMode] = useState<MapModalMode>(
     trackingBooking ? 'live_tracking' : initialMode
@@ -490,7 +503,7 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
         <div className="grid grid-cols-1 lg:grid-cols-12 flex-1 overflow-y-auto lg:overflow-hidden">
           {/* Interactive Google Maps JS Canvas */}
           <div className="lg:col-span-8 relative h-[340px] sm:h-[440px] lg:h-full lg:min-h-[480px] w-full bg-slate-100">
-            {googleMapsApiKey ? (
+            {canRenderGoogleMap ? (
               <GoogleMap
                 mapId="DEMO_MAP_ID"
                 defaultCenter={defaultCenter}
@@ -588,21 +601,33 @@ export const InteractiveRouteMapModal: React.FC<InteractiveRouteMapModalProps> =
                 )}
               </GoogleMap>
             ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-slate-900 text-white space-y-3">
-                <div className="w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-400/40 text-amber-400 flex items-center justify-center">
-                  <MapPin className="w-6 h-6" />
-                </div>
-                <h4 className="text-sm font-black">Interactive Google Map Ready</h4>
-                <p className="text-xs text-slate-300 max-w-md leading-relaxed">
-                  Configure <code className="text-amber-300 font-mono">VITE_GOOGLE_MAPS_API_KEY</code> in your
-                  Vercel environment variables to display live Google Maps tiles, green/red draggable pins, and
-                  traffic-aware route polylines. Route distance &amp; GPS detection remain active.
-                </p>
-                <div className="text-[11px] font-mono text-slate-400 bg-slate-800/80 px-3 py-2 rounded-xl border border-slate-700">
-                  {localPickupAddress.split(',')[0]} ({localPickupCoords.lat.toFixed(4)}, {localPickupCoords.lng.toFixed(4)}) →{' '}
-                  {localDropAddress.split(',')[0]} ({localDropCoords.lat.toFixed(4)}, {localDropCoords.lng.toFixed(4)})
-                </div>
-              </div>
+              <LeafletMultiRouteMap
+                routesWithPaths={[
+                  {
+                    route: {
+                      routeId: 'primary_full_map',
+                      provider: 'google_maps',
+                      isAlternative: false,
+                      summary: routeSummary || `${localPickupAddress.split(',')[0]} → ${localDropAddress.split(',')[0]}`,
+                      distanceKm,
+                      durationMinutes: Math.max(30, Math.round((distanceKm / 55) * 60)),
+                      durationText: durationText || `${distanceKm} KM`,
+                      geometry: routeGeometry
+                    },
+                    path: routeLatLngPath.length >= 2 ? routeLatLngPath : [localPickupCoords, localDropCoords],
+                    labelDuration: durationText || `${distanceKm} KM`,
+                    highwayShort: (routeSummary || '').replace(/^via\s+/i, '').slice(0, 18)
+                  }
+                ]}
+                activeRouteId="primary_full_map"
+                originCoords={localPickupCoords}
+                destCoords={localDropCoords}
+                pickupLabel={localPickupAddress.split(',')[0]}
+                dropLabel={localDropAddress.split(',')[0]}
+                liveDriverCoords={liveDriverCoords}
+                onMapClick={(lat, lng) => handleMapPinDrop(lat, lng)}
+                heightClassName="h-full"
+              />
             )}
 
             {/* Floating Overlay Info on Map */}

@@ -178,6 +178,46 @@ export function isGoogleMapsConfigured(): boolean {
   return getGoogleMapsApiKey().length > 0;
 }
 
+let googleMapsAuthFailedFlag = false;
+
+/**
+ * Prevents loading the browser Google Maps JS SDK on AI Studio Cloud Run preview hosts
+ * (*.run.app) when a domain-restricted production key would throw RefererNotAllowedMapError,
+ * and tracks runtime `window.gm_authFailure` callbacks so map UIs seamlessly use Leaflet road tiles.
+ */
+export function isGoogleMapsJsSdkAllowedOnCurrentHost(): boolean {
+  if (googleMapsAuthFailedFlag) return false;
+  if (!isGoogleMapsConfigured()) return false;
+  if (typeof window === 'undefined') return false;
+
+  const host = String(window.location?.hostname || '').toLowerCase();
+  if (host.endsWith('.run.app')) {
+    return false;
+  }
+
+  const win = window as unknown as {
+    gm_authFailure?: () => void;
+    __sicGmAuthHooked?: boolean;
+  };
+  if (!win.__sicGmAuthHooked) {
+    win.__sicGmAuthHooked = true;
+    const prevHandler = win.gm_authFailure;
+    win.gm_authFailure = () => {
+      googleMapsAuthFailedFlag = true;
+      try {
+        window.dispatchEvent(new CustomEvent('sic-gmaps-auth-failed'));
+      } catch {}
+      if (typeof prevHandler === 'function') {
+        try {
+          prevHandler();
+        } catch {}
+      }
+    };
+  }
+
+  return true;
+}
+
 export const GMP_ATTRIBUTION_ID = 'gmp_mcp_codeassist_v1_aistudio';
 
 /**

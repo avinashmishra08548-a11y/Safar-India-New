@@ -30,7 +30,8 @@ import {
   Coordinates,
   RouteAlternative,
   syncAdminPricingFromServer,
-  getGoogleMapsApiKey
+  getGoogleMapsApiKey,
+  isGoogleMapsJsSdkAllowedOnCurrentHost
 } from './utils/googleMapsService';
 import {
   encodeLngLatPairsToPolyline,
@@ -2398,7 +2399,7 @@ export default function App() {
     </MotionConfig>
   );
 
-  if (googleMapsApiKey) {
+  if (googleMapsApiKey && isGoogleMapsJsSdkAllowedOnCurrentHost()) {
     return (
       <APIProvider
         apiKey={googleMapsApiKey}

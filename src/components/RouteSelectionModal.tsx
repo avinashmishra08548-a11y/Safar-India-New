@@ -5,19 +5,23 @@ import {
   Clock,
   Loader2,
   Map as MapIcon,
-  MapPin,
-  Navigation,
   Route as RouteIcon,
   ShieldCheck,
   X
 } from 'lucide-react';
 import { TripType } from '../types';
-import { Coordinates, RouteAlternative } from '../utils/googleMapsService';
+import {
+  Coordinates,
+  decodeEncodedPolylineToLatLng,
+  resolveLocalCoordsSync,
+  RouteAlternative
+} from '../utils/googleMapsService';
 import {
   encodeLngLatPairsToPolyline,
   fetchTollGuruEstimate,
   TollGuruEstimateResult
 } from '../utils/tollGuruService';
+import { LeafletMultiRouteMap, RouteWithPath } from './LeafletMultiRouteMap';
 
 interface RouteSelectionModalProps {
   isOpen: boolean;
@@ -68,16 +72,57 @@ function cleanCityLabel(raw: string): string {
 }
 
 /**
- * Interactive vector highway map plotting all available route alternatives
- * using their real [lng, lat] coordinates so customers can visually compare
- * expressways and tap routes directly on the map.
+ * Clean up Google / server route summary labels so there are never duplicate
+ * "via Lowest Toll · via NH 44" prefixes or stray regional conjunctions.
  */
-const MultiRouteVectorPreview: React.FC<{
+function formatCleanHighwayName(rawSummary: string | undefined, idx: number): string {
+  let text = String(rawSummary || '').trim();
+  // Normalize non-English conjunctions returned by browser locale (e.g. Assamese/Hindi/Bengali "and")
+  text = text.replace(/\s+(?:আৰু|और|এবং|અને|आणि|மற்றும்|మరియు|ಮತ್ತು)\s+/gu, ' & ');
+  // Strip redundant tag prefixes injected earlier in pipeline
+  text = text.replace(
+    /^(?:via\s+)?(?:lowest\s*toll|fastest|shortest|recommended|best\s*route|expressway)\s*[·•:\-|]+\s*/i,
+    ''
+  );
+  text = text.replace(/^via\s+/i, '').trim();
+  return text || `Highway Route ${idx + 1}`;
+}
+
+/**
+ * Resolve a clean { lat, lng } polyline array for any RouteAlternative.
+ */
+function getRouteLatLngPath(
+  route: RouteAlternative,
+  fallbackOrigin: Coordinates,
+  fallbackDest: Coordinates
+): Coordinates[] {
+  if (Array.isArray(route.geometry) && route.geometry.length >= 2) {
+    const mapped = route.geometry
+      .filter((pt) => Array.isArray(pt) && Number.isFinite(pt[0]) && Number.isFinite(pt[1]))
+      .map(([lng, lat]) => ({ lat, lng }));
+    if (mapped.length >= 2) return mapped;
+  }
+
+  if (route.encodedPolyline) {
+    const decoded = decodeEncodedPolylineToLatLng(route.encodedPolyline);
+    if (decoded.length >= 2) return decoded;
+  }
+
+  return [fallbackOrigin, fallbackDest];
+}
+
+/**
+ * Interactive real-tile road map inside "Choose Your Route" showing Indian highways,
+ * cities, rivers, clickable alternative polylines, and floating time/highway callouts.
+ */
+const InteractiveChooseRouteMap: React.FC<{
   routes: RouteAlternative[];
   activeRouteId: string;
   onSelectRoute: (routeId: string) => void;
   pickupLabel: string;
   dropLabel: string;
+  pickupCoords?: Coordinates | null;
+  dropCoords?: Coordinates | null;
   isRoundTrip: boolean;
   onOpenFullMap?: () => void;
 }> = ({
@@ -86,215 +131,86 @@ const MultiRouteVectorPreview: React.FC<{
   onSelectRoute,
   pickupLabel,
   dropLabel,
+  pickupCoords,
+  dropCoords,
   isRoundTrip,
   onOpenFullMap
 }) => {
-  const viewW = 640;
-  const viewH = 210;
-  const padX = 58;
-  const padY = 38;
-
-  const projected = useMemo(() => {
-    const allPts: Array<[number, number]> = [];
-    routes.forEach((r) => {
-      if (Array.isArray(r.geometry) && r.geometry.length >= 2) {
-        r.geometry.forEach((pt) => {
-          if (Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
-            allPts.push(pt);
-          }
-        });
-      }
-    });
-
-    if (allPts.length < 2) {
-      return null;
+  const resolvedOrigin = useMemo<Coordinates>(() => {
+    if (pickupCoords && Number.isFinite(pickupCoords.lat) && Number.isFinite(pickupCoords.lng)) {
+      return pickupCoords;
     }
-
-    let minLng = Infinity;
-    let maxLng = -Infinity;
-    let minLat = Infinity;
-    let maxLat = -Infinity;
-
-    for (const [lng, lat] of allPts) {
-      if (lng < minLng) minLng = lng;
-      if (lng > maxLng) maxLng = lng;
-      if (lat < minLat) minLat = lat;
-      if (lat > maxLat) maxLat = lat;
+    const firstGeom = routes.find((r) => Array.isArray(r.geometry) && r.geometry.length >= 2)?.geometry;
+    if (firstGeom) {
+      return { lat: firstGeom[0][1], lng: firstGeom[0][0] };
     }
+    const firstDecoded = routes
+      .map((r) => (r.encodedPolyline ? decodeEncodedPolylineToLatLng(r.encodedPolyline) : []))
+      .find((arr) => arr.length >= 2);
+    if (firstDecoded) {
+      return firstDecoded[0];
+    }
+    return resolveLocalCoordsSync(pickupLabel) || { lat: 28.6139, lng: 77.209 };
+  }, [pickupCoords, routes, pickupLabel]);
 
-    const spanLng = Math.max(0.02, maxLng - minLng);
-    const spanLat = Math.max(0.02, maxLat - minLat);
+  const resolvedDest = useMemo<Coordinates>(() => {
+    if (dropCoords && Number.isFinite(dropCoords.lat) && Number.isFinite(dropCoords.lng)) {
+      return dropCoords;
+    }
+    const firstGeom = routes.find((r) => Array.isArray(r.geometry) && r.geometry.length >= 2)?.geometry;
+    if (firstGeom) {
+      const last = firstGeom[firstGeom.length - 1];
+      return { lat: last[1], lng: last[0] };
+    }
+    const firstDecoded = routes
+      .map((r) => (r.encodedPolyline ? decodeEncodedPolylineToLatLng(r.encodedPolyline) : []))
+      .find((arr) => arr.length >= 2);
+    if (firstDecoded) {
+      return firstDecoded[firstDecoded.length - 1];
+    }
+    return resolveLocalCoordsSync(dropLabel) || { lat: 27.1767, lng: 78.0081 };
+  }, [dropCoords, routes, dropLabel]);
 
-    // Keep aspect ratio faithful so Indian corridors never look stretched awkwardly
-    const availW = viewW - padX * 2;
-    const availH = viewH - padY * 2;
-    const scale = Math.min(availW / spanLng, availH / spanLat);
-    const offsetX = padX + (availW - spanLng * scale) / 2;
-    const offsetY = padY + (availH - spanLat * scale) / 2;
-
-    const projectPt = ([lng, lat]: [number, number]): [number, number] => [
-      offsetX + (lng - minLng) * scale,
-      viewH - (offsetY + (lat - minLat) * scale)
-    ];
-
-    const routePaths = routes.map((r) => {
-      const geom = Array.isArray(r.geometry) ? r.geometry : [];
-      if (geom.length < 2) {
-        return { route: r, d: '', mid: null as [number, number] | null };
-      }
-      // Downsample dense polylines gently for crisp, lightweight SVG rendering
-      const step = Math.max(1, Math.floor(geom.length / 90));
-      const sampled: Array<[number, number]> = [];
-      for (let i = 0; i < geom.length; i += step) {
-        sampled.push(geom[i]);
-      }
-      const last = geom[geom.length - 1];
-      if (sampled[sampled.length - 1] !== last) {
-        sampled.push(last);
-      }
-      const pts = sampled.map(projectPt);
-      const d = pts
-        .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p[0].toFixed(1)} ${p[1].toFixed(1)}`)
-        .join(' ');
-      const mid = pts[Math.floor(pts.length / 2)] || pts[0];
-      return { route: r, d, mid };
-    });
-
-    const firstValidRoute = routes.find((r) => Array.isArray(r.geometry) && r.geometry.length >= 2);
-    const originXY = firstValidRoute ? projectPt(firstValidRoute.geometry[0]) : null;
-    const destXY = firstValidRoute
-      ? projectPt(firstValidRoute.geometry[firstValidRoute.geometry.length - 1])
-      : null;
-
-    return { routePaths, originXY, destXY };
-  }, [routes]);
-
-  const activeRoute = routes.find((r) => r.routeId === activeRouteId) || routes[0];
-  const displayKm = activeRoute
-    ? isRoundTrip
-      ? Math.round(activeRoute.distanceKm * 2)
-      : Math.round(activeRoute.distanceKm)
-    : 0;
+  const routesWithPaths = useMemo<RouteWithPath[]>(
+    () =>
+      routes.map((route, idx) => ({
+        route,
+        path: getRouteLatLngPath(route, resolvedOrigin, resolvedDest),
+        labelDuration: isRoundTrip
+          ? formatDurationMinutes(route.durationMinutes * 2)
+          : route.durationText || formatDurationMinutes(route.durationMinutes),
+        highwayShort: formatCleanHighwayName(route.summary, idx)
+          .split('&')[0]
+          .trim()
+          .slice(0, 18)
+      })),
+    [routes, resolvedOrigin, resolvedDest, isRoundTrip]
+  );
 
   return (
-    <div className="relative bg-gradient-to-b from-[#F1F5FA] via-[#F7FAFD] to-[#EEF3F9] border-b border-slate-200/90 overflow-hidden select-none">
-      {/* Subtle cartographic grid lines */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 opacity-45"
-        style={{
-          backgroundImage:
-            'linear-gradient(to right, rgba(148,163,184,0.16) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.16) 1px, transparent 1px)',
-          backgroundSize: '36px 36px'
-        }}
-      />
+    <div className="relative border-b border-slate-200/90 bg-slate-100 shrink-0">
+      <div className="relative w-full overflow-hidden">
+        <LeafletMultiRouteMap
+          routesWithPaths={routesWithPaths}
+          activeRouteId={activeRouteId}
+          originCoords={resolvedOrigin}
+          destCoords={resolvedDest}
+          pickupLabel={pickupLabel}
+          dropLabel={dropLabel}
+          onSelectRoute={onSelectRoute}
+          heightClassName="h-[235px] sm:h-[275px]"
+        />
 
-      {projected && projected.routePaths.some((p) => p.d) ? (
-        <svg
-          viewBox={`0 0 ${viewW} ${viewH}`}
-          className="relative z-10 w-full h-[168px] sm:h-[192px] block"
-          role="img"
-          aria-label={`Route options from ${pickupLabel} to ${dropLabel}`}
-        >
-          {/* Inactive alternative routes first */}
-          {projected.routePaths
-            .filter((item) => item.route.routeId !== activeRouteId && item.d)
-            .map((item) => (
-              <g
-                key={item.route.routeId}
-                onClick={() => onSelectRoute(item.route.routeId)}
-                className="cursor-pointer group"
-              >
-                {/* Wider invisible touch hitbox for easy tap selection on map */}
-                <path d={item.d} fill="none" stroke="transparent" strokeWidth={18} />
-                <path
-                  d={item.d}
-                  fill="none"
-                  stroke="#94A3B8"
-                  strokeWidth={4}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeDasharray="6 6"
-                  className="transition-colors group-hover:stroke-slate-600"
-                />
-              </g>
-            ))}
-
-          {/* Active highlighted route on top */}
-          {projected.routePaths
-            .filter((item) => item.route.routeId === activeRouteId && item.d)
-            .map((item) => (
-              <g key={item.route.routeId}>
-                <path
-                  d={item.d}
-                  fill="none"
-                  stroke="#1D4ED8"
-                  strokeOpacity={0.18}
-                  strokeWidth={11}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d={item.d}
-                  fill="none"
-                  stroke="#1D4ED8"
-                  strokeWidth={4.5}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </g>
-            ))}
-
-          {/* Origin Marker */}
-          {projected.originXY && (
-            <g transform={`translate(${projected.originXY[0]}, ${projected.originXY[1]})`}>
-              <circle r={9} fill="#10B981" fillOpacity={0.22} />
-              <circle r={5.5} fill="#059669" stroke="#FFFFFF" strokeWidth={2.2} />
-            </g>
-          )}
-
-          {/* Destination Marker */}
-          {projected.destXY && (
-            <g transform={`translate(${projected.destXY[0]}, ${projected.destXY[1]})`}>
-              <circle r={9} fill="#F59E0B" fillOpacity={0.25} />
-              <circle r={5.5} fill="#D97706" stroke="#FFFFFF" strokeWidth={2.2} />
-            </g>
-          )}
-        </svg>
-      ) : (
-        /* Clean stylized highway corridor schematic fallback when geometry is unavailable */
-        <div className="relative z-10 h-[132px] sm:h-[146px] flex items-center justify-center px-6">
-          <div className="w-full max-w-md flex items-center justify-between gap-3">
-            <div className="flex flex-col items-center gap-1.5 min-w-0 max-w-[120px]">
-              <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-sm">
-                <MapPin className="w-4 h-4" />
-              </div>
-              <span className="text-xs font-bold text-slate-800 truncate w-full text-center">
-                {pickupLabel}
-              </span>
-            </div>
-
-            <div className="flex-1 flex flex-col items-center gap-1.5">
-              <div className="w-full border-t-2 border-dashed border-blue-600/70 relative" />
-              <span className="text-[11px] font-mono font-bold text-blue-800 tabular-nums">
-                {displayKm} KM
-              </span>
-            </div>
-
-            <div className="flex flex-col items-center gap-1.5 min-w-0 max-w-[120px]">
-              <div className="w-8 h-8 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center shadow-sm">
-                <Navigation className="w-4 h-4" />
-              </div>
-              <span className="text-xs font-bold text-slate-800 truncate w-full text-center">
-                {dropLabel}
-              </span>
-            </div>
+        {/* Top-Right Subtle Map Tip (avoids Leaflet top-left zoom controls) */}
+        {routes.length > 1 && (
+          <div className="pointer-events-none absolute top-2.5 right-2.5 z-[450] px-2.5 py-1 rounded-lg bg-slate-950/75 backdrop-blur-xs text-white text-[11px] font-semibold shadow-sm">
+            Tap any route on map or list
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Compact Origin → Destination Legend + Full Map Trigger */}
-      <div className="relative z-20 px-4 py-2 bg-white/85 backdrop-blur-xs border-t border-slate-200/80 flex items-center justify-between gap-2 text-xs">
+      <div className="px-4 py-2 bg-white border-t border-slate-200/80 flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 min-w-0 text-slate-700 font-semibold">
           <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-600 shrink-0" />
           <span className="truncate">{pickupLabel}</span>
@@ -608,6 +524,9 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
   };
 
   const activeTollSummary = activeRoute ? resolveDisplayToll(activeRoute) : null;
+  const activeRouteIndex = activeRoute
+    ? Math.max(0, routeList.findIndex((r) => r.routeId === activeRoute.routeId))
+    : 0;
 
   const handleConfirm = () => {
     if (!activeRoute) {
@@ -629,14 +548,14 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-white w-full sm:max-w-2xl max-h-[92dvh] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200/90 flex flex-col overflow-hidden">
+      <div className="bg-white w-full sm:max-w-2xl max-h-[94dvh] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200/90 flex flex-col overflow-hidden">
         {/* Top Mobile Sheet Grab Handle */}
-        <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-[#22314B]">
+        <div className="sm:hidden flex justify-center pt-2 pb-0.5 bg-[#22314B]">
           <div className="w-10 h-1 rounded-full bg-white/25" />
         </div>
 
         {/* Soft Slate-Navy Enterprise Header */}
-        <div className="bg-gradient-to-br from-[#22314B] via-[#2A3C5A] to-[#33486B] text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
+        <div className="bg-gradient-to-br from-[#22314B] via-[#2A3C5A] to-[#33486B] text-white px-5 py-3.5 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 shadow-xs">
               <RouteIcon className="w-5 h-5" />
@@ -670,21 +589,23 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
           </button>
         </div>
 
-        {/* Interactive Multi-Route Vector Map */}
+        {/* Live Interactive Google Map with Real Roads, City Labels & Clickable Highway Polylines */}
         {routeList.length > 0 && (
-          <MultiRouteVectorPreview
+          <InteractiveChooseRouteMap
             routes={routeList}
             activeRouteId={activeId}
             onSelectRoute={setActiveId}
             pickupLabel={pickupLabel}
             dropLabel={dropLabel}
+            pickupCoords={pickupCoords}
+            dropCoords={dropCoords}
             isRoundTrip={isRoundTrip}
             onOpenFullMap={onOpenFullMap}
           />
         )}
 
         {/* Scrollable Route Options List */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-3 bg-[#FAF8F4]">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-3.5 space-y-2.5 bg-[#FAF8F4]">
           <div className="flex items-center justify-between gap-2 text-xs text-slate-600 px-0.5">
             <span className="font-semibold text-slate-800">
               {routeList.length > 1
@@ -745,7 +666,7 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
                     )
                   : 0;
 
-                const cleanSummary = (route.summary || `Route ${idx + 1}`).replace(/^via\s+/i, '');
+                const cleanHighway = formatCleanHighwayName(route.summary, idx);
 
                 return (
                   <button
@@ -754,7 +675,7 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
                     role="radio"
                     aria-checked={isSelected}
                     onClick={() => setActiveId(route.routeId)}
-                    className={`w-full text-left rounded-2xl p-4 transition-all cursor-pointer border ${
+                    className={`w-full text-left rounded-2xl p-3.5 sm:p-4 transition-all cursor-pointer border ${
                       isSelected
                         ? 'bg-white border-amber-500 ring-2 ring-amber-400/35 shadow-sm'
                         : 'bg-white/90 hover:bg-white border-slate-200/90 hover:border-slate-300'
@@ -776,7 +697,7 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                             <span className="text-sm sm:text-[15px] font-extrabold text-slate-950 leading-snug">
-                              via {cleanSummary}
+                              via {cleanHighway}
                             </span>
                             {labels.length > 0 && (
                               <span className="text-[11px] font-bold text-emerald-700">
@@ -859,7 +780,7 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
           )}
 
           {/* Subtle reassurance footer note */}
-          <div className="flex items-center gap-2 text-[11px] text-slate-500 px-1 pt-1">
+          <div className="flex items-center gap-2 text-[11px] text-slate-500 px-1 pt-0.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span>
               Cab fares, route distance &amp; optional FASTag toll inclusion automatically sync with your chosen route.
@@ -868,11 +789,11 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
         </div>
 
         {/* Sticky Ergonomic Bottom CTA Bar */}
-        <div className="bg-white border-t border-slate-200 px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+        <div className="bg-white border-t border-slate-200 px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
           {activeRoute && (
             <div className="min-w-0 text-xs">
               <div className="font-bold text-slate-900 truncate">
-                via {(activeRoute.summary || 'Best Highway').replace(/^via\s+/i, '')}
+                via {formatCleanHighwayName(activeRoute.summary, activeRouteIndex)}
               </div>
               <div className="text-slate-600 tabular-nums mt-0.5 flex flex-wrap items-center gap-x-1.5">
                 <span className="font-mono font-bold text-slate-900">{activeDisplayKm} KM</span>
