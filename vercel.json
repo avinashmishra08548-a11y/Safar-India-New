@@ -100,22 +100,6 @@
       "destination": "/api/payment-gateway?endpoint=cashfree-webhook"
     },
     {
-      "source": "/api/create-order",
-      "destination": "/api/payment-gateway?endpoint=create-order"
-    },
-    {
-      "source": "/api/create-qr",
-      "destination": "/api/payment-gateway?endpoint=create-qr"
-    },
-    {
-      "source": "/api/verify-payment",
-      "destination": "/api/payment-gateway?endpoint=verify-payment"
-    },
-    {
-      "source": "/api/razorpay-webhook",
-      "destination": "/api/payment-gateway?endpoint=webhook"
-    },
-    {
       "source": "/api/booking-notifications",
       "destination": "/api/send-booking-sms?endpoint=booking-notifications"
     },

@@ -1337,6 +1337,7 @@ export default async function handler(req, res) {
   }
 
   if (action === 'pricing-simulate') {
+    if (!requireAdminAuth(req, res, 'pricing_simulate')) return;
     apiMetrics.byAction.pricingSimulate += 1;
     const cfg = body.configOverride || (await loadActivePricingConfig());
     const simResult = calculateIntelligentFare(body, cfg, { includeInternal: true });

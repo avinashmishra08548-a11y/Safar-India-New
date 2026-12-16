@@ -32,7 +32,7 @@ import {
   TollGuruEstimateResult
 } from '../utils/tollGuruService';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from '../utils/whatsapp';
-import { SAFAR_CONTACT_INFO } from './AboutAndHelpViews';
+import { SAFAR_CONTACT_INFO } from '../constants/contactInfo';
 import { loadStoredReviews, Review } from './CustomerReviews';
 import { motion } from 'motion/react';
 import { EDITORIAL_EASE } from './MotionPrimitives';

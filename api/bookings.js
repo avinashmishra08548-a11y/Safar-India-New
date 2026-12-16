@@ -3045,67 +3045,67 @@ export default async function handler(req, res) {
         const existing = storedBookings.find(
           (b) => b && String(b.id).toUpperCase() === rawId.toUpperCase()
         );
-        const totalFare = Number(query.totalFare ?? existing?.totalFare ?? 0);
+        const totalFare = Number(existing?.totalFare ?? query.totalFare ?? 0);
         const gstAmount = Number(
-          query.gstAmount ?? existing?.gstAmount ?? Math.round(totalFare * 0.05)
+          existing?.gstAmount ?? query.gstAmount ?? Math.round(totalFare * 0.05)
         );
-        const tollsAndTaxes = Number(query.tollsAndTaxes ?? existing?.tollsAndTaxes ?? 0);
-        const driverAllowance = Number(query.driverAllowance ?? existing?.driverAllowance ?? 0);
+        const tollsAndTaxes = Number(existing?.tollsAndTaxes ?? query.tollsAndTaxes ?? 0);
+        const driverAllowance = Number(existing?.driverAllowance ?? query.driverAllowance ?? 0);
         const baseFare =
-          Number(query.baseFare ?? existing?.baseFare ?? 0) ||
+          Number(existing?.baseFare ?? query.baseFare ?? 0) ||
           Math.max(0, totalFare - gstAmount - tollsAndTaxes - driverAllowance);
-        const advancePaid = Number(query.advancePaid ?? existing?.advancePaid ?? 0);
+        const advancePaid = Number(existing?.advancePaid ?? query.advancePaid ?? 0);
         const balanceDue = Number(
-          query.balanceDue ?? existing?.balanceDue ?? Math.max(0, totalFare - advancePaid)
+          existing?.balanceDue ?? query.balanceDue ?? Math.max(0, totalFare - advancePaid)
         );
 
         const highwayToll =
-          query.highwayToll !== undefined
-            ? Number(query.highwayToll)
-            : existing?.highwayToll !== undefined
+          existing?.highwayToll !== undefined
             ? Number(existing.highwayToll)
+            : query.highwayToll !== undefined
+            ? Number(query.highwayToll)
             : undefined;
         const statePermitTax =
-          query.statePermitTax !== undefined
-            ? Number(query.statePermitTax)
-            : existing?.statePermitTax !== undefined
+          existing?.statePermitTax !== undefined
             ? Number(existing.statePermitTax)
+            : query.statePermitTax !== undefined
+            ? Number(query.statePermitTax)
             : undefined;
         const parkingCharge =
-          query.parkingCharge !== undefined
-            ? Number(query.parkingCharge)
-            : existing?.parkingCharge !== undefined
+          existing?.parkingCharge !== undefined
             ? Number(existing.parkingCharge)
+            : query.parkingCharge !== undefined
+            ? Number(query.parkingCharge)
             : 0;
         const hillStationCharge = Number(
-          query.hillStationCharge ?? existing?.hillStationCharge ?? 0
+          existing?.hillStationCharge ?? query.hillStationCharge ?? 0
         );
-        const extraKmDriven = Number(query.extraKmDriven ?? existing?.extraKmDriven ?? 0);
-        const extraKmCharge = Number(query.extraKmCharge ?? existing?.extraKmCharge ?? 0);
-        const extraTollCharges = Number(query.extraTollCharges ?? existing?.extraTollCharges ?? 0);
-        const otherSurcharges = Number(query.otherSurcharges ?? existing?.otherSurcharges ?? 0);
-        const tripDays = Math.max(1, Number(query.tripDays ?? existing?.tripDays ?? 1));
+        const extraKmDriven = Number(existing?.extraKmDriven ?? query.extraKmDriven ?? 0);
+        const extraKmCharge = Number(existing?.extraKmCharge ?? query.extraKmCharge ?? 0);
+        const extraTollCharges = Number(existing?.extraTollCharges ?? query.extraTollCharges ?? 0);
+        const otherSurcharges = Number(existing?.otherSurcharges ?? query.otherSurcharges ?? 0);
+        const tripDays = Math.max(1, Number(existing?.tripDays ?? query.tripDays ?? 1));
 
         const invoiceBooking = {
           ...(existing || {}),
           id: rawId,
-          customerName: sanitizeText(query.customerName || existing?.customerName || 'Verified Passenger', 80),
-          customerPhone: sanitizePhone(query.customerPhone || existing?.customerPhone || '9570571516'),
-          customerEmail: sanitizeText(query.customerEmail || existing?.customerEmail || '', 120),
-          customerGst: sanitizeText(query.customerGst || existing?.customerGst || '', 30),
-          gstCompanyName: sanitizeText(query.gstCompanyName || existing?.gstCompanyName || '', 120),
-          tripType: sanitizeText(query.tripType || existing?.tripType || 'oneway', 40),
+          customerName: sanitizeText(existing?.customerName || query.customerName || 'Verified Passenger', 80),
+          customerPhone: sanitizePhone(existing?.customerPhone || query.customerPhone || '9570571516'),
+          customerEmail: sanitizeText(existing?.customerEmail || query.customerEmail || '', 120),
+          customerGst: sanitizeText(existing?.customerGst || query.customerGst || '', 30),
+          gstCompanyName: sanitizeText(existing?.gstCompanyName || query.gstCompanyName || '', 120),
+          tripType: sanitizeText(existing?.tripType || query.tripType || 'oneway', 40),
           tripDays,
-          pickupCity: sanitizeText(query.pickupCity || existing?.pickupCity || 'Delhi NCR', 120),
-          dropCity: sanitizeText(query.dropCity || existing?.dropCity || 'Destination', 120),
-          pickupAddress: sanitizeText(query.pickupAddress || existing?.pickupAddress || '', 200),
-          dropAddress: sanitizeText(query.dropAddress || existing?.dropAddress || '', 200),
-          landmark: sanitizeText(query.landmark || existing?.landmark || '', 120),
+          pickupCity: sanitizeText(existing?.pickupCity || query.pickupCity || 'Delhi NCR', 120),
+          dropCity: sanitizeText(existing?.dropCity || query.dropCity || 'Destination', 120),
+          pickupAddress: sanitizeText(existing?.pickupAddress || query.pickupAddress || '', 200),
+          dropAddress: sanitizeText(existing?.dropAddress || query.dropAddress || '', 200),
+          landmark: sanitizeText(existing?.landmark || query.landmark || '', 120),
           pickupDate:
-            sanitizeText(query.pickupDate || existing?.pickupDate || new Date().toISOString().slice(0, 10), 30),
-          pickupTime: sanitizeText(query.pickupTime || existing?.pickupTime || '08:00 AM', 30),
-          cabName: sanitizeText(query.cabName || existing?.cabName || 'Sedan AC (Dzire / Etios)', 80),
-          distanceKm: Number(query.distanceKm || existing?.distanceKm || 230),
+            sanitizeText(existing?.pickupDate || query.pickupDate || new Date().toISOString().slice(0, 10), 30),
+          pickupTime: sanitizeText(existing?.pickupTime || query.pickupTime || '08:00 AM', 30),
+          cabName: sanitizeText(existing?.cabName || query.cabName || 'Sedan AC (Dzire / Etios)', 80),
+          distanceKm: Number(existing?.distanceKm || query.distanceKm || 230),
           baseFare,
           driverAllowance,
           tollsAndTaxes,
@@ -3121,14 +3121,14 @@ export default async function handler(req, res) {
           totalFare,
           advancePaid,
           balanceDue,
-          status: sanitizeText(query.status || existing?.status || 'confirmed', 30),
-          paymentMethod: sanitizeText(query.paymentMethod || existing?.paymentMethod || 'Razorpay Verified', 60),
-          transactionId: sanitizeText(query.transactionId || existing?.transactionId || rawId, 80),
-          driverName: sanitizeText(query.driverName || existing?.driverName || '', 80),
-          driverPhone: sanitizePhone(query.driverPhone || existing?.driverPhone || ''),
-          driverVehicleModel: sanitizeText(query.driverVehicleModel || existing?.driverVehicleModel || '', 80),
-          driverVehicleNo: sanitizeText(query.driverVehicleNo || existing?.driverVehicleNo || '', 30),
-          createdAt: query.createdAt || existing?.createdAt || new Date().toISOString()
+          status: sanitizeText(existing?.status || query.status || 'confirmed', 30),
+          paymentMethod: sanitizeText(existing?.paymentMethod || query.paymentMethod || 'Cashfree Verified', 60),
+          transactionId: sanitizeText(existing?.transactionId || query.transactionId || rawId, 80),
+          driverName: sanitizeText(existing?.driverName || query.driverName || '', 80),
+          driverPhone: sanitizePhone(existing?.driverPhone || query.driverPhone || ''),
+          driverVehicleModel: sanitizeText(existing?.driverVehicleModel || query.driverVehicleModel || '', 80),
+          driverVehicleNo: sanitizeText(existing?.driverVehicleNo || query.driverVehicleNo || '', 30),
+          createdAt: existing?.createdAt || query.createdAt || new Date().toISOString()
         };
 
         const pdfBuffer = buildServerBookingInvoicePdfBuffer(invoiceBooking);

@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { CustomerUser } from '../types';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from '../utils/whatsapp';
-import { SAFAR_CONTACT_INFO } from './AboutAndHelpViews';
+import { SAFAR_CONTACT_INFO } from '../constants/contactInfo';
 import { PWAInstallButton } from './PWAInstallButton';
 import { motion } from 'motion/react';
 

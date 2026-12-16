@@ -59,22 +59,12 @@ export function getWhatsAppPhoneId(): string {
   }
 }
 
-export function getWhatsAppAccessToken(): string {
+export function clearWhatsAppLocalToken(): void {
   try {
-    return localStorage.getItem('safar_wa_access_token') || DEFAULT_WHATSAPP_ACCESS_TOKEN;
+    localStorage.removeItem('safar_wa_access_token');
   } catch {
-    return DEFAULT_WHATSAPP_ACCESS_TOKEN;
+    // ignore storage errors
   }
-}
-
-export function setWhatsAppConfig(phoneId: string, accessToken: string): void {
-  try {
-    localStorage.setItem('safar_wa_phone_id', phoneId.trim() || DEFAULT_WHATSAPP_PHONE_ID);
-    localStorage.setItem(
-      'safar_wa_access_token',
-      accessToken.trim() || DEFAULT_WHATSAPP_ACCESS_TOKEN
-    );
-  } catch {}
 }
 
 function sanitizeTemplateParamClient(val: unknown): string {

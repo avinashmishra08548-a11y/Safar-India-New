@@ -456,12 +456,12 @@ export async function simulateAdminPricing(payload: {
 }): Promise<any> {
   const res = await fetch('/api/maps?action=pricing-simulate', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...getAdminAuthHeaders() },
     body: JSON.stringify({ action: 'pricing-simulate', ...payload })
   });
   const data = await res.json();
   if (!res.ok || !data?.success) {
-    throw new Error(data?.message || 'Simulation failed.');
+    throw new Error(data?.message || data?.error || 'Simulation failed.');
   }
   return data.simulation;
 }

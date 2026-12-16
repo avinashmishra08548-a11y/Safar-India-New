@@ -15,6 +15,11 @@
  * - Protects upstream quota via 6-hour in-memory TTL caching and per-IP rate limiting.
  */
 
+import {
+  applySecurityHeaders,
+  enforceJsonBodySize
+} from '../lib/apiSecurity.js';
+
 const TOLLGURU_POLYLINE_URL =
   'https://apis.tollguru.com/toll/v2/complete-polyline-from-mapping-service';
 const TOLLGURU_OD_URL =
@@ -766,8 +771,8 @@ function finalizeTripTollResult({
 }
 
 export default async function handler(req, res) {
+  applySecurityHeaders(req, res, 'POST, OPTIONS');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
 
   if (req.method === 'OPTIONS') {
     return res.status(204).end();
@@ -778,6 +783,10 @@ export default async function handler(req, res) {
       success: false,
       error: 'Method not allowed. Use POST.'
     });
+  }
+
+  if (!enforceJsonBodySize(req, res, 256 * 1024)) {
+    return;
   }
 
   const clientIp = getClientIp(req);

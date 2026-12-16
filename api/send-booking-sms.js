@@ -14,9 +14,12 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import {
   applySecurityHeaders,
+  enforceJsonBodySize,
   enforceRateLimit,
+  escapeHtml,
   isAdminRequest,
   isHoneypotTriggered,
+  isSafeExternalHttpUrl,
   logAdminAction,
   requireAdminAuth,
   sendSafeError
@@ -1500,8 +1503,16 @@ function buildReviewEmailHtml({
   reviewMessage,
   submittedAt
 }) {
+  const safeRating = Math.min(5, Math.max(1, Number(rating) || 5));
+  const safeName = escapeHtml(customerName);
+  const safeCity = escapeHtml(city);
+  const safeRoute = escapeHtml(route);
+  const safeCar = escapeHtml(car || 'Sedan AC');
+  const safeReview = escapeHtml(reviewMessage);
+  const safeDate = escapeHtml(submittedAt);
+  const safeTargetEmail = escapeHtml(TARGET_REVIEW_EMAIL);
   const starsVisual =
-    '★'.repeat(Number(rating) || 5) + '☆'.repeat(Math.max(0, 5 - (Number(rating) || 5)));
+    '★'.repeat(safeRating) + '☆'.repeat(Math.max(0, 5 - safeRating));
   return `
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; background: #ffffff;">
       <div style="background: #0f172a; color: #ffffff; padding: 20px 24px; border-bottom: 4px solid #fbbf24;">
@@ -1509,44 +1520,44 @@ function buildReviewEmailHtml({
           Safar India Cabs · Customer Feedback Alert
         </div>
         <h2 style="margin: 6px 0 0; font-size: 20px;">
-          New ${rating}-Star Customer Review Submitted
+          New ${safeRating}-Star Customer Review Submitted
         </h2>
       </div>
       <div style="padding: 24px; color: #1e293b; font-size: 14px; line-height: 1.6;">
         <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 12px; padding: 14px 16px; margin-bottom: 18px;">
           <div style="font-size: 18px; color: #d97706; font-weight: bold; letter-spacing: 2px;">
-            ${starsVisual} <span style="font-size: 14px; color: #92400e; letter-spacing: normal;">(${rating} / 5 Stars)</span>
+            ${starsVisual} <span style="font-size: 14px; color: #92400e; letter-spacing: normal;">(${safeRating} / 5 Stars)</span>
           </div>
           <p style="margin: 8px 0 0; font-style: italic; color: #0f172a; font-size: 15px;">
-            "${reviewMessage}"
+            "${safeReview}"
           </p>
         </div>
 
         <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
           <tr>
             <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #64748b; width: 140px;"><strong>Customer Name:</strong></td>
-            <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #0f172a; font-weight: bold;">${customerName}</td>
+            <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #0f172a; font-weight: bold;">${safeName}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #64748b;"><strong>City:</strong></td>
-            <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #0f172a;">${city}</td>
+            <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #0f172a;">${safeCity}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #64748b;"><strong>Trip Route:</strong></td>
-            <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #0f172a;">${route}</td>
+            <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #0f172a;">${safeRoute}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #64748b;"><strong>Cab Category:</strong></td>
-            <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #b45309; font-weight: bold;">${car || 'Sedan AC'}</td>
+            <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #b45309; font-weight: bold;">${safeCar}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; color: #64748b;"><strong>Submitted On:</strong></td>
-            <td style="padding: 8px 0; color: #0f172a;">${submittedAt}</td>
+            <td style="padding: 8px 0; color: #0f172a;">${safeDate}</td>
           </tr>
         </table>
       </div>
       <div style="background: #f8fafc; padding: 14px 24px; font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0;">
-        Automated Review Alert sent to <strong>${TARGET_REVIEW_EMAIL}</strong> · Safar India Cabs (safarindiacabs.com)
+        Automated Review Alert sent to <strong>${safeTargetEmail}</strong> · Safar India Cabs (safarindiacabs.com)
       </div>
     </div>
   `;
@@ -1643,30 +1654,23 @@ async function handleSendReviewEmail(req, res, body) {
       }
     }
 
-    // 2. EMAILJS REST API Integration
+    // 2. EMAILJS REST API Integration (Server env vars ONLY — never accept credentials from client body)
     const emailJsServiceId = (
       process.env.EMAILJS_SERVICE_ID ||
       process.env.VITE_EMAILJS_SERVICE_ID ||
-      body.emailJsServiceId ||
       ''
     ).trim();
     const emailJsTemplateId = (
       process.env.EMAILJS_TEMPLATE_ID ||
       process.env.VITE_EMAILJS_TEMPLATE_ID ||
-      body.emailJsTemplateId ||
       ''
     ).trim();
     const emailJsPublicKey = (
       process.env.EMAILJS_PUBLIC_KEY ||
       process.env.VITE_EMAILJS_PUBLIC_KEY ||
-      body.emailJsPublicKey ||
       ''
     ).trim();
-    const emailJsPrivateKey = (
-      process.env.EMAILJS_PRIVATE_KEY ||
-      body.emailJsPrivateKey ||
-      ''
-    ).trim();
+    const emailJsPrivateKey = (process.env.EMAILJS_PRIVATE_KEY || '').trim();
 
     if (
       !deliveredProvider &&
@@ -1942,13 +1946,15 @@ async function dispatchOtpViaFast2Sms(phone, otp, apiKey) {
 }
 
 const ACTIVE_OTP_CACHE = new Map();
+const OTP_FAILED_ATTEMPTS = new Map();
+const MAX_OTP_FAILED_ATTEMPTS = 5;
 
 async function handleVerifyOtp(req, res, body) {
   try {
     const { action, phone, otp, token, name, forceNew } = body || {};
 
     const cleanPhone = sanitize10Digit(phone);
-    if (!cleanPhone || cleanPhone.length !== 10) {
+    if (!cleanPhone || cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
       return res
         .status(400)
         .json({ success: false, error: 'Valid 10-digit Indian WhatsApp number required' });
@@ -1986,7 +1992,8 @@ async function handleVerifyOtp(req, res, body) {
       if (
         existing &&
         existing.expiresAt > now + 2 * 60 * 1000 &&
-        now - existing.createdAt < 5 * 60 * 1000
+        now - existing.createdAt < 5 * 60 * 1000 &&
+        Number(existing.failedAttempts || 0) < MAX_OTP_FAILED_ATTEMPTS
       ) {
         generatedOtp = existing.otp;
         expiresAt = existing.expiresAt;
@@ -2004,8 +2011,10 @@ async function handleVerifyOtp(req, res, body) {
         expiresAt,
         token: sessionToken,
         createdAt,
-        lastSentAt: now
+        lastSentAt: now,
+        failedAttempts: 0
       });
+      OTP_FAILED_ATTEMPTS.delete(cleanPhone);
 
       const [waResult, fast2smsResult] = await Promise.allSettled([
         dispatchOtpViaWhatsApp(cleanPhone, generatedOtp, name || 'Traveler', Boolean(forceNew)),
@@ -2039,17 +2048,48 @@ async function handleVerifyOtp(req, res, body) {
           .json({ success: false, error: 'Please enter the 6-digit OTP received on your WhatsApp' });
       }
 
-      const cached = ACTIVE_OTP_CACHE.get(cleanPhone);
-      if (cached && Date.now() <= cached.expiresAt && cached.otp === inputCleanOtp) {
-        ACTIVE_OTP_CACHE.delete(cleanPhone);
-        return res.status(200).json({
-          success: true,
-          verified: true,
-          message: 'WhatsApp number successfully verified'
+      // Per-phone brute-force lockout protection (max 5 failed attempts per OTP)
+      const failState = OTP_FAILED_ATTEMPTS.get(cleanPhone);
+      if (failState && failState.count >= MAX_OTP_FAILED_ATTEMPTS && Date.now() < failState.lockUntil) {
+        return res.status(429).json({
+          success: false,
+          error: 'Too many incorrect OTP attempts. Please wait a few minutes and request a fresh OTP.'
         });
       }
 
+      const recordFailedAttempt = () => {
+        const nextCount = (OTP_FAILED_ATTEMPTS.get(cleanPhone)?.count || 0) + 1;
+        OTP_FAILED_ATTEMPTS.set(cleanPhone, {
+          count: nextCount,
+          lockUntil: Date.now() + 10 * 60 * 1000
+        });
+        const activeEntry = ACTIVE_OTP_CACHE.get(cleanPhone);
+        if (activeEntry) {
+          activeEntry.failedAttempts = nextCount;
+          if (nextCount >= MAX_OTP_FAILED_ATTEMPTS) {
+            ACTIVE_OTP_CACHE.delete(cleanPhone);
+          }
+        }
+        return nextCount;
+      };
+
+      const cached = ACTIVE_OTP_CACHE.get(cleanPhone);
+      if (cached && Date.now() <= cached.expiresAt) {
+        const aCache = Buffer.from(String(cached.otp), 'utf8');
+        const bCache = Buffer.from(inputCleanOtp, 'utf8');
+        if (aCache.length === bCache.length && crypto.timingSafeEqual(aCache, bCache)) {
+          ACTIVE_OTP_CACHE.delete(cleanPhone);
+          OTP_FAILED_ATTEMPTS.delete(cleanPhone);
+          return res.status(200).json({
+            success: true,
+            verified: true,
+            message: 'WhatsApp number successfully verified'
+          });
+        }
+      }
+
       if (!token || typeof token !== 'string' || !token.includes('.')) {
+        recordFailedAttempt();
         return res.status(400).json({
           success: false,
           error: 'OTP session expired or not requested yet. Please click "Get OTP on WhatsApp" first.'
@@ -2067,7 +2107,7 @@ async function handleVerifyOtp(req, res, body) {
           .json({ success: false, error: 'Phone number changed. Please click "Get OTP on WhatsApp" for this number.' });
       }
 
-      if (Date.now() > expiresAt) {
+      if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) {
         return res.status(400).json({
           success: false,
           error: 'Verification code has expired. Please click "Resend OTP".'
@@ -2078,6 +2118,13 @@ async function handleVerifyOtp(req, res, body) {
       const a = Buffer.from(calculatedSignature, 'utf8');
       const b = Buffer.from(String(expectedSignature || ''), 'utf8');
       if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        const attempts = recordFailedAttempt();
+        if (attempts >= MAX_OTP_FAILED_ATTEMPTS) {
+          return res.status(429).json({
+            success: false,
+            error: 'Maximum OTP attempts exceeded. Please request a fresh OTP on WhatsApp.'
+          });
+        }
         return res.status(400).json({
           success: false,
           error: 'Incorrect OTP. Please enter the 6-digit OTP sent to your WhatsApp.'
@@ -2085,6 +2132,7 @@ async function handleVerifyOtp(req, res, body) {
       }
 
       ACTIVE_OTP_CACHE.delete(cleanPhone);
+      OTP_FAILED_ATTEMPTS.delete(cleanPhone);
       return res.status(200).json({
         success: true,
         verified: true,
@@ -2096,11 +2144,7 @@ async function handleVerifyOtp(req, res, body) {
       .status(400)
       .json({ success: false, error: 'Invalid action. Supported actions: send, verify' });
   } catch (err) {
-    console.error('Error in handleVerifyOtp:', err);
-    return res.status(500).json({
-      success: false,
-      error: err?.message || 'Internal server error during verification'
-    });
+    return sendSafeError(res, 500, 'Internal server error during verification.', err);
   }
 }
 
@@ -2110,6 +2154,13 @@ async function handleVerifyOtp(req, res, body) {
 async function handleSendSmsEndpoint(req, res, body) {
   try {
     const { action, to, phone, message, localEndpoint, localToken, cloudToken, token } = body || {};
+
+    if (localEndpoint && !isSafeExternalHttpUrl(localEndpoint, { allowPrivateLan: true })) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid or unsafe Traccar endpoint URL.'
+      });
+    }
 
     if (action === 'update_config' || action === 'update_token') {
       updateServerTraccarConfig({
@@ -2139,10 +2190,7 @@ async function handleSendSmsEndpoint(req, res, body) {
     });
     return res.status(200).json(result);
   } catch (err) {
-    return res.status(500).json({
-      success: false,
-      error: err?.message || 'Internal server error while dispatching Traccar SMS'
-    });
+    return sendSafeError(res, 500, 'Internal server error while dispatching SMS.', err);
   }
 }
 
@@ -2724,6 +2772,10 @@ export default async function handler(req, res) {
     return res.status(405).json({ success: false, error: 'Method Not Allowed. Use POST.' });
   }
 
+  if (!enforceJsonBodySize(req, res, 256 * 1024)) {
+    return;
+  }
+
   try {
     const rawBodyString =
       typeof req.rawBody === 'string' && req.rawBody.length > 0
@@ -2731,7 +2783,12 @@ export default async function handler(req, res) {
         : typeof req.body === 'string'
         ? req.body
         : JSON.stringify(req.body || {});
-    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+    let body = {};
+    try {
+      body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+    } catch {
+      return res.status(400).json({ success: false, error: 'Invalid JSON request payload.' });
+    }
     const reqUrl = String(req.url || '');
     const queryEndpoint = String(req.query?.endpoint || body?.endpoint || '').toLowerCase();
 
@@ -2781,7 +2838,7 @@ export default async function handler(req, res) {
     ) {
       if (body.object === 'whatsapp_business_account') {
         const sigCheck = verifyMetaWebhookSignature(req, rawBodyString);
-        if (sigCheck.enforced && !sigCheck.verified) {
+        if ((sigCheck.enforced || process.env.NODE_ENV === 'production') && !sigCheck.verified) {
           return res.status(401).json({ success: false, error: 'Invalid Meta webhook signature.' });
         }
         return await handleSendWhatsAppEndpoint(req, res, body);

@@ -3,7 +3,7 @@ import { motion, useScroll, useSpring } from 'motion/react';
 import { ArrowRight, MapPin, Phone, ShieldCheck } from 'lucide-react';
 import { POPULAR_ROUTES, PopularRouteDeal } from '../data/indianCities';
 import { formatINR } from '../utils/fareCalculator';
-import { SAFAR_CONTACT_INFO } from './AboutAndHelpViews';
+import { SAFAR_CONTACT_INFO } from '../constants/contactInfo';
 import heroHighwayImg from '../assets/images/hero_indian_highway_cab_1796063406087.jpg';
 
 export const EDITORIAL_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];

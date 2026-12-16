@@ -63,10 +63,7 @@ export default defineConfig(({ command }) => {
                   urlPath === '/api/cashfree/create-order' ||
                   urlPath === '/api/cashfree/verify-order' ||
                   urlPath === '/api/cashfree/webhook' ||
-                  urlPath === '/api/payment-gateway' ||
-                  urlPath === '/api/create-order' ||
-                  urlPath === '/api/verify-payment' ||
-                  urlPath === '/api/razorpay-webhook'
+                  urlPath === '/api/payment-gateway'
                 ) {
                   handlerMod = await import('./api/payment-gateway.js');
                 } else if (urlPath === '/api/maps') {
@@ -76,8 +73,24 @@ export default defineConfig(({ command }) => {
                 }
                 if (handlerMod && handlerMod.default) {
                   let body = '';
-                  req.on('data', chunk => { body += chunk; });
+                  let bodyBytes = 0;
+                  let aborted = false;
+                  const MAX_DEV_BODY_BYTES = 1024 * 1024;
+                  req.on('data', chunk => {
+                    bodyBytes += chunk.length;
+                    if (bodyBytes > MAX_DEV_BODY_BYTES) {
+                      if (!aborted) {
+                        aborted = true;
+                        res.statusCode = 413;
+                        res.setHeader('Content-Type', 'application/json');
+                        res.end(JSON.stringify({ success: false, error: 'Request payload too large.' }));
+                      }
+                      return;
+                    }
+                    body += chunk;
+                  });
                   req.on('end', async () => {
+                    if (aborted) return;
                     (req as any).rawBody = body;
                     try {
                       (req as any).body = body ? JSON.parse(body) : {};
@@ -135,6 +148,8 @@ export default defineConfig(({ command }) => {
           manualChunks(id) {
             if (id.includes('node_modules')) {
               if (id.includes('@vis.gl/react-google-maps')) return 'google-maps-vendor';
+              if (id.includes('@supabase')) return 'supabase-vendor';
+              if (id.includes('jspdf')) return 'pdf-vendor';
               if (id.includes('motion') || id.includes('framer-motion')) return 'motion-vendor';
               if (id.includes('lucide-react')) return 'lucide-icons';
               if (

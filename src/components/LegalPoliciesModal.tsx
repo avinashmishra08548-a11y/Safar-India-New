@@ -15,7 +15,7 @@ import {
   MessageSquare,
   ExternalLink
 } from 'lucide-react';
-import { SAFAR_CONTACT_INFO } from './AboutAndHelpViews';
+import { SAFAR_CONTACT_INFO } from '../constants/contactInfo';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from '../utils/whatsapp';
 import { CustomerUser } from '../types';
 

@@ -301,6 +301,16 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      const maxAttempts = Math.max(1, Number(legacyRow.max_attempts || 5));
+      const currentAttempts = Number(legacyRow.attempts || 0);
+      if (currentAttempts >= maxAttempts) {
+        return jsonResponse(
+          req,
+          { success: false, error: 'Too many incorrect OTP attempts. Please request a fresh OTP.' },
+          429
+        );
+      }
+
       const otpPepper = (
         Deno.env.get('OTP_SECRET') ||
         Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ||
@@ -311,6 +321,10 @@ Deno.serve(async (req: Request) => {
       );
 
       if (!timingSafeEqualStr(candidateHash, String(legacyRow.otp_hash || ''))) {
+        await supabase
+          .from('whatsapp_otps')
+          .update({ attempts: currentAttempts + 1 })
+          .eq('id', legacyRow.id);
         return jsonResponse(
           req,
           {

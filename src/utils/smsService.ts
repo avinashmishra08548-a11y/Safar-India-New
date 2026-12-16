@@ -469,14 +469,14 @@ export async function sendDualBookingNotifications(booking: {
       customerSms: {
         success: true,
         message: `Booking confirmation already dispatched for ${cleanBookingId}`,
-        endpointUsed: '/api/verify-payment',
+        endpointUsed: '/api/cashfree/verify-order',
         numbersSent: cleanCustomerPhone,
         statusCode: 200
       },
       adminSms: {
         success: true,
         message: `Admin alert already dispatched for ${cleanBookingId}`,
-        endpointUsed: '/api/verify-payment',
+        endpointUsed: '/api/cashfree/verify-order',
         numbersSent: adminPhone,
         statusCode: 200
       }

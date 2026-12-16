@@ -44,7 +44,6 @@ import {
   readPendingCashfreeCheckout,
   verifyCashfreeOrder
 } from './utils/cashfreeService';
-import { OFFICIAL_SAFAR_LOGO_DATA_URL } from './utils/officialSignatureData';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from './utils/whatsapp';
 import {
   fetchBookingsFromCloudDatabase,
@@ -1534,12 +1533,16 @@ export default function App() {
   const handleLogout = () => {
     setCurrentUser(null);
     setCustomerMobile('');
+    setAllBookings([]);
     setPendingCabSelection(null);
     setActiveVoucherBooking(null);
     setIsCustomerProfileOpen(false);
+    clearPendingCashfreeCheckout();
     try {
       localStorage.removeItem('safar_user');
       localStorage.removeItem('safar_active_session_v1');
+      localStorage.removeItem('safar_bookings');
+      localStorage.removeItem('safar_pending_fare_search_v1');
       sessionStorage.clear();
     } catch {}
     setAuthNotice('You have been logged out securely.');
@@ -1670,7 +1673,7 @@ export default function App() {
             </div>
             <div className="flex items-center gap-3">
               <img
-                src={OFFICIAL_SAFAR_LOGO_DATA_URL}
+                src="/assets/aistudio/logo-96.webp"
                 alt="SafarIndiaCabs Official Crest"
                 className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-contain bg-white p-1.5 shadow-md border-2 border-amber-400"
               />
