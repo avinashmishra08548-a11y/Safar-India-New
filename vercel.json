@@ -96,6 +96,10 @@
       "destination": "/api/payment-gateway?endpoint=cashfree-verify-order"
     },
     {
+      "source": "/api/cashfree/webhook",
+      "destination": "/api/payment-gateway?endpoint=cashfree-webhook"
+    },
+    {
       "source": "/api/create-order",
       "destination": "/api/payment-gateway?endpoint=create-order"
     },

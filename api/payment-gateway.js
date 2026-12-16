@@ -118,6 +118,115 @@ function resolveSafeCashfreeReturnUrl(req, requestedReturnUrl, isProduction) {
   return defaultProdReturn;
 }
 
+function resolveCashfreeNotifyUrl() {
+  const configured = cleanEnvVar(process.env.CASHFREE_WEBHOOK_URL || '');
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === 'https:') {
+        return configured;
+      }
+    } catch {
+      // Ignore malformed env URL
+    }
+  }
+  return 'https://safarindiacabs.com/api/cashfree/webhook';
+}
+
+function sanitizeCashfreeOrderTags(rawTags, cleanBookingId) {
+  const tags = {};
+  if (cleanBookingId) {
+    tags.booking_id = cleanBookingId.slice(0, 48);
+  }
+  if (rawTags && typeof rawTags === 'object') {
+    const allowedKeys = ['trip_type', 'route', 'vehicle', 'payment_mode'];
+    for (const key of allowedKeys) {
+      const val = String(rawTags[key] || '')
+        .replace(/[\u0000-\u001F\u007F<>]/g, ' ')
+        .trim()
+        .slice(0, 60);
+      if (val) {
+        tags[key] = val;
+      }
+    }
+  }
+  return Object.keys(tags).length > 0 ? tags : undefined;
+}
+
+function extractCashfreePaymentMethodDetail(payment) {
+  if (!payment || typeof payment !== 'object') {
+    return { group: 'UPI / QR', detail: 'UPI / QR' };
+  }
+  const rawGroup = String(payment.payment_group || '').toLowerCase();
+  const pm = payment.payment_method && typeof payment.payment_method === 'object'
+    ? payment.payment_method
+    : {};
+
+  if (rawGroup.includes('upi') || pm.upi) {
+    const upiId = String(pm.upi?.upi_id || '').trim();
+    const channel = String(pm.upi?.channel || '').trim().toLowerCase();
+    if (upiId) {
+      return { group: 'UPI / QR', detail: `UPI (${upiId})` };
+    }
+    if (channel === 'qrcode') {
+      return { group: 'UPI / QR', detail: 'UPI QR Scan' };
+    }
+    return { group: 'UPI / QR', detail: 'UPI Instant Pay' };
+  }
+
+  if (rawGroup.includes('card') || pm.card) {
+    const network = String(pm.card?.card_network || '').trim();
+    const last4 = String(pm.card?.card_number || '').replace(/\D/g, '').slice(-4);
+    const label = [network ? network.toUpperCase() : 'Card', last4 ? `•••• ${last4}` : '']
+      .filter(Boolean)
+      .join(' ');
+    return { group: 'Card', detail: label || 'Card' };
+  }
+
+  if (rawGroup.includes('net_banking') || pm.netbanking) {
+    const bankName = String(pm.netbanking?.netbanking_bank_name || '').trim();
+    return {
+      group: 'NetBanking',
+      detail: bankName ? `NetBanking (${bankName})` : 'NetBanking'
+    };
+  }
+
+  if (rawGroup.includes('wallet') || pm.app) {
+    const provider = String(pm.app?.provider || '').trim();
+    return {
+      group: 'Wallet',
+      detail: provider ? `Wallet (${provider})` : 'Wallet'
+    };
+  }
+
+  return { group: 'Online Payment', detail: 'Cashfree Verified Payment' };
+}
+
+function verifyCashfreeWebhookSignatureTimingSafe(
+  rawBodyString,
+  timestampHeader,
+  signatureHeader,
+  secretKey
+) {
+  if (!rawBodyString || !timestampHeader || !signatureHeader || !secretKey) {
+    return false;
+  }
+  const signedPayload = `${String(timestampHeader).trim()}${rawBodyString}`;
+  const expectedBase64 = crypto
+    .createHmac('sha256', secretKey)
+    .update(signedPayload)
+    .digest('base64');
+
+  const expectedBuf = Buffer.from(expectedBase64, 'utf8');
+  const receivedBuf = Buffer.from(String(signatureHeader).trim(), 'utf8');
+
+  if (expectedBuf.length !== receivedBuf.length) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(expectedBuf, receivedBuf);
+}
+
 function buildCashfreeHeaders(appId, secretKey) {
   return {
     'x-client-id': appId,
@@ -236,6 +345,8 @@ export async function handleCashfreeCreateOrder(req, res, body) {
     body.return_url || body.order_meta?.return_url,
     env === 'PRODUCTION'
   );
+  const safeNotifyUrl = resolveCashfreeNotifyUrl();
+  const safeOrderTags = sanitizeCashfreeOrderTags(body.order_tags, cleanBookingId);
 
   const payload = {
     order_id: orderId,
@@ -248,8 +359,10 @@ export async function handleCashfreeCreateOrder(req, res, body) {
       customer_email: customerEmail
     },
     order_meta: {
-      return_url: safeReturnUrl
+      return_url: safeReturnUrl,
+      notify_url: safeNotifyUrl
     },
+    ...(safeOrderTags ? { order_tags: safeOrderTags } : {}),
     order_note: orderNote
   };
 
@@ -381,6 +494,8 @@ export async function handleCashfreeVerifyOrder(req, res, body = {}) {
     let cfPaymentId = '';
     let bankReference = '';
     let paymentMethodGroup = 'UPI / QR';
+    let paymentMethodDetail = 'UPI / QR';
+    let paymentTime = '';
 
     if (isPaid) {
       try {
@@ -401,16 +516,10 @@ export async function handleCashfreeVerifyOrder(req, res, body = {}) {
           if (successfulPayment) {
             cfPaymentId = String(successfulPayment.cf_payment_id || '').trim();
             bankReference = String(successfulPayment.bank_reference || '').trim();
-            const rawGroup = String(successfulPayment.payment_group || '').toLowerCase();
-            if (rawGroup.includes('upi')) {
-              paymentMethodGroup = 'UPI / QR';
-            } else if (rawGroup.includes('card')) {
-              paymentMethodGroup = 'Card';
-            } else if (rawGroup.includes('net_banking')) {
-              paymentMethodGroup = 'NetBanking';
-            } else if (rawGroup.includes('wallet')) {
-              paymentMethodGroup = 'Wallet';
-            }
+            paymentTime = String(successfulPayment.payment_time || '').trim();
+            const extracted = extractCashfreePaymentMethodDetail(successfulPayment);
+            paymentMethodGroup = extracted.group;
+            paymentMethodDetail = extracted.detail;
           }
         }
       } catch {
@@ -418,7 +527,7 @@ export async function handleCashfreeVerifyOrder(req, res, body = {}) {
       }
 
       appendPaymentAuditLog({
-        bookingId: String(body?.booking_id || orderId),
+        bookingId: String(body?.booking_id || orderData?.order_tags?.booking_id || orderId),
         customerName: orderData?.customer_details?.customer_name || '',
         customerPhone: orderData?.customer_details?.customer_phone || '',
         payableAmount: Number(orderData?.order_amount || 0),
@@ -426,7 +535,7 @@ export async function handleCashfreeVerifyOrder(req, res, body = {}) {
         paymentId: cfPaymentId || orderId,
         paymentMethod: `cashfree_${paymentMethodGroup.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
         paymentStatus: 'verified_paid',
-        gatewayResponse: `Cashfree order ${orderId} verified PAID (${env})${cfPaymentId ? ` · cf_payment_id=${cfPaymentId}` : ''}`
+        gatewayResponse: `Cashfree order ${orderId} verified PAID (${env})${cfPaymentId ? ` · cf_payment_id=${cfPaymentId}` : ''}${bankReference ? ` · utr=${bankReference}` : ''}`
       });
 
       return res.status(200).json({
@@ -442,12 +551,14 @@ export async function handleCashfreeVerifyOrder(req, res, body = {}) {
         cf_payment_id: cfPaymentId || null,
         bank_reference: bankReference || null,
         payment_method: paymentMethodGroup,
+        payment_method_detail: paymentMethodDetail,
+        payment_time: paymentTime || new Date().toISOString(),
         environment: env
       });
     }
 
     appendPaymentAuditLog({
-      bookingId: String(body?.booking_id || orderId),
+      bookingId: String(body?.booking_id || orderData?.order_tags?.booking_id || orderId),
       payableAmount: Number(orderData?.order_amount || 0),
       razorpayOrderId: orderId,
       paymentMethod: 'cashfree_upi_qr',
@@ -475,6 +586,86 @@ export async function handleCashfreeVerifyOrder(req, res, body = {}) {
       err
     );
   }
+}
+
+export async function handleCashfreeWebhook(req, res, rawBodyString, body) {
+  const { secretKey, env } = resolveCashfreeConfig();
+  const webhookSecret = cleanEnvVar(process.env.CASHFREE_WEBHOOK_SECRET || '') || secretKey;
+
+  if (!webhookSecret) {
+    return res.status(503).json({
+      success: false,
+      error: 'Cashfree webhook verification key is not configured on the server.'
+    });
+  }
+
+  const signatureHeader =
+    req.headers?.['x-webhook-signature'] || req.headers?.['X-Webhook-Signature'] || '';
+  const timestampHeader =
+    req.headers?.['x-webhook-timestamp'] || req.headers?.['X-Webhook-Timestamp'] || '';
+
+  const isSignatureValid = verifyCashfreeWebhookSignatureTimingSafe(
+    rawBodyString,
+    timestampHeader,
+    signatureHeader,
+    webhookSecret
+  );
+
+  if (!isSignatureValid) {
+    appendPaymentAuditLog({
+      bookingId: String(body?.data?.order?.order_tags?.booking_id || body?.data?.order?.order_id || 'CF_WEBHOOK'),
+      razorpayOrderId: String(body?.data?.order?.order_id || ''),
+      paymentMethod: 'cashfree_webhook',
+      paymentStatus: 'webhook_rejected',
+      failureReason: 'Invalid Cashfree webhook signature (x-webhook-signature)',
+      gatewayResponse: `Rejected event: ${String(body?.type || 'unknown')}`,
+      webhookVerificationStatus: 'failed'
+    });
+    return res.status(401).json({
+      success: false,
+      error: 'Invalid Cashfree webhook signature.'
+    });
+  }
+
+  const eventType = String(body?.type || '').trim().toUpperCase();
+  const orderObj = body?.data?.order || {};
+  const paymentObj = body?.data?.payment || {};
+  const customerObj = body?.data?.customer_details || {};
+
+  const orderId = String(orderObj.order_id || '').trim();
+  const bookingId = String(orderObj.order_tags?.booking_id || orderId || 'CF_WEBHOOK').trim();
+  const cfPaymentId = String(paymentObj.cf_payment_id || '').trim();
+  const bankReference = String(paymentObj.bank_reference || '').trim();
+  const paymentAmount = Number(paymentObj.payment_amount ?? orderObj.order_amount ?? 0);
+  const extractedMethod = extractCashfreePaymentMethodDetail(paymentObj);
+
+  const isSuccess = eventType === 'PAYMENT_SUCCESS_WEBHOOK' || String(paymentObj.payment_status || '').toUpperCase() === 'SUCCESS';
+  const isFailed = eventType === 'PAYMENT_FAILED_WEBHOOK' || eventType === 'PAYMENT_USER_DROPPED_WEBHOOK';
+
+  appendPaymentAuditLog({
+    bookingId,
+    customerName: String(customerObj.customer_name || 'Traveler'),
+    customerPhone: sanitize10Digit(customerObj.customer_phone || ''),
+    customerEmail: String(customerObj.customer_email || ''),
+    payableAmount: paymentAmount,
+    advanceAmount: paymentAmount,
+    razorpayOrderId: orderId,
+    paymentId: cfPaymentId || orderId,
+    paymentMethod: `cashfree_${extractedMethod.group.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+    paymentStatus: isSuccess ? 'verified_paid_webhook' : isFailed ? 'failed_webhook' : eventType.toLowerCase() || 'webhook_received',
+    failureReason: isFailed ? String(paymentObj.payment_message || 'Payment not completed') : '',
+    gatewayResponse: `Cashfree Webhook ${eventType} (${env}) · order=${orderId}${cfPaymentId ? ` · payment=${cfPaymentId}` : ''}${bankReference ? ` · utr=${bankReference}` : ''}`,
+    webhookVerified: true,
+    webhookVerificationStatus: 'verified'
+  });
+
+  return res.status(200).json({
+    success: true,
+    received: true,
+    verified: true,
+    event: eventType || 'CASHFREE_WEBHOOK',
+    order_id: orderId || null
+  });
 }
 
 function verifyWebhookSignatureTimingSafe(rawBodyString, signatureHeader, webhookSecret) {
@@ -1756,19 +1947,35 @@ export default async function handler(req, res) {
       }
 
       const logs = getPaymentAuditLogs(query.bookingId || '');
+      const cfCfg = resolveCashfreeConfig();
+      const cfAppIdMasked = cfCfg.appId
+        ? `${cfCfg.appId.slice(0, 6)}***${cfCfg.appId.slice(-4)}`
+        : '';
 
       return res.status(200).json({
         success: true,
+        activeGateway: 'cashfree',
+        cashfree: {
+          configured: Boolean(cfCfg.appId && cfCfg.secretKey),
+          environment: cfCfg.env,
+          mode: cfCfg.mode,
+          appIdMasked: cfAppIdMasked,
+          webhookUrl: resolveCashfreeNotifyUrl()
+        },
         diagnostics: {
-          keyMaskedPreview: diagnostics.keyMaskedPreview,
-          keyMode: diagnostics.keyMode,
-          keySource: diagnostics.keySource,
-          hasKeyId: Boolean(keyId),
-          hasKeySecret: Boolean(keySecret),
-          hasWebhookSecret: Boolean(webhookSecret),
-          gatewayAuthStatus,
-          qrApiStatus,
-          gatewayStatusMessage
+          keyMaskedPreview: cfAppIdMasked || diagnostics.keyMaskedPreview,
+          keyMode: cfCfg.appId && cfCfg.secretKey ? cfCfg.env : diagnostics.keyMode,
+          keySource: cfCfg.appId && cfCfg.secretKey ? 'CASHFREE_ENV' : diagnostics.keySource,
+          hasKeyId: Boolean(cfCfg.appId || keyId),
+          hasKeySecret: Boolean(cfCfg.secretKey || keySecret),
+          hasWebhookSecret: Boolean(cfCfg.secretKey || webhookSecret),
+          gatewayAuthStatus:
+            cfCfg.appId && cfCfg.secretKey ? 'cashfree_active' : gatewayAuthStatus,
+          qrApiStatus: cfCfg.appId && cfCfg.secretKey ? 'cashfree_dynamic_qr' : qrApiStatus,
+          gatewayStatusMessage:
+            cfCfg.appId && cfCfg.secretKey
+              ? `Cashfree Payment Gateway (${cfCfg.env}) active and ready for instant UPI QR, Apps & Cards.`
+              : gatewayStatusMessage
         },
         count: logs.length,
         logs
@@ -1821,6 +2028,17 @@ export default async function handler(req, res) {
       body.action === 'cashfree_verify_order'
     ) {
       return await handleCashfreeVerifyOrder(req, res, body);
+    }
+
+    // =========================================================================
+    // ROUTE CF-C: /api/cashfree/webhook (Official Cashfree Signed Webhook)
+    // =========================================================================
+    if (
+      reqUrl.includes('/api/cashfree/webhook') ||
+      queryEndpoint === 'cashfree-webhook' ||
+      Boolean(req.headers?.['x-webhook-signature'] || req.headers?.['X-Webhook-Signature'])
+    ) {
+      return await handleCashfreeWebhook(req, res, rawBodyString, body);
     }
 
     // =========================================================================

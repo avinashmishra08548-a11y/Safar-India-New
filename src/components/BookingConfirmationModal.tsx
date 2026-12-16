@@ -2012,21 +2012,90 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
                 <div className="flex justify-between items-center bg-emerald-50 border border-emerald-200 text-emerald-950 px-3.5 py-2.5 rounded-xl">
                   <span className="font-extrabold flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Advance Paid:</span>
+                    <span>
+                      {effectiveBooking.paymentMode === 'full' || effectiveBooking.balanceDue <= 0
+                        ? 'Full Fare Paid (Verified):'
+                        : 'Advance Paid (Verified):'}
+                    </span>
                   </span>
                   <span className="font-mono font-black text-sm text-emerald-700 tabular-nums">
                     {formatINR(effectiveBooking.advancePaid)}
                   </span>
                 </div>
 
-                <div className="flex justify-between items-center bg-amber-50 border border-amber-200 text-slate-950 px-3.5 py-2.5 rounded-xl">
-                  <span className="font-extrabold text-slate-900">
-                    Remaining Balance (Pay at Drop):
-                  </span>
-                  <span className="font-mono font-black text-sm text-amber-900 tabular-nums">
-                    {formatINR(effectiveBooking.balanceDue)}
-                  </span>
-                </div>
+                {effectiveBooking.balanceDue > 0 ? (
+                  <div className="flex justify-between items-center bg-amber-50 border border-amber-200 text-slate-950 px-3.5 py-2.5 rounded-xl">
+                    <span className="font-extrabold text-slate-900">
+                      Remaining Balance (Pay at Drop):
+                    </span>
+                    <span className="font-mono font-black text-sm text-amber-900 tabular-nums">
+                      {formatINR(effectiveBooking.balanceDue)}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex justify-between items-center bg-emerald-50/60 border border-emerald-200/80 text-emerald-950 px-3.5 py-2 rounded-xl text-[11px]">
+                    <span className="font-bold">Balance Due at Drop:</span>
+                    <span className="font-mono font-black text-emerald-700 tabular-nums">
+                      ₹0 · Cashless Ride
+                    </span>
+                  </div>
+                )}
+
+                {/* Bank-Grade Cashfree Payment Receipt Metadata */}
+                {!isCancelled && (
+                  <div className="mt-2 pt-3 border-t border-slate-200/80 space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between text-slate-500">
+                      <span className="font-bold uppercase tracking-wider text-[10px]">
+                        Payment Receipt
+                      </span>
+                      <span className="font-extrabold text-emerald-700">
+                        PAID · Verified by Cashfree
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-slate-600">
+                      <div className="flex items-center justify-between sm:block">
+                        <span className="text-[10px] text-slate-400 font-semibold block">
+                          Payment Method
+                        </span>
+                        <span className="font-bold text-slate-800 truncate block">
+                          {effectiveBooking.paymentMethodDetail ||
+                            effectiveBooking.paymentMethod ||
+                            'Cashfree UPI / QR'}
+                        </span>
+                      </div>
+                      {effectiveBooking.transactionId && (
+                        <div className="flex items-center justify-between sm:block">
+                          <span className="text-[10px] text-slate-400 font-semibold block">
+                            Payment ID
+                          </span>
+                          <span className="font-mono font-bold text-slate-800 tabular-nums truncate block">
+                            {effectiveBooking.transactionId}
+                          </span>
+                        </div>
+                      )}
+                      {effectiveBooking.bankReference && (
+                        <div className="flex items-center justify-between sm:block">
+                          <span className="text-[10px] text-slate-400 font-semibold block">
+                            Bank UTR / Ref No.
+                          </span>
+                          <span className="font-mono font-bold text-slate-800 tabular-nums truncate block">
+                            {effectiveBooking.bankReference}
+                          </span>
+                        </div>
+                      )}
+                      {effectiveBooking.cashfreeOrderId && (
+                        <div className="flex items-center justify-between sm:block">
+                          <span className="text-[10px] text-slate-400 font-semibold block">
+                            Cashfree Order ID
+                          </span>
+                          <span className="font-mono font-bold text-slate-800 tabular-nums truncate block">
+                            {effectiveBooking.cashfreeOrderId}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 

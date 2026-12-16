@@ -83,8 +83,11 @@ export interface BookingRecord {
   balanceDue: number;
   paymentMode: 'advance_20' | 'full';
   paymentMethod: string;
+  paymentMethodDetail?: string;
   paymentStatus?: 'PAID' | 'PENDING' | 'FAILED' | string;
   cashfreeOrderId?: string;
+  bankReference?: string;
+  paymentVerifiedAt?: string;
   transactionId: string;
   customerName: string;
   customerPhone: string;

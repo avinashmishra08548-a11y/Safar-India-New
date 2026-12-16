@@ -539,8 +539,16 @@ export function normalizeFirestoreDocToBooking(
       rawData.paymentMethod ||
         rawData.payment_method ||
         existingLocal?.paymentMethod ||
-        'Razorpay Verified'
+        'Cashfree Verified'
     ),
+    paymentMethodDetail:
+      rawData.paymentMethodDetail || existingLocal?.paymentMethodDetail || undefined,
+    cashfreeOrderId:
+      rawData.cashfreeOrderId || rawData.cashfree_order_id || existingLocal?.cashfreeOrderId || undefined,
+    bankReference:
+      rawData.bankReference || rawData.bank_reference || existingLocal?.bankReference || undefined,
+    paymentVerifiedAt:
+      rawData.paymentVerifiedAt || existingLocal?.paymentVerifiedAt || undefined,
     transactionId: String(
       rawData.transactionId || rawData.transaction_id || existingLocal?.transactionId || ''
     ),

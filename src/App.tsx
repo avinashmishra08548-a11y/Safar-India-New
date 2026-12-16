@@ -969,14 +969,14 @@ export default function App() {
       advancePaid: 414,
       balanceDue: 1655,
       paymentMode: 'advance_20',
-      paymentMethod: 'upi_razorpay',
-      transactionId: 'pay_live_captured_2604',
+      paymentMethod: 'Cashfree UPI / QR (20% Advance)',
+      transactionId: 'cf_live_captured_2604',
       customerName: 'Ashish Dhawan',
       customerPhone: '8080401779',
       customerEmail: '',
       status: 'confirmed',
       createdAt: '2026-11-07T05:08:00.000Z',
-      notes: '20% advance Rs. 414 received via Razorpay. Balance Rs. 1,655 payable to driver during trip (Toll Extra as per actuals).'
+      notes: '20% advance Rs. 414 received via Cashfree UPI. Balance Rs. 1,655 payable to driver during trip (Toll Extra as per actuals).'
     },
     {
       id: 'SIC2603',
@@ -1003,14 +1003,14 @@ export default function App() {
       advancePaid: 363,
       balanceDue: 1454,
       paymentMode: 'advance_20',
-      paymentMethod: 'upi_razorpay',
-      transactionId: 'pay_live_captured_2603',
+      paymentMethod: 'Cashfree UPI / QR (20% Advance)',
+      transactionId: 'cf_live_captured_2603',
       customerName: 'Verified Passenger',
       customerPhone: '9570571516',
       customerEmail: 'passenger@safarindiacabs.in',
       status: 'confirmed',
       createdAt: '2026-10-17T08:30:00.000Z',
-      notes: '20% advance received via Razorpay. Balance Rs. 1,454 payable to driver at destination (Toll Extra as per actuals).'
+      notes: '20% advance received via Cashfree UPI. Balance Rs. 1,454 payable to driver at destination (Toll Extra as per actuals).'
     }
   ];
 
@@ -1374,12 +1374,16 @@ export default function App() {
 
           if (pendingRecord?.bookingDraft) {
             const draft = pendingRecord.bookingDraft;
-            const channel = verifyRes.payment_method || 'UPI / QR';
+            const channel =
+              verifyRes.payment_method_detail || verifyRes.payment_method || 'UPI / QR';
             const confirmedBooking: BookingRecord = {
               ...draft,
               status: 'confirmed',
               paymentStatus: 'PAID',
               cashfreeOrderId: returnedOrderId,
+              bankReference: verifyRes.bank_reference || undefined,
+              paymentMethodDetail: channel,
+              paymentVerifiedAt: verifyRes.payment_time || new Date().toISOString(),
               transactionId: verifyRes.cf_payment_id || returnedOrderId,
               paymentMethod:
                 draft.paymentMode === 'advance_20'

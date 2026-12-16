@@ -11,7 +11,10 @@ import {
   AlertCircle,
   Tag,
   RefreshCw,
-  Clock
+  Clock,
+  Lock,
+  Check,
+  ExternalLink
 } from 'lucide-react';
 import { CabVehicle, CustomerUser, TripType, BookingRecord } from '../types';
 import {
@@ -35,6 +38,7 @@ import {
   markBookingNotificationDispatched
 } from '../utils/smsService';
 import {
+  CashfreeCheckoutStep,
   launchCashfreeModalCheckout,
   loadCashfreeSdk,
   verifyCashfreeOrder
@@ -201,7 +205,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   // Payment choice: 20% advance or 100% full via Cashfree v3 Checkout
   const [paymentMode, setPaymentMode] = useState<'advance_20' | 'full'>('advance_20');
   const [isProcessing, setIsProcessing] = useState(false);
-  const [processingStatus, setProcessingStatus] = useState('Initializing secure Cashfree payment...');
+  const [checkoutStep, setCheckoutStep] = useState<CashfreeCheckoutStep | null>(null);
+  const [processingStatus, setProcessingStatus] = useState('Creating encrypted Cashfree payment order...');
   const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
   const [lastCashfreeOrderId, setLastCashfreeOrderId] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -221,6 +226,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       setReturnTimeState(returnTime || '06:00 PM');
       setErrorMessage('');
       setIsProcessing(false);
+      setCheckoutStep(null);
       setIsCheckingStatus(false);
       setLastCashfreeOrderId('');
       hasReservedSessionIdRef.current = false;
@@ -499,13 +505,24 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       paymentId: string,
       bookingDraft: BookingRecord,
       cashfreeOrderId?: string,
-      serverNotificationsDispatched?: boolean
+      serverNotificationsDispatched?: boolean,
+      paymentMeta?: {
+        bankReference?: string;
+        paymentMethodDetail?: string;
+        paymentVerifiedAt?: string;
+      }
     ) => {
+      setCheckoutStep('confirming');
       const finalConfirmedBooking: BookingRecord = {
         ...bookingDraft,
         status: 'confirmed',
         paymentStatus: 'PAID',
         cashfreeOrderId: cashfreeOrderId || bookingDraft.cashfreeOrderId,
+        bankReference: paymentMeta?.bankReference || bookingDraft.bankReference,
+        paymentMethodDetail:
+          paymentMeta?.paymentMethodDetail || bookingDraft.paymentMethodDetail,
+        paymentVerifiedAt:
+          paymentMeta?.paymentVerifiedAt || new Date().toISOString(),
         transactionId: paymentId
       };
 
@@ -554,6 +571,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       }
 
       setIsProcessing(false);
+      setCheckoutStep(null);
       setIsCheckingStatus(false);
       setLastCashfreeOrderId('');
       onBookingSuccess(finalConfirmedBooking);
@@ -603,6 +621,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const handleReverifyLastCashfreeOrder = async () => {
     if (isCheckingStatus || isProcessing || !lastCashfreeOrderId) return;
     setIsCheckingStatus(true);
+    setCheckoutStep('verifying');
+    setProcessingStatus('Re-verifying payment directly with Cashfree...');
     setErrorMessage('');
     try {
       const verifyRes = await verifyCashfreeOrder(lastCashfreeOrderId);
@@ -610,18 +630,26 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         const bookingId = await getOrReserveSessionBookingId();
         const draft = buildCurrentBookingDraft(
           bookingId,
-          verifyRes.payment_method || 'UPI / QR'
+          verifyRes.payment_method_detail || verifyRes.payment_method || 'UPI / QR'
         );
         await finalizeVerifiedBookingSuccess(
           verifyRes.cf_payment_id || verifyRes.order_id || lastCashfreeOrderId,
           draft,
           verifyRes.order_id || lastCashfreeOrderId,
-          false
+          false,
+          {
+            bankReference: verifyRes.bank_reference || undefined,
+            paymentMethodDetail:
+              verifyRes.payment_method_detail || verifyRes.payment_method || 'UPI / QR',
+            paymentVerifiedAt: verifyRes.payment_time || new Date().toISOString()
+          }
         );
         return;
       }
+      setCheckoutStep(null);
       setErrorMessage('Payment incomplete, please try again.');
     } catch {
+      setCheckoutStep(null);
       setErrorMessage('Payment incomplete, please try again.');
     } finally {
       setIsCheckingStatus(false);
@@ -636,7 +664,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
     setErrorMessage('');
     setIsProcessing(true);
-    setProcessingStatus('Initializing secure Cashfree payment session...');
+    setCheckoutStep('creating_order');
+    setProcessingStatus('Creating encrypted Cashfree payment order...');
 
     try {
       const bookingId = await getOrReserveSessionBookingId();
@@ -661,24 +690,33 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
       // Prevent duplicate payment if customer already paid on the previous Cashfree order in this session
       if (lastCashfreeOrderId) {
-        setProcessingStatus('Checking previous payment status...');
+        setCheckoutStep('verifying');
+        setProcessingStatus('Checking previous Cashfree order status...');
         const existingCheck = await verifyCashfreeOrder(lastCashfreeOrderId);
         if (existingCheck.paid && existingCheck.order_status === 'PAID') {
           const confirmedDraft = buildCurrentBookingDraft(
             bookingId,
-            existingCheck.payment_method || 'UPI / QR'
+            existingCheck.payment_method_detail || existingCheck.payment_method || 'UPI / QR'
           );
           await finalizeVerifiedBookingSuccess(
             existingCheck.cf_payment_id || existingCheck.order_id || lastCashfreeOrderId,
             confirmedDraft,
             existingCheck.order_id || lastCashfreeOrderId,
-            false
+            false,
+            {
+              bankReference: existingCheck.bank_reference || undefined,
+              paymentMethodDetail:
+                existingCheck.payment_method_detail || existingCheck.payment_method || 'UPI / QR',
+              paymentVerifiedAt: existingCheck.payment_time || new Date().toISOString()
+            }
           );
           return;
         }
       }
 
       const preCheckoutDraft = buildCurrentBookingDraft(bookingId, 'UPI / QR');
+      const routeLabel =
+        tripType === 'local' ? `${pickupCity} Local` : `${pickupCity} to ${dropCity}`;
 
       const checkoutOutcome = await launchCashfreeModalCheckout({
         bookingId,
@@ -686,40 +724,57 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         customerName: customerName.trim(),
         customerPhone: cleanPhone,
         customerEmail: customerEmail.trim() || undefined,
-        orderNote: `SafarIndiaCabs ${bookingId} (${pickupCity} to ${dropCity})`,
+        orderNote: `SafarIndiaCabs ${bookingId} (${routeLabel})`,
+        orderTags: {
+          trip_type: tripType,
+          route: routeLabel.slice(0, 58),
+          vehicle: cab.name.slice(0, 58),
+          payment_mode: paymentMode
+        },
         bookingDraft: preCheckoutDraft,
         redirectTarget,
+        onStepChange: (step) => setCheckoutStep(step),
         onStatusChange: (statusText) => setProcessingStatus(statusText),
         onOrderCreated: (createdOrderId) => setLastCashfreeOrderId(createdOrderId)
       });
 
       // Full-page redirect initiated — keep spinner visible until navigation completes
       if (checkoutOutcome.redirecting) {
+        setCheckoutStep('awaiting_payment');
         setProcessingStatus('Redirecting to Cashfree secure payment page...');
         return;
       }
 
       if (checkoutOutcome.paid && checkoutOutcome.orderStatus === 'PAID') {
-        setProcessingStatus('Payment verified! Confirming your cab & sending WhatsApp receipt...');
+        setCheckoutStep('confirming');
+        setProcessingStatus('Payment verified! Locking your cab & sending WhatsApp receipt...');
         const confirmedDraft = buildCurrentBookingDraft(
           bookingId,
-          checkoutOutcome.paymentMethod || 'UPI / QR'
+          checkoutOutcome.paymentMethodDetail || checkoutOutcome.paymentMethod || 'UPI / QR'
         );
         await finalizeVerifiedBookingSuccess(
           checkoutOutcome.cfPaymentId || checkoutOutcome.orderId || `CF_${Date.now()}`,
           confirmedDraft,
           checkoutOutcome.orderId,
-          false
+          false,
+          {
+            bankReference: checkoutOutcome.bankReference,
+            paymentMethodDetail:
+              checkoutOutcome.paymentMethodDetail || checkoutOutcome.paymentMethod || 'UPI / QR',
+            paymentVerifiedAt: checkoutOutcome.paymentTime || new Date().toISOString()
+          }
         );
         return;
       }
 
       setIsProcessing(false);
+      setCheckoutStep(null);
       setErrorMessage(
         checkoutOutcome.errorMessage || 'Payment incomplete, please try again.'
       );
     } catch (err: any) {
       setIsProcessing(false);
+      setCheckoutStep(null);
       setErrorMessage(err?.message || 'Payment incomplete, please try again.');
     }
   };
@@ -1374,166 +1429,280 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           </div>
         </div>
 
-        {/* Payment Options: 20% Advance or 100% Full Fare via Cashfree v3 Checkout */}
-        <div className="space-y-3.5 border-t border-slate-100 pt-4">
-          <div className="flex items-center justify-between gap-2">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-              3. Pay via Cashfree (Instant UPI QR, Apps &amp; Cards)
-            </h4>
-            <span className="text-[11px] text-emerald-800 font-bold bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full flex items-center gap-1 shrink-0">
-              <QrCode className="w-3 h-3 text-emerald-600" />
-              <span>Auto-Verified QR</span>
-            </span>
+        {/* Section 3: Enterprise Cashfree Payment & Instant Verification Flow */}
+        <div className="space-y-4 border-t border-slate-200 pt-5">
+          {/* Clean 3-Step Checkout Progress Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+                3. Instant Online Payment
+              </h4>
+              <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                Step 1 Details · <span className="text-slate-900 font-bold">Step 2 Payment</span> · Step 3 Instant Ticket
+              </p>
+            </div>
+            <div className="text-[11px] font-bold text-emerald-700 flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>Cashfree Verified Gateway</span>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {/* 20% Advance */}
-            <div
-              onClick={() => !isProcessing && setPaymentMode('advance_20')}
-              className={`p-3.5 rounded-2xl border cursor-pointer transition ${
+          {/* Payment Plan Selector: 20% Advance vs 100% Full Fare */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="radiogroup" aria-label="Select payment plan">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={paymentMode === 'advance_20'}
+              disabled={isProcessing || isCheckingStatus}
+              onClick={() => setPaymentMode('advance_20')}
+              className={`text-left p-4 rounded-2xl border transition cursor-pointer disabled:opacity-60 ${
                 paymentMode === 'advance_20'
-                  ? 'border-amber-400 bg-amber-50/70 shadow-xs ring-2 ring-amber-400/40'
-                  : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                  ? 'border-slate-900 bg-amber-50/70 ring-1 ring-slate-900'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-bold text-slate-900">Pay 20% Advance Now</span>
-                <span className="text-sm font-black text-amber-700">{formatINR(activeFare.advanceFare)}</span>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                      paymentMode === 'advance_20'
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-300 bg-white'
+                    }`}
+                  >
+                    {paymentMode === 'advance_20' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                  </span>
+                  <span className="text-xs font-extrabold text-slate-950">Pay 20% Advance</span>
+                </div>
+                <span className="text-base font-black text-slate-950 font-mono tabular-nums">
+                  {formatINR(activeFare.advanceFare)}
+                </span>
               </div>
-              <p className="text-[11px] text-slate-500">
-                Balance {formatINR(activeFare.balanceDue)} payable to chauffeur at trip completion.
-              </p>
-            </div>
+              <div className="mt-2 pl-6 flex items-center justify-between text-[11px] text-slate-600">
+                <span>Most popular · Locks cab now</span>
+                <span className="font-mono font-bold text-slate-800 tabular-nums">
+                  Due: {formatINR(activeFare.balanceDue)}
+                </span>
+              </div>
+            </button>
 
-            {/* 100% Full Payment */}
-            <div
-              onClick={() => !isProcessing && setPaymentMode('full')}
-              className={`p-3.5 rounded-2xl border cursor-pointer transition ${
+            <button
+              type="button"
+              role="radio"
+              aria-checked={paymentMode === 'full'}
+              disabled={isProcessing || isCheckingStatus}
+              onClick={() => setPaymentMode('full')}
+              className={`text-left p-4 rounded-2xl border transition cursor-pointer disabled:opacity-60 ${
                 paymentMode === 'full'
-                  ? 'border-amber-400 bg-amber-50/70 shadow-xs ring-2 ring-amber-400/40'
-                  : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                  ? 'border-slate-900 bg-amber-50/70 ring-1 ring-slate-900'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-bold text-slate-900">Pay 100% Full Fare</span>
-                <span className="text-sm font-black text-slate-950">{formatINR(activeFare.totalFare)}</span>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                      paymentMode === 'full'
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-300 bg-white'
+                    }`}
+                  >
+                    {paymentMode === 'full' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                  </span>
+                  <span className="text-xs font-extrabold text-slate-950">Pay 100% Full Fare</span>
+                </div>
+                <span className="text-base font-black text-slate-950 font-mono tabular-nums">
+                  {formatINR(activeFare.totalFare)}
+                </span>
               </div>
-              <p className="text-[11px] text-slate-500">
-                Completely cashless journey. Zero balance payable at drop.
-              </p>
+              <div className="mt-2 pl-6 flex items-center justify-between text-[11px] text-slate-600">
+                <span>100% cashless journey</span>
+                <span className="font-mono font-bold text-emerald-700 tabular-nums">Due: ₹0</span>
+              </div>
+            </button>
+          </div>
+
+          {/* Clean Single-Elevation Cashfree Payment Summary Panel */}
+          <div className="bg-slate-50/90 rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
+              <div className="space-y-0.5">
+                <div className="text-xs font-extrabold text-slate-950">
+                  Payable Now ({paymentMode === 'advance_20' ? '20% Booking Advance' : '100% Full Trip Fare'})
+                </div>
+                <div className="text-[11px] text-slate-500 font-medium">
+                  {paymentMode === 'advance_20'
+                    ? `Remaining ${formatINR(balanceDueAmount)} payable directly to chauffeur after trip`
+                    : 'Zero balance payable to chauffeur · All-inclusive advance receipt'}
+                </div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="text-lg sm:text-xl font-black text-slate-950 font-mono tabular-nums leading-none">
+                  {formatINR(payableNowAmount)}
+                </div>
+                <div className="text-[10px] font-bold text-emerald-700 mt-1">
+                  Zero Convenience Fee
+                </div>
+              </div>
+            </div>
+
+            {/* Supported Payment Rails (Clean Hairline Grid, Zero Pill Clutter) */}
+            <div className="grid grid-cols-3 gap-2 text-[11px]">
+              <div className="flex items-center gap-2 text-slate-700">
+                <QrCode className="w-4 h-4 text-slate-900 shrink-0" />
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900 leading-tight truncate">UPI QR</div>
+                  <div className="text-[10px] text-slate-500 truncate">Scan &amp; pay live</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 text-slate-700">
+                <Smartphone className="w-4 h-4 text-emerald-700 shrink-0" />
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900 leading-tight truncate">UPI Apps</div>
+                  <div className="text-[10px] text-slate-500 truncate">GPay · PhonePe · Paytm</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 text-slate-700">
+                <CreditCard className="w-4 h-4 text-sky-700 shrink-0" />
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900 leading-tight truncate">Cards &amp; Bank</div>
+                  <div className="text-[10px] text-slate-500 truncate">Visa · RuPay · NetBank</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-slate-600 font-medium">
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Auto-verified in 2 seconds</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Instant WhatsApp &amp; SMS ticket</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Free cancel up to 6 hrs before pickup</span>
+              </span>
             </div>
           </div>
 
-          {/* Cashfree Native Checkout Summary Card */}
-          <div className="bg-slate-50 p-3.5 sm:p-4 rounded-2xl border border-slate-200 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-slate-800 flex items-center gap-1.5">
-                <Smartphone className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>Cashfree Official Checkout Popup</span>
-              </span>
-              <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full flex items-center gap-1">
-                <CheckCircle className="w-3 h-3 text-emerald-600" />
-                <span>Instant Confirmation · No UTR Needed</span>
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
-              <div className="bg-white rounded-xl border border-slate-200/90 px-3 py-2 flex items-center gap-2">
-                <QrCode className="w-4 h-4 text-amber-600 shrink-0" />
-                <div>
-                  <div className="font-extrabold text-slate-900 leading-tight">Dynamic UPI QR</div>
-                  <div className="text-[10px] text-slate-500">5-min timer · Instant scan</div>
-                </div>
-              </div>
-              <div className="bg-white rounded-xl border border-slate-200/90 px-3 py-2 flex items-center gap-2">
-                <Smartphone className="w-4 h-4 text-emerald-600 shrink-0" />
-                <div>
-                  <div className="font-extrabold text-slate-900 leading-tight">All UPI Apps</div>
-                  <div className="text-[10px] text-slate-500">GPay · PhonePe · Paytm</div>
-                </div>
-              </div>
-              <div className="bg-white rounded-xl border border-slate-200/90 px-3 py-2 flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-slate-700 shrink-0" />
-                <div>
-                  <div className="font-extrabold text-slate-900 leading-tight">Cards &amp; Banking</div>
-                  <div className="text-[10px] text-slate-500">Visa · RuPay · NetBanking</div>
-                </div>
-              </div>
-            </div>
-
-            {/* Compact Payable Summary Strip */}
-            <div className="flex items-center justify-between bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/90 text-xs">
-              <div className="text-slate-600 font-medium">
-                Payable Now ({paymentMode === 'advance_20' ? '20% Advance' : '100% Full Fare'}):
-              </div>
-              <div className="font-black text-slate-950 text-sm font-mono tabular-nums">
-                {formatINR(payableNowAmount)}
-              </div>
-            </div>
-          </div>
-
-          {/* Visible Status / Error Alert Directly Above the Pay Button */}
+          {/* Live 4-Step Payment Progress Tracker OR Calm Incomplete Payment Recovery */}
           <div ref={bottomAlertRef} className="space-y-2.5">
-            {isProcessing && (
-              <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-2xl text-slate-900 text-xs flex items-center justify-between gap-2.5 font-bold shadow-2xs">
-                <div className="flex items-center gap-2.5">
-                  <Loader2 className="w-4 h-4 animate-spin text-amber-600 shrink-0" />
-                  <span>{processingStatus}</span>
+            {(isProcessing || isCheckingStatus) && (
+              <div className="p-4 bg-slate-900 text-white rounded-2xl space-y-3 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Loader2 className="w-4 h-4 animate-spin text-amber-400 shrink-0" />
+                    <span className="text-xs font-bold truncate">{processingStatus}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsProcessing(false);
+                      setIsCheckingStatus(false);
+                      setCheckoutStep(null);
+                      setErrorMessage('Payment cancelled before completion. No booking was confirmed.');
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 text-[11px] font-bold transition shrink-0 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsProcessing(false);
-                    setErrorMessage('Payment incomplete, please try again.');
-                  }}
-                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-300 text-[11px] font-extrabold transition shrink-0 cursor-pointer"
-                >
-                  Cancel
-                </button>
+
+                {/* 4-Step Live Verification Stepper */}
+                <div className="grid grid-cols-4 gap-1.5 pt-1">
+                  {(
+                    [
+                      { key: 'creating_order', label: '1. Order' },
+                      { key: 'awaiting_payment', label: '2. Pay' },
+                      { key: 'verifying', label: '3. Verify' },
+                      { key: 'confirming', label: '4. Ticket' }
+                    ] as const
+                  ).map((item, idx) => {
+                    const orderList: CashfreeCheckoutStep[] = [
+                      'creating_order',
+                      'awaiting_payment',
+                      'verifying',
+                      'confirming'
+                    ];
+                    const activeIdx = checkoutStep ? orderList.indexOf(checkoutStep) : 0;
+                    const isDone = idx < activeIdx;
+                    const isCurrent = idx === activeIdx;
+                    return (
+                      <div key={item.key} className="space-y-1">
+                        <div
+                          className={`h-1.5 rounded-full transition-all ${
+                            isDone
+                              ? 'bg-emerald-400'
+                              : isCurrent
+                              ? 'bg-amber-400'
+                              : 'bg-slate-700'
+                          }`}
+                        />
+                        <div
+                          className={`text-[10px] font-bold truncate ${
+                            isDone
+                              ? 'text-emerald-300'
+                              : isCurrent
+                              ? 'text-amber-300'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {item.label}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {lastCashfreeOrderId && (
+                  <div className="text-[10px] text-slate-400 font-mono tabular-nums">
+                    Order Ref: {lastCashfreeOrderId}
+                  </div>
+                )}
               </div>
             )}
 
-            {!isProcessing && errorMessage && (
+            {!isProcessing && !isCheckingStatus && errorMessage && (
               <div
                 role="alert"
-                className="p-3.5 bg-rose-50 border-2 border-rose-300 rounded-2xl text-rose-900 text-xs space-y-2.5 font-bold shadow-xs"
+                className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-rose-950 text-xs space-y-3"
               >
                 <div className="flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                  <div className="space-y-0.5">
-                    <div className="font-extrabold text-rose-800">Payment Not Completed</div>
-                    <div className="leading-relaxed">{errorMessage}</div>
+                  <div className="space-y-1">
+                    <div className="font-extrabold text-rose-900">Payment Not Completed</div>
+                    <div className="text-rose-800 leading-relaxed font-medium">{errorMessage}</div>
+                    <div className="text-[11px] text-rose-700/90">
+                      No booking is charged if cancelled. If money was deducted by your bank, tap <strong>Already Paid? Re-verify</strong> below.
+                    </div>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <button
                     type="button"
                     onClick={() => handlePayAndConfirm('_modal')}
-                    className="px-3.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-extrabold text-[11px] transition flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
                   >
-                    <RefreshCw className="w-3 h-3" />
+                    <RefreshCw className="w-3.5 h-3.5" />
                     <span>Retry Payment ({formatINR(payableNowAmount)})</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handlePayAndConfirm('_self')}
-                    className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-[11px] transition flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
                   >
-                    <CreditCard className="w-3 h-3 text-amber-400" />
-                    <span>Open Cashfree Full Page</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-slate-700" />
+                    <span>Open Full Page</span>
                   </button>
                   {lastCashfreeOrderId && (
                     <button
                       type="button"
                       disabled={isCheckingStatus}
                       onClick={handleReverifyLastCashfreeOrder}
-                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-rose-300 font-bold text-[11px] transition flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
                     >
-                      {isCheckingStatus ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      ) : (
-                        <Clock className="w-3 h-3 text-emerald-600" />
-                      )}
+                      <Clock className="w-3.5 h-3.5" />
                       <span>Already Paid? Re-verify</span>
                     </button>
                   )}
@@ -1542,50 +1711,44 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             )}
           </div>
 
-          {/* Primary Action Button: Pay & Confirm Booking via Cashfree v3 Modal */}
-          <div className="pt-1 space-y-2">
+          {/* Primary Action CTA: Thumb-Friendly 52px Pay & Confirm Button */}
+          <div className="pt-1 space-y-2.5">
             <button
               type="button"
               disabled={isProcessing || isCheckingStatus}
               onClick={() => handlePayAndConfirm('_modal')}
-              className="w-full min-h-[52px] py-4 px-6 rounded-2xl bg-amber-400 hover:bg-amber-500 disabled:opacity-60 text-slate-950 font-black text-sm sm:text-base transition shadow-md hover:shadow-lg flex items-center justify-center gap-2 active:scale-98 cursor-pointer"
+              className="w-full min-h-[54px] py-3.5 px-6 rounded-2xl bg-amber-400 hover:bg-amber-500 disabled:opacity-60 text-slate-950 font-black text-sm sm:text-base transition shadow-sm hover:shadow-md flex items-center justify-center gap-2.5 active:scale-[0.99] cursor-pointer"
             >
               {isProcessing || isCheckingStatus ? (
                 <>
-                  <Loader2 className="w-5 h-5 animate-spin text-slate-950" />
-                  <span>
-                    {isCheckingStatus
-                      ? 'Verifying payment status...'
-                      : processingStatus}
-                  </span>
+                  <Loader2 className="w-5 h-5 animate-spin text-slate-950 shrink-0" />
+                  <span className="truncate">{processingStatus}</span>
                 </>
               ) : (
                 <>
-                  <QrCode className="w-5 h-5 text-slate-950" />
-                  <span>Pay {formatINR(payableNowAmount)} &amp; Confirm Booking</span>
+                  <Lock className="w-4 h-4 text-slate-950 shrink-0" />
+                  <span className="tabular-nums">
+                    Pay {formatINR(payableNowAmount)} &amp; Confirm Booking
+                  </span>
                 </>
               )}
             </button>
 
-            <button
-              type="button"
-              disabled={isProcessing || isCheckingStatus}
-              onClick={() => handlePayAndConfirm('_self')}
-              className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200/80 disabled:opacity-50 text-slate-700 font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Smartphone className="w-3.5 h-3.5 text-slate-600" />
-              <span>Popup not opening? Pay on Cashfree Full Payment Page →</span>
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 pt-1">
-            <span className="flex items-center gap-1 font-medium">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span>100% Secure Cashfree UPI, QR &amp; Card Gateway</span>
-            </span>
-            <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-              Auto-Verified · Instant WhatsApp &amp; SMS
-            </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 px-1">
+              <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>256-bit SSL · PCI-DSS · Cashfree Payments</span>
+              </span>
+              <button
+                type="button"
+                disabled={isProcessing || isCheckingStatus}
+                onClick={() => handlePayAndConfirm('_self')}
+                className="font-bold text-sky-700 hover:text-sky-900 hover:underline disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <span>Open Cashfree Full Page</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
+            </div>
           </div>
 
         </div>

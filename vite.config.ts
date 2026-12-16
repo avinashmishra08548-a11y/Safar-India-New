@@ -62,6 +62,7 @@ export default defineConfig(({ command }) => {
                 } else if (
                   urlPath === '/api/cashfree/create-order' ||
                   urlPath === '/api/cashfree/verify-order' ||
+                  urlPath === '/api/cashfree/webhook' ||
                   urlPath === '/api/payment-gateway' ||
                   urlPath === '/api/create-order' ||
                   urlPath === '/api/verify-payment' ||
