@@ -1,1 +1,9 @@
-export { supabase, SUPABASE_URL, SUPABASE_ANON_KEY, default } from '../src/lib/supabase';
+export {
+  supabase,
+  SUPABASE_URL,
+  SUPABASE_ANON_KEY,
+  isSupabaseConfigured,
+  getSupabaseConfigError,
+  assertSupabaseConfigured,
+  default
+} from '../src/lib/supabase';

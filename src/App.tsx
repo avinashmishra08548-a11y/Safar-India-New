@@ -47,6 +47,7 @@ import {
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from './utils/whatsapp';
 import {
   fetchBookingsFromCloudDatabase,
+  markBookingPaidInSupabase,
   saveBookingToCloudDatabase,
   searchBookingInFirestore,
   subscribeToBookingsFromCloudDatabase
@@ -73,7 +74,6 @@ import {
 } from './components/MotionPrimitives';
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { NotFoundView } from './components/NotFoundView';
-import { getAdminAuthHeaders } from './utils/adminAuth';
 import {
   flushPendingFareSearchAfterLogin,
   markCustomerSearchBooked,
@@ -933,111 +933,10 @@ export default function App() {
     fare: FareCalculationResult;
   } | null>(null);
 
-  const normalizeSequentialBookingId = (rawId: string): string => {
-    const clean = String(rawId || '').trim();
-    if (clean === 'SIC-789940') return 'SIC2603';
-    if (/^SIC-89\d+$/i.test(clean)) return 'SIC2602';
-    if (/^SIC-74\d+$/i.test(clean)) return 'SIC2601';
-    return clean;
-  };
+  // Master Bookings State — strictly hydrated from Supabase `bookings` table (no localStorage or mock arrays)
+  const [allBookings, setAllBookings] = useState<BookingRecord[]>([]);
 
-  // Master Bookings Repository (stored securely for fleet management)
-  // Cloud Database + /api/bookings + localStorage stay in sync
-  const SEEDED_VERIFIED_BOOKINGS: BookingRecord[] = [
-    {
-      id: 'SIC2604',
-      tripType: 'oneway',
-      tripDays: 1,
-      pickupCity: 'Zirakpur, Punjab',
-      dropCity: 'Nagrota Bagwan, India',
-      pickupAddress: 'Zirakpur, Punjab',
-      dropAddress: 'Nagrota Bagwan, Himachal Pradesh, India',
-      pickupDate: '2026-11-07',
-      pickupTime: '03:30 PM',
-      cabId: 'sedan',
-      cabName: 'Comfort Sedan AC (Maruti Suzuki Dzire, Toyota Etios, Hyundai Aura)',
-      distanceKm: 235,
-      baseFare: 1550,
-      driverAllowance: 260,
-      tollsAndTaxes: 0,
-      highwayToll: 0,
-      statePermitTax: 0,
-      hillStationCharge: 160,
-      gstAmount: 99,
-      totalFare: 2069,
-      advancePaid: 414,
-      balanceDue: 1655,
-      paymentMode: 'advance_20',
-      paymentMethod: 'Cashfree UPI / QR (20% Advance)',
-      transactionId: 'cf_live_captured_2604',
-      customerName: 'Ashish Dhawan',
-      customerPhone: '8080401779',
-      customerEmail: '',
-      status: 'confirmed',
-      createdAt: '2026-11-07T05:08:00.000Z',
-      notes: '20% advance Rs. 414 received via Cashfree UPI. Balance Rs. 1,655 payable to driver during trip (Toll Extra as per actuals).'
-    },
-    {
-      id: 'SIC2603',
-      tripType: 'oneway',
-      tripDays: 1,
-      pickupCity: 'Delhi NCR',
-      dropCity: 'Agra',
-      pickupAddress: 'T3 IGI Airport, New Delhi',
-      dropAddress: 'Tajganj, Agra, Uttar Pradesh',
-      landmark: 'Taj View Point',
-      pickupDate: '2026-10-18',
-      pickupTime: '08:00 AM',
-      cabId: 'sedan',
-      cabName: 'Sedan AC (Maruti Dzire)',
-      distanceKm: 230,
-      baseFare: 1470,
-      driverAllowance: 260,
-      tollsAndTaxes: 0,
-      highwayToll: 0,
-      statePermitTax: 0,
-      hillStationCharge: 0,
-      gstAmount: 87,
-      totalFare: 1817,
-      advancePaid: 363,
-      balanceDue: 1454,
-      paymentMode: 'advance_20',
-      paymentMethod: 'Cashfree UPI / QR (20% Advance)',
-      transactionId: 'cf_live_captured_2603',
-      customerName: 'Verified Passenger',
-      customerPhone: '9570571516',
-      customerEmail: 'passenger@safarindiacabs.in',
-      status: 'confirmed',
-      createdAt: '2026-10-17T08:30:00.000Z',
-      notes: '20% advance received via Cashfree UPI. Balance Rs. 1,454 payable to driver at destination (Toll Extra as per actuals).'
-    }
-  ];
-
-  const [allBookings, setAllBookings] = useState<BookingRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem('safar_bookings');
-      if (saved) {
-        const parsed: BookingRecord[] = JSON.parse(saved);
-        const cleaned = parsed
-          .filter(b => b && !b.id.includes('DEMO') && !b.id.includes('TEST'))
-          .map(b => ({ ...b, id: normalizeSequentialBookingId(b.id) }));
-        const mapById = new Map<string, BookingRecord>();
-        for (const seed of SEEDED_VERIFIED_BOOKINGS) {
-          mapById.set(seed.id, seed);
-        }
-        for (const item of cleaned) {
-          const existing = mapById.get(item.id);
-          mapById.set(item.id, existing ? { ...existing, ...item } : item);
-        }
-        return Array.from(mapById.values());
-      }
-    } catch (e) {
-      console.warn('Error reading saved bookings', e);
-    }
-    return SEEDED_VERIFIED_BOOKINGS;
-  });
-
-  // Helper to merge local and backend bookings without losing new bookings, driver assignments, or Admin billing updates
+  // Helper to merge Supabase booking updates cleanly without duplicates
   const mergeBookingsList = (
     localList: BookingRecord[],
     remoteList: BookingRecord[]
@@ -1045,7 +944,7 @@ export default function App() {
     const mapById = new Map<string, BookingRecord>();
 
     const upsert = (item: BookingRecord) => {
-      if (!item || !item.id || item.id.includes('DEMO') || item.id.includes('TEST')) return;
+      if (!item || !item.id) return;
       const existing = mapById.get(item.id);
       if (!existing) {
         mapById.set(item.id, item);
@@ -1097,101 +996,31 @@ export default function App() {
     });
   };
 
-  const refreshAllBookings = async (force = false) => {
+  const refreshAllBookings = async (_force = false) => {
     try {
-      let currentLocal: BookingRecord[] = [];
-      try {
-        const saved = localStorage.getItem('safar_bookings');
-        if (saved) currentLocal = JSON.parse(saved);
-      } catch {}
-
-      const activePhone = currentUser?.phone ? sanitize10DigitPhone(currentUser.phone) : '';
-
-      const [cloudBookings, apiRes] = await Promise.all([
-        fetchBookingsFromCloudDatabase().catch(() => [] as BookingRecord[]),
-        fetch('/api/bookings', {
-          method: 'POST',
-          headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({
-            action: 'sync_client_bookings',
-            phone: activePhone || undefined,
-            bookings: currentLocal.length > 0 ? currentLocal : allBookings,
-            force
-          })
-        }).catch(() => null)
-      ]);
-
-      if (cloudBookings.length > 0) {
-        setAllBookings(prev => mergeBookingsList(prev, cloudBookings));
-      }
-
-      if (apiRes && apiRes.ok) {
-        const data = await apiRes.json().catch(() => null);
-        if (data && data.success && Array.isArray(data.bookings)) {
-          setAllBookings(prev => mergeBookingsList(prev, [...cloudBookings, ...data.bookings]));
-          return;
-        }
-      }
-
-      if (activePhone.length === 10) {
-        const fallbackUrl = `/api/bookings?phone=${encodeURIComponent(activePhone)}`;
-        const fallbackRes = await fetch(fallbackUrl, { headers: getAdminAuthHeaders() });
-        if (fallbackRes.ok) {
-          const data = await fallbackRes.json().catch(() => null);
-          if (data && data.success && Array.isArray(data.bookings)) {
-            setAllBookings(prev => mergeBookingsList(prev, [...cloudBookings, ...data.bookings]));
-          }
-        }
-      }
+      const cloudBookings = await fetchBookingsFromCloudDatabase();
+      setAllBookings(cloudBookings);
     } catch (e) {
-      console.info('Backend /api/bookings sync notice, using local cache:', e);
+      console.error('[Supabase bookings fetch error]', e);
     }
   };
 
-  // Real-time Firestore subscription + initial backfill so Admin Panel & Customer App stay synced live
+  // Real-time Supabase subscription so Customer App & Admin Panel stay synced live
   useEffect(() => {
     const timer = window.setTimeout(() => {
       refreshAllBookings(false);
-      // Ensure seeded and local bookings (including SIC2604) are persisted in Firestore
-      for (const b of SEEDED_VERIFIED_BOOKINGS) {
-        saveBookingToCloudDatabase(b).catch(() => {});
-      }
-      try {
-        const raw = localStorage.getItem('safar_bookings');
-        if (raw) {
-          const parsed: BookingRecord[] = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            parsed.slice(0, 15).forEach((b) => {
-              if (b && b.id && !b.id.includes('DEMO')) {
-                saveBookingToCloudDatabase(b).catch(() => {});
-              }
-            });
-          }
-        }
-      } catch {}
-    }, 200);
+    }, 150);
 
-    const unsubscribeFirestore = subscribeToBookingsFromCloudDatabase((liveCloudBookings) => {
-      if (liveCloudBookings.length > 0) {
-        setAllBookings((prev) => mergeBookingsList(prev, liveCloudBookings));
-      }
+    const unsubscribeSupabase = subscribeToBookingsFromCloudDatabase((liveCloudBookings) => {
+      setAllBookings(liveCloudBookings);
     });
 
     return () => {
       window.clearTimeout(timer);
-      unsubscribeFirestore();
+      unsubscribeSupabase();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Save master bookings to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem('safar_bookings', JSON.stringify(allBookings));
-    } catch (e) {
-      console.warn('Failed to save bookings to localStorage', e);
-    }
-  }, [allBookings]);
 
   // STRICT PRIVACY & OWNERSHIP FILTERING:
   // When a user is logged in, show ONLY bookings with their exact 10-digit mobile number.
@@ -1322,23 +1151,10 @@ export default function App() {
   } | null>(null);
 
   const handleBookingSuccess = (newBooking: BookingRecord) => {
-    setAllBookings(prev => {
-      const next = mergeBookingsList([newBooking, ...prev], [newBooking]);
-      try {
-        localStorage.setItem('safar_bookings', JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+    setAllBookings((prev) => mergeBookingsList([newBooking, ...prev], [newBooking]));
     setSelectedCabForCheckout(null);
     setActiveVoucherBooking(newBooking);
-    // Sync with cloud database & serverless backend
-    saveBookingToCloudDatabase(newBooking).catch(() => {});
     markCustomerSearchBooked(newBooking.customerPhone, newBooking.id).catch(() => {});
-    fetch('/api/bookings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ booking: newBooking })
-    }).catch(() => {});
   };
 
   // Automatic Cashfree return-URL verification (`/?cf_order_id=<order_id>`)
@@ -1364,12 +1180,30 @@ export default function App() {
 
     (async () => {
       try {
-        const verifyRes = await verifyCashfreeOrder(returnedOrderId);
+        const pendingRecord = readPendingCashfreeCheckout();
+        const pendingBookingId = pendingRecord?.bookingDraft?.id;
+        const verifyRes = await verifyCashfreeOrder(returnedOrderId, pendingBookingId);
         if (cancelled) return;
 
         if (verifyRes.paid && verifyRes.order_status === 'PAID') {
-          const pendingRecord = readPendingCashfreeCheckout();
           clearPendingCashfreeCheckout();
+
+          const resolvedBookingId =
+            pendingBookingId || verifyRes.booking_id || '';
+
+          if (!verifyRes.supabase_updated && resolvedBookingId) {
+            try {
+              await markBookingPaidInSupabase(resolvedBookingId);
+            } catch (dbErr: any) {
+              if (!cancelled) {
+                setCashfreeReturnBanner({
+                  type: 'error',
+                  message: `Payment verified, but Supabase update failed: ${dbErr?.message || verifyRes.supabase_error || 'Unknown database error'}`
+                });
+              }
+              return;
+            }
+          }
 
           if (pendingRecord?.bookingDraft) {
             const draft = pendingRecord.bookingDraft;
@@ -1378,6 +1212,7 @@ export default function App() {
             const confirmedBooking: BookingRecord = {
               ...draft,
               status: 'confirmed',
+              supabaseStatus: 'CONFIRMED',
               paymentStatus: 'PAID',
               cashfreeOrderId: returnedOrderId,
               bankReference: verifyRes.bank_reference || undefined,
@@ -1415,18 +1250,19 @@ export default function App() {
           }
 
           setCashfreeReturnBanner(null);
+          refreshAllBookings(true);
           return;
         }
 
         setCashfreeReturnBanner({
           type: 'error',
-          message: 'Payment incomplete, please try again.'
+          message: verifyRes.error || 'Payment incomplete, please try again.'
         });
-      } catch {
+      } catch (err: any) {
         if (!cancelled) {
           setCashfreeReturnBanner({
             type: 'error',
-            message: 'Payment incomplete, please try again.'
+            message: err?.message || 'Payment incomplete, please try again.'
           });
         }
       }
@@ -1472,7 +1308,7 @@ export default function App() {
     });
   };
 
-  // Sync logged-in customer's real bookings from Firebase Firestore by mobile number
+  // Sync logged-in customer's real bookings strictly from Supabase by mobile number
   const ensureCustomerPastRides = (user: CustomerUser) => {
     const cleanPhone = sanitize10DigitPhone(user.phone);
     if (!cleanPhone || cleanPhone.length !== 10) return;
@@ -1480,15 +1316,11 @@ export default function App() {
     searchBookingInFirestore(cleanPhone)
       .then((cloudMatches) => {
         if (!Array.isArray(cloudMatches) || cloudMatches.length === 0) return;
-        setAllBookings((prev) => {
-          const merged = mergeBookingsList(prev, cloudMatches);
-          try {
-            localStorage.setItem('safar_bookings', JSON.stringify(merged));
-          } catch {}
-          return merged;
-        });
+        setAllBookings((prev) => mergeBookingsList(prev, cloudMatches));
       })
-      .catch(() => {});
+      .catch((err) => {
+        console.error('[Supabase customer rides lookup error]', err);
+      });
   };
 
   useEffect(() => {
@@ -1541,7 +1373,6 @@ export default function App() {
     try {
       localStorage.removeItem('safar_user');
       localStorage.removeItem('safar_active_session_v1');
-      localStorage.removeItem('safar_bookings');
       localStorage.removeItem('safar_pending_fare_search_v1');
       sessionStorage.clear();
     } catch {}
@@ -1553,14 +1384,9 @@ export default function App() {
 
   const handleDeleteCustomerAccount = (phoneToDelete: string) => {
     const cleanTarget = sanitize10DigitPhone(phoneToDelete);
-    // Purge matching bookings from local device cache
-    setAllBookings((prev) => {
-      const remaining = prev.filter((b) => sanitize10DigitPhone(b.customerPhone) !== cleanTarget);
-      try {
-        localStorage.setItem('safar_bookings', JSON.stringify(remaining));
-      } catch {}
-      return remaining;
-    });
+    setAllBookings((prev) =>
+      prev.filter((b) => sanitize10DigitPhone(b.customerPhone) !== cleanTarget)
+    );
     // If currently logged-in user matches, log out and purge user session
     if (currentUser && sanitize10DigitPhone(currentUser.phone) === cleanTarget) {
       setCurrentUser(null);

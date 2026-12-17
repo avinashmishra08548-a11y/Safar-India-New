@@ -45,8 +45,9 @@ import {
 } from '../utils/cashfreeService';
 import {
   generateNextSequentialBookingId,
-  peekNextSequentialBookingId,
-  saveBookingToCloudDatabase
+  insertPendingBookingInSupabase,
+  markBookingPaidInSupabase,
+  peekNextSequentialBookingId
 } from '../lib/bookingDatabase';
 import {
   markCustomerSearchBooked,
@@ -201,6 +202,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   // Stable Booking ID per BookingModal session so retries NEVER create duplicate Booking IDs
   const [sessionBookingId, setSessionBookingId] = useState<string>(() => peekNextSequentialBookingId());
   const hasReservedSessionIdRef = useRef<boolean>(false);
+  const insertedBookingIdRef = useRef<string | null>(null);
 
   // Payment choice: 20% advance or 100% full via Cashfree v3 Checkout
   const [paymentMode, setPaymentMode] = useState<'advance_20' | 'full'>('advance_20');
@@ -230,6 +232,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       setIsCheckingStatus(false);
       setLastCashfreeOrderId('');
       hasReservedSessionIdRef.current = false;
+      insertedBookingIdRef.current = null;
       setSessionBookingId(peekNextSequentialBookingId());
     }
   }, [isOpen, currentUser, pickupCity, dropCity, tripType, externalIncludeTolls, fareDetails.highwayToll, returnDate, pickupDate, returnTime]);
@@ -510,12 +513,15 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         bankReference?: string;
         paymentMethodDetail?: string;
         paymentVerifiedAt?: string;
+        supabaseUpdated?: boolean;
+        supabaseError?: string | null;
       }
     ) => {
       setCheckoutStep('confirming');
       const finalConfirmedBooking: BookingRecord = {
         ...bookingDraft,
         status: 'confirmed',
+        supabaseStatus: 'CONFIRMED',
         paymentStatus: 'PAID',
         cashfreeOrderId: cashfreeOrderId || bookingDraft.cashfreeOrderId,
         bankReference: paymentMeta?.bankReference || bookingDraft.bankReference,
@@ -526,10 +532,23 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         transactionId: paymentId
       };
 
-      try {
-        await saveBookingToCloudDatabase(finalConfirmedBooking);
-      } catch (dbErr) {
-        console.warn('Cloud booking database persistence notice:', dbErr);
+      // RULE 4: Ensure the exact booking row in Supabase has payment_status = 'PAID' and booking_status = 'CONFIRMED'
+      if (!paymentMeta?.supabaseUpdated) {
+        try {
+          await markBookingPaidInSupabase(finalConfirmedBooking.id);
+        } catch (dbErr: any) {
+          const exactDbError =
+            dbErr?.message ||
+            paymentMeta?.supabaseError ||
+            'Failed to update booking payment status in Supabase.';
+          setIsProcessing(false);
+          setCheckoutStep(null);
+          setIsCheckingStatus(false);
+          setErrorMessage(
+            `Payment verified (${paymentId}), but updating Supabase failed: ${exactDbError}`
+          );
+          return;
+        }
       }
 
       // Mark open ride_searches as BOOKED and invoke Supabase Edge Function `whatsapp-service` (BOOKING_CONFIRMED)
@@ -574,6 +593,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       setCheckoutStep(null);
       setIsCheckingStatus(false);
       setLastCashfreeOrderId('');
+      insertedBookingIdRef.current = null;
       onBookingSuccess(finalConfirmedBooking);
     },
     [onBookingSuccess]
@@ -625,9 +645,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     setProcessingStatus('Re-verifying payment directly with Cashfree...');
     setErrorMessage('');
     try {
-      const verifyRes = await verifyCashfreeOrder(lastCashfreeOrderId);
+      const bookingId = await getOrReserveSessionBookingId();
+      const verifyRes = await verifyCashfreeOrder(lastCashfreeOrderId, bookingId);
       if (verifyRes.paid && verifyRes.order_status === 'PAID') {
-        const bookingId = await getOrReserveSessionBookingId();
         const draft = buildCurrentBookingDraft(
           bookingId,
           verifyRes.payment_method_detail || verifyRes.payment_method || 'UPI / QR'
@@ -641,16 +661,18 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             bankReference: verifyRes.bank_reference || undefined,
             paymentMethodDetail:
               verifyRes.payment_method_detail || verifyRes.payment_method || 'UPI / QR',
-            paymentVerifiedAt: verifyRes.payment_time || new Date().toISOString()
+            paymentVerifiedAt: verifyRes.payment_time || new Date().toISOString(),
+            supabaseUpdated: Boolean(verifyRes.supabase_updated),
+            supabaseError: verifyRes.supabase_error || null
           }
         );
         return;
       }
       setCheckoutStep(null);
       setErrorMessage('Payment incomplete, please try again.');
-    } catch {
+    } catch (err: any) {
       setCheckoutStep(null);
-      setErrorMessage('Payment incomplete, please try again.');
+      setErrorMessage(err?.message || 'Payment incomplete, please try again.');
     } finally {
       setIsCheckingStatus(false);
     }
@@ -665,34 +687,29 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     setErrorMessage('');
     setIsProcessing(true);
     setCheckoutStep('creating_order');
-    setProcessingStatus('Creating encrypted Cashfree payment order...');
+    setProcessingStatus('Saving your booking to Supabase...');
 
     try {
       const bookingId = await getOrReserveSessionBookingId();
+      const preCheckoutDraft = buildCurrentBookingDraft(bookingId, 'UPI / QR');
 
-      // Save/update registered customer directory
-      try {
-        const raw = localStorage.getItem('safar_registered_customers');
-        const list: CustomerUser[] = raw ? JSON.parse(raw) : [];
-        if (!list.some((c) => c.phone === cleanPhone)) {
-          list.push({
-            id: `USR-${cleanPhone}`,
-            name: customerName.trim(),
-            phone: cleanPhone,
-            email: customerEmail.trim() || undefined,
-            gstNumber: needGst ? gstNumber.trim().toUpperCase() : undefined,
-            companyName: needGst ? gstCompanyName.trim() : undefined,
-            createdAt: new Date().toISOString()
-          });
-          localStorage.setItem('safar_registered_customers', JSON.stringify(list));
-        }
-      } catch {}
+      // RULE 1, 2, 3: Insert the booking directly into Supabase `bookings` table with
+      // exact columns and default PENDING statuses BEFORE launching Cashfree checkout.
+      // If Supabase INSERT fails, abort immediately and display the exact error message on screen.
+      if (insertedBookingIdRef.current !== bookingId) {
+        await insertPendingBookingInSupabase({
+          ...preCheckoutDraft,
+          paymentStatus: 'PENDING',
+          supabaseStatus: 'PENDING'
+        });
+        insertedBookingIdRef.current = bookingId;
+      }
 
       // Prevent duplicate payment if customer already paid on the previous Cashfree order in this session
       if (lastCashfreeOrderId) {
         setCheckoutStep('verifying');
         setProcessingStatus('Checking previous Cashfree order status...');
-        const existingCheck = await verifyCashfreeOrder(lastCashfreeOrderId);
+        const existingCheck = await verifyCashfreeOrder(lastCashfreeOrderId, bookingId);
         if (existingCheck.paid && existingCheck.order_status === 'PAID') {
           const confirmedDraft = buildCurrentBookingDraft(
             bookingId,
@@ -707,14 +724,16 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               bankReference: existingCheck.bank_reference || undefined,
               paymentMethodDetail:
                 existingCheck.payment_method_detail || existingCheck.payment_method || 'UPI / QR',
-              paymentVerifiedAt: existingCheck.payment_time || new Date().toISOString()
+              paymentVerifiedAt: existingCheck.payment_time || new Date().toISOString(),
+              supabaseUpdated: Boolean(existingCheck.supabase_updated),
+              supabaseError: existingCheck.supabase_error || null
             }
           );
           return;
         }
       }
 
-      const preCheckoutDraft = buildCurrentBookingDraft(bookingId, 'UPI / QR');
+      setProcessingStatus('Creating encrypted Cashfree payment order...');
       const routeLabel =
         tripType === 'local' ? `${pickupCity} Local` : `${pickupCity} to ${dropCity}`;
 
@@ -747,7 +766,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
       if (checkoutOutcome.paid && checkoutOutcome.orderStatus === 'PAID') {
         setCheckoutStep('confirming');
-        setProcessingStatus('Payment verified! Locking your cab & sending WhatsApp receipt...');
+        setProcessingStatus('Payment verified! Confirming booking in Supabase & sending receipt...');
         const confirmedDraft = buildCurrentBookingDraft(
           bookingId,
           checkoutOutcome.paymentMethodDetail || checkoutOutcome.paymentMethod || 'UPI / QR'
@@ -761,7 +780,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             bankReference: checkoutOutcome.bankReference,
             paymentMethodDetail:
               checkoutOutcome.paymentMethodDetail || checkoutOutcome.paymentMethod || 'UPI / QR',
-            paymentVerifiedAt: checkoutOutcome.paymentTime || new Date().toISOString()
+            paymentVerifiedAt: checkoutOutcome.paymentTime || new Date().toISOString(),
+            supabaseUpdated: checkoutOutcome.supabaseUpdated,
+            supabaseError: checkoutOutcome.supabaseError
           }
         );
         return;
@@ -775,7 +796,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     } catch (err: any) {
       setIsProcessing(false);
       setCheckoutStep(null);
-      setErrorMessage(err?.message || 'Payment incomplete, please try again.');
+      setErrorMessage(err?.message || 'Unable to submit booking. Please try again.');
     }
   };
 

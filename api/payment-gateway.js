@@ -67,6 +67,152 @@ function resolveCashfreeConfig() {
   };
 }
 
+function resolveSupabaseServerConfig() {
+  const url = cleanEnvVar(
+    process.env.SUPABASE_URL ||
+      process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      process.env.VITE_SUPABASE_URL ||
+      ''
+  ).replace(/\/+$/, '');
+  const serviceKey = cleanEnvVar(process.env.SUPABASE_SERVICE_ROLE_KEY || '');
+  const anonKey = cleanEnvVar(
+    process.env.SUPABASE_ANON_KEY ||
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      ''
+  );
+  const apiKey = serviceKey || anonKey;
+  return {
+    url,
+    apiKey,
+    keyType: serviceKey ? 'service_role' : anonKey ? 'anon' : 'none'
+  };
+}
+
+function extractBookingIdFromOrder(explicitBookingId, orderTags, pendingOrder, orderId) {
+  const direct = String(
+    explicitBookingId || orderTags?.booking_id || pendingOrder?.bookingId || ''
+  )
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+  if (direct) return direct;
+
+  const cleanOrder = String(orderId || '').trim().toUpperCase();
+  const embeddedMatch = cleanOrder.match(/^SIC_(SIC[A-Z0-9]+)_\d+$/);
+  if (embeddedMatch && embeddedMatch[1]) {
+    return embeddedMatch[1];
+  }
+  return cleanOrder.replace(/[^A-Z0-9_-]/g, '');
+}
+
+/**
+ * Updates the exact booking row in Supabase `bookings` table to
+ * payment_status = 'PAID' and booking_status = 'CONFIRMED' once Cashfree confirms payment.
+ */
+async function updateSupabaseBookingToPaidAndConfirmed(bookingId) {
+  const cleanBookingId = String(bookingId || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+
+  if (!cleanBookingId) {
+    return {
+      updated: false,
+      error: 'Missing booking_id for Supabase booking confirmation update.'
+    };
+  }
+
+  const { url, apiKey, keyType } = resolveSupabaseServerConfig();
+  if (!url || !apiKey) {
+    return {
+      updated: false,
+      error:
+        'Supabase environment variables (SUPABASE_URL / VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY / anon key) are not configured on the server.'
+    };
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    return {
+      updated: false,
+      error: 'Configured Supabase URL is invalid.'
+    };
+  }
+  const hostLower = parsedUrl.hostname.toLowerCase();
+  if (
+    parsedUrl.protocol !== 'https:' ||
+    hostLower === 'localhost' ||
+    hostLower === '127.0.0.1' ||
+    hostLower.startsWith('169.254.') ||
+    hostLower.startsWith('10.') ||
+    hostLower.startsWith('192.168.')
+  ) {
+    return {
+      updated: false,
+      error: 'Configured Supabase URL must be a valid public HTTPS endpoint.'
+    };
+  }
+
+  const endpoint = `${url}/rest/v1/bookings?booking_id=eq.${encodeURIComponent(cleanBookingId)}`;
+
+  try {
+    const dbRes = await fetch(endpoint, {
+      method: 'PATCH',
+      headers: {
+        apikey: apiKey,
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Prefer: 'return=representation'
+      },
+      body: JSON.stringify({
+        payment_status: 'PAID',
+        booking_status: 'CONFIRMED'
+      })
+    });
+
+    const payload = await dbRes.json().catch(() => null);
+
+    if (!dbRes.ok) {
+      const parts = [
+        payload?.message || `Supabase PATCH failed (HTTP ${dbRes.status})`,
+        payload?.details || '',
+        payload?.hint ? `Hint: ${payload.hint}` : '',
+        payload?.code ? `[Code: ${payload.code}]` : ''
+      ].filter(Boolean);
+      return {
+        updated: false,
+        keyType,
+        error: parts.join(' — ')
+      };
+    }
+
+    if (Array.isArray(payload) && payload.length === 0) {
+      return {
+        updated: false,
+        keyType,
+        error: `No booking row found or updated in Supabase for booking_id "${cleanBookingId}".`
+      };
+    }
+
+    return {
+      updated: true,
+      keyType,
+      row: Array.isArray(payload) ? payload[0] : payload,
+      error: null
+    };
+  } catch (err) {
+    return {
+      updated: false,
+      keyType,
+      error: err?.message || 'Network error while updating booking status in Supabase.'
+    };
+  }
+}
+
 function resolveSafeCashfreeReturnUrl(req, requestedReturnUrl, isProduction) {
   const defaultProdReturn = 'https://safarindiacabs.com/?cf_order_id={order_id}';
   const candidates = [];
@@ -606,16 +752,17 @@ export async function handleCashfreeVerifyOrder(req, res, body = {}) {
         // Best-effort payment metadata fetch; order_status === PAID is already verified
       }
 
-      const resolvedBookingId = String(
-        body?.booking_id ||
-          orderData?.order_tags?.booking_id ||
-          pendingOrder?.bookingId ||
-          orderId
-      )
-        .trim()
-        .toUpperCase();
+      const resolvedBookingId = extractBookingIdFromOrder(
+        query.booking_id || body?.booking_id,
+        orderData?.order_tags,
+        pendingOrder,
+        orderId
+      );
 
-      // Idempotently bind verified Cashfree payment to booking store to prevent duplicate payment
+      // Update exact row in Supabase `bookings`: payment_status = 'PAID', booking_status = 'CONFIRMED'
+      const supabaseSync = await updateSupabaseBookingToPaidAndConfirmed(resolvedBookingId);
+
+      // Idempotently bind verified Cashfree payment to server memory store to prevent duplicate payment
       if (resolvedBookingId) {
         saveVerifiedBookingRecord({
           orderId: orderData.order_id || orderId,
@@ -645,17 +792,21 @@ export async function handleCashfreeVerifyOrder(req, res, body = {}) {
         paymentId: cfPaymentId || orderId,
         paymentMethod: `cashfree_${paymentMethodGroup.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
         paymentStatus: 'verified_paid',
-        gatewayResponse: `Cashfree order ${orderId} verified PAID (${env})${cfPaymentId ? ` · cf_payment_id=${cfPaymentId}` : ''}${bankReference ? ` · utr=${bankReference}` : ''}`
+        gatewayResponse: `Cashfree order ${orderId} verified PAID (${env}) · supabase_updated=${supabaseSync.updated}${cfPaymentId ? ` · cf_payment_id=${cfPaymentId}` : ''}${bankReference ? ` · utr=${bankReference}` : ''}`
       });
 
       return res.status(200).json({
         success: true,
         verified: true,
         paid: true,
+        booking_id: resolvedBookingId,
         order_id: orderData.order_id || orderId,
         cf_order_id: orderData.cf_order_id || null,
         order_status: 'PAID',
         payment_status: 'PAID',
+        booking_status: 'CONFIRMED',
+        supabase_updated: Boolean(supabaseSync.updated),
+        supabase_error: supabaseSync.error || null,
         order_amount: orderData.order_amount ?? null,
         order_currency: orderCurrency,
         cf_payment_id: cfPaymentId || null,
@@ -755,9 +906,9 @@ export async function handleCashfreeWebhook(req, res, rawBodyString, body) {
   const customerObj = body?.data?.customer_details || {};
 
   const orderId = String(orderObj.order_id || '').trim();
-  const bookingId = String(orderObj.order_tags?.booking_id || orderId || 'CF_WEBHOOK')
-    .trim()
-    .toUpperCase();
+  const pendingOrder = orderId ? getPendingOrderRecord(orderId) : null;
+  const bookingId =
+    extractBookingIdFromOrder(null, orderObj.order_tags, pendingOrder, orderId) || 'CF_WEBHOOK';
   const cfPaymentId = String(paymentObj.cf_payment_id || '').trim();
   const bankReference = String(paymentObj.bank_reference || '').trim();
   const paymentAmount = Number(paymentObj.payment_amount ?? orderObj.order_amount ?? 0);
@@ -775,8 +926,12 @@ export async function handleCashfreeWebhook(req, res, rawBodyString, body) {
   const isFailed =
     eventType === 'PAYMENT_FAILED_WEBHOOK' || eventType === 'PAYMENT_USER_DROPPED_WEBHOOK';
 
-  // Idempotent settlement binding for verified success webhooks
+  let supabaseSync = { updated: false, error: null };
+
+  // Idempotent settlement binding & Supabase status update for verified success webhooks
   if (isSuccess && bookingId && orderId) {
+    supabaseSync = await updateSupabaseBookingToPaidAndConfirmed(bookingId);
+
     saveVerifiedBookingRecord({
       orderId,
       paymentId: cfPaymentId || orderId,
@@ -808,7 +963,7 @@ export async function handleCashfreeWebhook(req, res, rawBodyString, body) {
       ? 'failed_webhook'
       : eventType.toLowerCase() || 'webhook_received',
     failureReason: isFailed ? String(paymentObj.payment_message || 'Payment not completed') : '',
-    gatewayResponse: `Cashfree Webhook ${eventType} (${env}) · order=${orderId}${cfPaymentId ? ` · payment=${cfPaymentId}` : ''}${bankReference ? ` · utr=${bankReference}` : ''}`,
+    gatewayResponse: `Cashfree Webhook ${eventType} (${env}) · order=${orderId} · supabase_updated=${supabaseSync.updated}${cfPaymentId ? ` · payment=${cfPaymentId}` : ''}${bankReference ? ` · utr=${bankReference}` : ''}`,
     webhookVerified: true,
     webhookVerificationStatus: 'verified'
   });
@@ -818,7 +973,10 @@ export async function handleCashfreeWebhook(req, res, rawBodyString, body) {
     received: true,
     verified: true,
     event: eventType || 'CASHFREE_WEBHOOK',
-    order_id: orderId || null
+    booking_id: bookingId,
+    order_id: orderId || null,
+    supabase_updated: Boolean(supabaseSync.updated),
+    supabase_error: supabaseSync.error || null
   });
 }
 

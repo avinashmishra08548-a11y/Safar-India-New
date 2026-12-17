@@ -1,11 +1,9 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-const DEFAULT_SUPABASE_URL = 'https://tuexsdplewvxswreuuwh.supabase.co';
-const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_0dYn7sx6S1bkH7ghAGXQmw_01k-y3Uw';
-
 const metaEnv =
-  typeof import.meta !== 'undefined' && (import.meta as unknown as { env?: Record<string, string> }).env
-    ? (import.meta as unknown as { env: Record<string, string> }).env
+  typeof import.meta !== 'undefined' &&
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+    ? (import.meta as unknown as { env: Record<string, string | undefined> }).env
     : {};
 
 const procEnv =
@@ -13,25 +11,64 @@ const procEnv =
     ? (process.env as Record<string, string | undefined>)
     : {};
 
-export const SUPABASE_URL: string =
-  metaEnv.NEXT_PUBLIC_SUPABASE_URL ||
+function cleanEnvValue(value?: string): string {
+  return String(value || '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .trim();
+}
+
+export const SUPABASE_URL: string = cleanEnvValue(
   metaEnv.VITE_SUPABASE_URL ||
-  procEnv.NEXT_PUBLIC_SUPABASE_URL ||
-  procEnv.VITE_SUPABASE_URL ||
-  DEFAULT_SUPABASE_URL;
+    metaEnv.NEXT_PUBLIC_SUPABASE_URL ||
+    procEnv.VITE_SUPABASE_URL ||
+    procEnv.NEXT_PUBLIC_SUPABASE_URL ||
+    procEnv.SUPABASE_URL
+);
 
-export const SUPABASE_ANON_KEY: string =
-  metaEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+export const SUPABASE_ANON_KEY: string = cleanEnvValue(
   metaEnv.VITE_SUPABASE_ANON_KEY ||
-  procEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-  procEnv.VITE_SUPABASE_ANON_KEY ||
-  DEFAULT_SUPABASE_ANON_KEY;
+    metaEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    procEnv.VITE_SUPABASE_ANON_KEY ||
+    procEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    procEnv.SUPABASE_ANON_KEY
+);
 
-export const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: {
-    persistSession: false,
-    autoRefreshToken: false
+export const isSupabaseConfigured: boolean = Boolean(
+  SUPABASE_URL &&
+    /^https?:\/\//i.test(SUPABASE_URL) &&
+    SUPABASE_ANON_KEY &&
+    !SUPABASE_ANON_KEY.includes('your_supabase_anon_key')
+);
+
+export function getSupabaseConfigError(): string | null {
+  if (!SUPABASE_URL || !/^https?:\/\//i.test(SUPABASE_URL)) {
+    return 'Supabase URL is not configured. Set VITE_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_URL in your environment variables.';
   }
-});
+  if (!SUPABASE_ANON_KEY || SUPABASE_ANON_KEY.includes('your_supabase_anon_key')) {
+    return 'Supabase anon key is not configured. Set VITE_SUPABASE_ANON_KEY or NEXT_PUBLIC_SUPABASE_ANON_KEY in your environment variables.';
+  }
+  return null;
+}
+
+export function assertSupabaseConfigured(): void {
+  const err = getSupabaseConfigError();
+  if (err) {
+    throw new Error(err);
+  }
+}
+
+// Create client strictly from configured env vars; placeholder prevents module-load crash
+// while assertSupabaseConfigured() surfaces the exact configuration error on any DB operation.
+export const supabase: SupabaseClient = createClient(
+  isSupabaseConfigured ? SUPABASE_URL : 'https://unconfigured.invalid',
+  isSupabaseConfigured ? SUPABASE_ANON_KEY : 'unconfigured-anon-key',
+  {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false
+    }
+  }
+);
 
 export default supabase;

@@ -301,6 +301,7 @@ export interface CashfreeVerifyOrderResponse {
   verified: boolean;
   paid: boolean;
   order_id?: string;
+  booking_id?: string;
   cf_order_id?: string | null;
   order_status?: string;
   payment_status?: string;
@@ -311,6 +312,8 @@ export interface CashfreeVerifyOrderResponse {
   payment_method?: string;
   payment_method_detail?: string;
   payment_time?: string;
+  supabase_updated?: boolean;
+  supabase_error?: string | null;
   message?: string;
   error?: string;
 }
@@ -320,9 +323,11 @@ export interface CashfreeVerifyOrderResponse {
  * Only returns `paid: true` when Cashfree's server API returns `order_status === "PAID"`.
  */
 export async function verifyCashfreeOrder(
-  orderId: string
+  orderId: string,
+  bookingId?: string
 ): Promise<CashfreeVerifyOrderResponse> {
   const cleanOrderId = String(orderId || '').trim();
+  const cleanBookingId = String(bookingId || '').trim().toUpperCase();
   if (!cleanOrderId) {
     return {
       success: false,
@@ -332,8 +337,13 @@ export async function verifyCashfreeOrder(
     };
   }
 
+  const queryParams = new URLSearchParams({ order_id: cleanOrderId });
+  if (cleanBookingId) {
+    queryParams.set('booking_id', cleanBookingId);
+  }
+
   const response = await fetch(
-    `/api/cashfree/verify-order?order_id=${encodeURIComponent(cleanOrderId)}`,
+    `/api/cashfree/verify-order?${queryParams.toString()}`,
     {
       method: 'GET',
       headers: {
@@ -397,6 +407,8 @@ export interface LaunchCashfreeCheckoutOutcome {
   paymentMethodDetail?: string;
   paymentTime?: string;
   orderStatus?: string;
+  supabaseUpdated?: boolean;
+  supabaseError?: string | null;
   errorMessage?: string;
   sdkErrorDetail?: string;
 }
@@ -487,7 +499,7 @@ export async function launchCashfreeModalCheckout(
     // Always verify authoritatively with our backend regardless of client modal return shape
     params.onStepChange?.('verifying');
     params.onStatusChange?.('Verifying payment directly with Cashfree & bank...');
-    const verifyRes = await verifyCashfreeOrder(orderId);
+    const verifyRes = await verifyCashfreeOrder(orderId, params.bookingId);
 
     if (verifyRes.paid && verifyRes.order_status === 'PAID') {
       clearPendingCashfreeCheckout();
@@ -500,7 +512,9 @@ export async function launchCashfreeModalCheckout(
         paymentMethod: verifyRes.payment_method || 'UPI / QR',
         paymentMethodDetail: verifyRes.payment_method_detail || verifyRes.payment_method || 'UPI / QR',
         paymentTime: verifyRes.payment_time || new Date().toISOString(),
-        orderStatus: 'PAID'
+        orderStatus: 'PAID',
+        supabaseUpdated: Boolean(verifyRes.supabase_updated),
+        supabaseError: verifyRes.supabase_error || null
       };
     }
 
@@ -509,7 +523,7 @@ export async function launchCashfreeModalCheckout(
       for (const waitMs of [1500, 2500]) {
         params.onStatusChange?.('Confirming instant bank settlement with Cashfree...');
         await new Promise((r) => window.setTimeout(r, waitMs));
-        const retryVerify = await verifyCashfreeOrder(orderId);
+        const retryVerify = await verifyCashfreeOrder(orderId, params.bookingId);
         if (retryVerify.paid && retryVerify.order_status === 'PAID') {
           clearPendingCashfreeCheckout();
           params.onStepChange?.('confirming');
@@ -522,7 +536,9 @@ export async function launchCashfreeModalCheckout(
             paymentMethodDetail:
               retryVerify.payment_method_detail || retryVerify.payment_method || 'UPI / QR',
             paymentTime: retryVerify.payment_time || new Date().toISOString(),
-            orderStatus: 'PAID'
+            orderStatus: 'PAID',
+            supabaseUpdated: Boolean(retryVerify.supabase_updated),
+            supabaseError: retryVerify.supabase_error || null
           };
         }
       }

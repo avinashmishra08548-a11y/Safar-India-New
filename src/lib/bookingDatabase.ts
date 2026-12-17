@@ -1,47 +1,56 @@
 import { SupabaseClient } from '@supabase/supabase-js';
-import { supabase } from './supabase';
+import { assertSupabaseConfigured, isSupabaseConfigured, supabase } from './supabase';
 import { BookingRecord, PaymentAuditLogRecord } from '../types';
 import { getAdminAuthHeaders } from '../utils/adminAuth';
 
-const COUNTER_STORAGE_KEY = 'safar_sic26_confirmed_seq_v2';
-const BOOKINGS_STORAGE_KEY = 'safar_bookings';
-const PAYMENT_LOGS_STORAGE_KEY = 'safar_payment_audit_logs_v1';
 const SERIES_YEAR_CODE = '26';
 const SERIES_PREFIX = `SIC${SERIES_YEAR_CODE}`; // 'SIC26'
 
 export const supabaseClient: SupabaseClient = supabase;
 
+/**
+ * Exact Supabase `bookings` table schema:
+ * booking_id, customer_name, customer_phone, pickup_location, drop_location,
+ * cab_type, fare, payment_status (default 'PENDING'), booking_status (default 'PENDING')
+ */
 export interface SupabaseBookingRow {
-  id?: string;
   booking_id: string;
-  booking_code?: string;
   customer_name: string;
   customer_phone: string;
   pickup_location: string;
   drop_location: string;
-  pickup?: string;
-  drop?: string;
-  pickup_datetime?: string;
-  trip_type: string;
-  vehicle_type: string;
-  trip_date: string;
-  trip_time: string;
-  total_fare: number;
-  advance_paid: number;
-  remaining_balance: number;
-  balance_due?: number;
-  toll_charges: number;
-  state_tax: number;
-  driver_name: string | null;
-  driver_phone: string | null;
-  vehicle_model?: string | null;
-  vehicle_number: string | null;
-  status: string;
-  created_at: string;
+  cab_type: string;
+  fare: number;
+  payment_status: string;
+  booking_status: string;
 }
 
 /**
- * Normalizes any user-entered Booking ID query into canonical uppercase format (e.g. "sic-2604" or "2604" -> "SIC2604")
+ * Formats a Supabase PostgREST / PostgreSQL error into a clear, exact message for display.
+ */
+export function formatSupabaseError(error: unknown, fallback = 'Supabase operation failed.'): string {
+  if (!error) return fallback;
+  if (typeof error === 'string') return error;
+  const errObj = error as {
+    message?: string;
+    details?: string;
+    hint?: string;
+    code?: string;
+    error_description?: string;
+  };
+  const parts = [
+    errObj.message || errObj.error_description || '',
+    errObj.details || '',
+    errObj.hint ? `Hint: ${errObj.hint}` : '',
+    errObj.code ? `[Code: ${errObj.code}]` : ''
+  ]
+    .map((p) => String(p || '').trim())
+    .filter(Boolean);
+  return parts.length > 0 ? parts.join(' — ') : fallback;
+}
+
+/**
+ * Normalizes any user-entered Booking ID query into canonical uppercase format (e.g. "sic-2604" -> "SIC2604")
  */
 export function normalizeBookingIdInput(rawInput: string): string {
   const cleaned = String(rawInput || '')
@@ -63,7 +72,7 @@ export function normalizeBookingIdInput(rawInput: string): string {
 
 /**
  * Formats a sequence number (1, 2, 3, ...) into the official SafarIndiaCabs
- * sequential Booking ID format: SIC2601, SIC2602, SIC2603, SIC2604, ...
+ * sequential Booking ID format: SIC2601, SIC2602, SIC2603, ...
  */
 export function formatSequentialBookingId(sequenceNum: number): string {
   const cleanSeq = Math.max(1, Math.floor(Number(sequenceNum) || 1));
@@ -73,7 +82,6 @@ export function formatSequentialBookingId(sequenceNum: number): string {
 
 /**
  * Extracts the sequential numeric suffix from a Booking ID if it matches SIC26XX
- * e.g. 'SIC2601' -> 1, 'SIC2604' -> 4, 'SIC-2614' -> 14
  */
 export function parseSequentialNumberFromBookingId(bookingId: string): number {
   if (!bookingId) return 0;
@@ -81,52 +89,29 @@ export function parseSequentialNumberFromBookingId(bookingId: string): number {
   const match = normalized.match(/^SIC26(\d{1,5})$/);
   if (!match) return 0;
   const val = parseInt(match[1], 10);
-  if (!Number.isFinite(val) || val <= 0 || val > 9000) return 0;
+  if (!Number.isFinite(val) || val <= 0 || val > 99999) return 0;
   return val;
 }
 
 /**
- * Computes the highest existing sequence number across confirmed bookings and localStorage
+ * Computes the highest existing sequence number from an in-memory bookings list (no localStorage or mock seeds)
  */
 export function getHighestKnownSequence(bookingsList?: BookingRecord[]): number {
-  let maxSeq = 4; // Seeded baseline: SIC2601, SIC2602, SIC2603, SIC2604
-
-  try {
-    const savedCounter = Number(localStorage.getItem(COUNTER_STORAGE_KEY) || '0');
-    if (Number.isFinite(savedCounter) && savedCounter > maxSeq) {
-      maxSeq = savedCounter;
-    }
-  } catch {}
-
-  const inspectList = (list: BookingRecord[]) => {
-    for (const b of list) {
+  let maxSeq = 0;
+  if (Array.isArray(bookingsList)) {
+    for (const b of bookingsList) {
       if (!b || !b.id) continue;
       const seq = parseSequentialNumberFromBookingId(b.id);
       if (seq > maxSeq) {
         maxSeq = seq;
       }
     }
-  };
-
-  if (Array.isArray(bookingsList)) {
-    inspectList(bookingsList);
   }
-
-  try {
-    const raw = localStorage.getItem(BOOKINGS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        inspectList(parsed);
-      }
-    }
-  } catch {}
-
   return maxSeq;
 }
 
 /**
- * Synchronously previews what the next sequential Booking ID will be (e.g., SIC2605)
+ * Synchronously previews a candidate Booking ID before Supabase sequence lookup resolves
  */
 export function peekNextSequentialBookingId(bookingsList?: BookingRecord[]): string {
   const highest = getHighestKnownSequence(bookingsList);
@@ -134,57 +119,43 @@ export function peekNextSequentialBookingId(bookingsList?: BookingRecord[]): str
 }
 
 /**
- * Reserves the next unique sequential Booking ID (e.g., SIC2605, SIC2606)
- * by checking the highest `booking_id` in Supabase `bookings` table
- * with a fast 2.5s timeout fallback so checkout never hangs if offline.
+ * Generates the next unique sequential Booking ID (e.g., SIC2601, SIC2602)
+ * strictly by inspecting existing `booking_id` values in the Supabase `bookings` table.
  */
 export async function generateNextSequentialBookingId(
   bookingsList?: BookingRecord[]
 ): Promise<string> {
-  const localBaseline = getHighestKnownSequence(bookingsList);
+  const knownHighest = getHighestKnownSequence(bookingsList);
 
-  try {
-    const supabasePromise = (async () => {
+  if (isSupabaseConfigured) {
+    try {
       const { data, error } = await supabase
         .from('bookings')
         .select('booking_id')
-        .order('created_at', { ascending: false })
-        .limit(100);
-      if (error || !Array.isArray(data)) return null;
-      let highestRemote = localBaseline;
-      for (const row of data) {
-        const seq = parseSequentialNumberFromBookingId(String(row?.booking_id || ''));
-        if (seq > highestRemote) {
-          highestRemote = seq;
+        .limit(300);
+
+      if (!error && Array.isArray(data)) {
+        let highestRemote = knownHighest;
+        for (const row of data) {
+          const seq = parseSequentialNumberFromBookingId(String(row?.booking_id || ''));
+          if (seq > highestRemote) {
+            highestRemote = seq;
+          }
         }
+        return formatSequentialBookingId(highestRemote + 1);
       }
-      const nextSeq = highestRemote + 1;
-      return {
-        nextSeq,
-        nextId: formatSequentialBookingId(nextSeq)
-      };
-    })();
-
-    const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500));
-    const result = await Promise.race([supabasePromise, timeoutPromise]);
-
-    if (result && result.nextId) {
-      try {
-        localStorage.setItem(COUNTER_STORAGE_KEY, String(result.nextSeq));
-      } catch {}
-      return result.nextId;
+    } catch {
+      // Fall through to collision-resistant unique booking ID if SELECT is restricted by RLS
     }
-  } catch {}
+  }
 
-  const fallbackSeq = localBaseline + 1;
-  try {
-    localStorage.setItem(COUNTER_STORAGE_KEY, String(fallbackSeq));
-  } catch {}
-  return formatSequentialBookingId(fallbackSeq);
+  // Unique fallback when SELECT is restricted (e.g. insert-only RLS): SIC26 + last 4 digits of timestamp
+  const suffix = String(Date.now()).slice(-4);
+  return `${SERIES_PREFIX}${suffix}`;
 }
 
 /**
- * Infers cabId from vehicle_type string when hydrating a Supabase row
+ * Infers cabId from cab_type / vehicle_type string when hydrating a Supabase row
  */
 function inferCabIdFromVehicleType(vehicleType: string): BookingRecord['cabId'] {
   const lower = String(vehicleType || '').toLowerCase();
@@ -207,94 +178,69 @@ function inferCabIdFromVehicleType(vehicleType: string): BookingRecord['cabId'] 
 }
 
 /**
- * Converts a BookingRecord into the exact Supabase `bookings` table payload requested:
- * `booking_id`, `customer_name`, `customer_phone`, `pickup_location`, `drop_location`,
- * `trip_type`, `vehicle_type`, `trip_date`, `trip_time`, `total_fare`, `advance_paid`,
- * `remaining_balance`, `toll_charges`, `state_tax`, `driver_name`, `driver_phone`,
- * `vehicle_number`, `status`, and `created_at`.
+ * Maps a BookingRecord strictly to the exact 9 required Supabase `bookings` table columns:
+ * booking_id, customer_name, customer_phone, pickup_location, drop_location,
+ * cab_type, fare, payment_status, booking_status
  */
-export function mapBookingToSupabaseRow(booking: BookingRecord): SupabaseBookingRow {
+export function mapBookingToSupabaseRow(
+  booking: BookingRecord,
+  overrides?: {
+    payment_status?: string;
+    booking_status?: string;
+  }
+): SupabaseBookingRow {
   const cleanId =
-    normalizeBookingIdInput(booking.id) ||
-    formatSequentialBookingId(getHighestKnownSequence() + 1);
-  const cleanPhone =
-    String(booking.customerPhone || '')
-      .replace(/\D/g, '')
-      .slice(-10) || '9570571516';
+    normalizeBookingIdInput(booking.id || booking.bookingId || '') ||
+    `${SERIES_PREFIX}${String(Date.now()).slice(-4)}`;
+  const cleanPhone = String(booking.customerPhone || '')
+    .replace(/\D/g, '')
+    .slice(-10);
 
-  const pickupLocation = String(booking.pickupAddress || booking.pickupCity || 'Delhi NCR').trim();
+  const pickupLocation = String(booking.pickupAddress || booking.pickupCity || '').trim();
   const dropLocation = String(
-    booking.dropAddress || booking.dropCity || booking.pickupCity || 'Destination'
+    booking.dropAddress || booking.dropCity || booking.pickupCity || ''
   ).trim();
-  const vehicleType = String(booking.cabName || 'Sedan AC (Dzire / Etios)').trim();
+  const cabType = String(booking.cabName || 'Sedan AC').trim();
+  const fare = Math.max(0, Math.round(Number(booking.totalFare) || 0));
 
-  const totalFare = Math.max(0, Math.round(Number(booking.totalFare) || 0));
-  const advancePaid = Math.max(0, Math.round(Number(booking.advancePaid) || 0));
-  const remainingBalance =
-    booking.status === 'completed'
-      ? 0
-      : Math.max(
-          0,
-          Math.round(
-            Number(booking.balanceDue ?? Math.max(0, totalFare - advancePaid))
-          )
-        );
-
-  const tollCharges = Math.max(
-    0,
-    Math.round(Number(booking.highwayToll || 0) + Number(booking.extraTollCharges || 0))
-  );
-  const stateTax = Math.max(0, Math.round(Number(booking.statePermitTax || 0)));
-
-  // Determine canonical Supabase status ('CONFIRMED' on new paid booking, 'Completed' when completed, 'Cancelled' when cancelled)
-  let supabaseStatus = 'CONFIRMED';
-  if (booking.status === 'completed' || String(booking.supabaseStatus).toLowerCase() === 'completed') {
-    supabaseStatus = 'Completed';
-  } else if (booking.status === 'cancelled' || String(booking.supabaseStatus).toLowerCase() === 'cancelled') {
-    supabaseStatus = 'Cancelled';
+  let bookingStatus = overrides?.booking_status;
+  if (!bookingStatus) {
+    const rawStatus = String(booking.supabaseStatus || booking.status || 'PENDING')
+      .trim()
+      .toUpperCase();
+    if (rawStatus === 'COMPLETED') {
+      bookingStatus = 'COMPLETED';
+    } else if (rawStatus === 'CANCELLED') {
+      bookingStatus = 'CANCELLED';
+    } else if (rawStatus === 'CONFIRMED') {
+      bookingStatus = 'CONFIRMED';
+    } else {
+      bookingStatus = 'PENDING';
+    }
   }
 
-  const tripDate = String(booking.pickupDate || new Date().toISOString().slice(0, 10));
-  const tripTime = String(booking.pickupTime || '08:00 AM');
-  const pickupDatetime = `${tripDate} @ ${tripTime}`;
+  const paymentStatus = String(
+    overrides?.payment_status || booking.paymentStatus || 'PENDING'
+  )
+    .trim()
+    .toUpperCase();
 
   return {
     booking_id: cleanId,
-    booking_code: cleanId,
-    customer_name: String(booking.customerName || 'Verified Passenger').trim(),
+    customer_name: String(booking.customerName || '').trim(),
     customer_phone: cleanPhone,
     pickup_location: pickupLocation,
     drop_location: dropLocation,
-    pickup: pickupLocation,
-    drop: dropLocation,
-    pickup_datetime: pickupDatetime,
-    trip_type: String(booking.tripType || 'oneway'),
-    vehicle_type: vehicleType,
-    trip_date: tripDate,
-    trip_time: tripTime,
-    total_fare: totalFare,
-    advance_paid: advancePaid,
-    remaining_balance: remainingBalance,
-    balance_due: remainingBalance,
-    toll_charges: tollCharges,
-    state_tax: stateTax,
-    driver_name: booking.driverName ? String(booking.driverName).trim() : null,
-    driver_phone: booking.driverPhone
-      ? String(booking.driverPhone).replace(/\D/g, '').slice(-10)
-      : null,
-    vehicle_model: booking.driverVehicleModel
-      ? String(booking.driverVehicleModel).trim()
-      : null,
-    vehicle_number: booking.driverVehicleNo
-      ? String(booking.driverVehicleNo).trim().toUpperCase()
-      : null,
-    status: supabaseStatus,
-    created_at: booking.createdAt || new Date().toISOString()
+    cab_type: cabType,
+    fare,
+    payment_status: paymentStatus || 'PENDING',
+    booking_status: bookingStatus || 'PENDING'
   };
 }
 
 /**
- * Normalizes a Supabase `bookings` row (or legacy API/localStorage object) into a complete BookingRecord
+ * Normalizes a Supabase `bookings` row (supporting the exact 9 columns and any optional extra columns)
+ * into a BookingRecord for UI rendering.
  */
 export function normalizeFirestoreDocToBooking(
   rawData: Record<string, any> | undefined | null,
@@ -303,26 +249,30 @@ export function normalizeFirestoreDocToBooking(
 ): BookingRecord | null {
   if (!rawData || typeof rawData !== 'object') return null;
 
-  // Support both `booking_code`, `booking_id`, and camelCase (`id`, `bookingId`)
   const rawId = String(
-    rawData.booking_code ||
-      rawData.booking_id ||
+    rawData.booking_id ||
+      rawData.booking_code ||
       rawData.bookingId ||
       rawData.bookingReference ||
-      (typeof rawData.id === 'string' && !rawData.id.includes('-') ? rawData.id : '') ||
       (typeof rawData.id === 'string' && rawData.id.toUpperCase().startsWith('SIC') ? rawData.id : '') ||
       fallbackDocId ||
       ''
   ).trim();
 
-  if (!rawId || rawId.includes('DEMO') || rawId.includes('TEST')) return null;
+  if (!rawId) return null;
 
   const cleanId = normalizeBookingIdInput(rawId) || rawId;
   const nowIso = new Date().toISOString();
   const createdAt = String(rawData.created_at || rawData.createdAt || existingLocal?.createdAt || nowIso);
 
-  const rawStatusStr = String(rawData.status || existingLocal?.supabaseStatus || existingLocal?.status || 'Pending').trim();
-  const rawStatusLower = rawStatusStr.toLowerCase();
+  const rawBookingStatusStr = String(
+    rawData.booking_status ||
+      rawData.status ||
+      existingLocal?.supabaseStatus ||
+      existingLocal?.status ||
+      'PENDING'
+  ).trim();
+  const rawStatusLower = rawBookingStatusStr.toLowerCase();
 
   const status: 'confirmed' | 'completed' | 'cancelled' =
     rawStatusLower === 'completed'
@@ -340,13 +290,34 @@ export function normalizeFirestoreDocToBooking(
       ? 'Confirmed'
       : 'Pending';
 
+  const paymentStatus = String(
+    rawData.payment_status || rawData.paymentStatus || existingLocal?.paymentStatus || 'PENDING'
+  )
+    .trim()
+    .toUpperCase();
+
   const totalFare = Math.max(
     0,
-    Math.round(Number(rawData.total_fare ?? rawData.totalFare ?? existingLocal?.totalFare ?? 0))
+    Math.round(
+      Number(
+        rawData.fare ??
+          rawData.total_fare ??
+          rawData.totalFare ??
+          existingLocal?.totalFare ??
+          0
+      )
+    )
   );
   const advancePaid = Math.max(
     0,
-    Math.round(Number(rawData.advance_paid ?? rawData.advancePaid ?? existingLocal?.advancePaid ?? 0))
+    Math.round(
+      Number(
+        rawData.advance_paid ??
+          rawData.advancePaid ??
+          existingLocal?.advancePaid ??
+          (paymentStatus === 'PAID' ? totalFare : 0)
+      )
+    )
   );
   const balanceDue =
     status === 'completed'
@@ -366,25 +337,11 @@ export function normalizeFirestoreDocToBooking(
 
   const highwayToll = Math.max(
     0,
-    Math.round(
-      Number(
-        rawData.toll_charges ??
-          rawData.highwayToll ??
-          existingLocal?.highwayToll ??
-          0
-      )
-    )
+    Math.round(Number(rawData.toll_charges ?? rawData.highwayToll ?? existingLocal?.highwayToll ?? 0))
   );
   const statePermitTax = Math.max(
     0,
-    Math.round(
-      Number(
-        rawData.state_tax ??
-          rawData.statePermitTax ??
-          existingLocal?.statePermitTax ??
-          0
-      )
-    )
+    Math.round(Number(rawData.state_tax ?? rawData.statePermitTax ?? existingLocal?.statePermitTax ?? 0))
   );
   const himachalEntryFee = Math.max(
     0,
@@ -393,7 +350,6 @@ export function normalizeFirestoreDocToBooking(
         rawData.himachal_entry_fee ??
           rawData.himachalEntryFee ??
           existingLocal?.himachalEntryFee ??
-          existingLocal?.fareSnapshot?.himachalEntryFee ??
           0
       )
     )
@@ -401,47 +357,41 @@ export function normalizeFirestoreDocToBooking(
   const tollsAndTaxes =
     highwayToll + statePermitTax + himachalEntryFee > 0
       ? highwayToll + statePermitTax + himachalEntryFee
-      : Math.max(0, Math.round(Number(rawData.tolls_and_taxes ?? rawData.tollsAndTaxes ?? existingLocal?.tollsAndTaxes ?? 0)));
+      : Math.max(
+          0,
+          Math.round(Number(rawData.tolls_and_taxes ?? rawData.tollsAndTaxes ?? existingLocal?.tollsAndTaxes ?? 0))
+        );
 
   const pickupLocation = String(
-    rawData.pickup ||
-      rawData.pickup_location ||
+    rawData.pickup_location ||
+      rawData.pickup ||
       rawData.pickupCity ||
-      rawData.pickup_city ||
       existingLocal?.pickupCity ||
-      'Delhi NCR'
-  );
+      ''
+  ).trim();
   const dropLocation = String(
-    rawData.drop ||
-      rawData.drop_location ||
+    rawData.drop_location ||
+      rawData.drop ||
       rawData.dropCity ||
-      rawData.drop_city ||
       existingLocal?.dropCity ||
-      'Destination'
-  );
-  const vehicleType = String(
-    rawData.vehicle_type ||
+      ''
+  ).trim();
+  const cabType = String(
+    rawData.cab_type ||
+      rawData.vehicle_type ||
       rawData.cabName ||
-      rawData.cab_name ||
       existingLocal?.cabName ||
-      'Sedan AC (Maruti Dzire)'
-  );
+      'Sedan AC'
+  ).trim();
   const cabId = (rawData.cabId ||
     rawData.cab_id ||
     existingLocal?.cabId ||
-    inferCabIdFromVehicleType(vehicleType)) as BookingRecord['cabId'];
+    inferCabIdFromVehicleType(cabType)) as BookingRecord['cabId'];
 
   const tripDays = Math.max(1, Number(rawData.tripDays ?? existingLocal?.tripDays ?? 1));
   const driverAllowance = Math.max(
     0,
-    Math.round(
-      Number(
-        rawData.driver_allowance ??
-          rawData.driverAllowance ??
-          existingLocal?.driverAllowance ??
-          260 * tripDays
-      )
-    )
+    Math.round(Number(rawData.driver_allowance ?? rawData.driverAllowance ?? existingLocal?.driverAllowance ?? 0))
   );
   const gstAmount = Math.max(
     0,
@@ -450,7 +400,7 @@ export function normalizeFirestoreDocToBooking(
         rawData.gst_amount ??
           rawData.gstAmount ??
           existingLocal?.gstAmount ??
-          Math.round((totalFare - tollsAndTaxes) * (5 / 105))
+          Math.round(Math.max(0, totalFare - tollsAndTaxes) * (5 / 105))
       )
     )
   );
@@ -477,26 +427,25 @@ export function normalizeFirestoreDocToBooking(
   const driverVehicleNo =
     rawData.vehicle_number !== undefined
       ? rawData.vehicle_number || undefined
-      : rawData.driver_vehicle_no ||
-        rawData.driverVehicleNo ||
-        existingLocal?.driverVehicleNo ||
-        undefined;
+      : rawData.driver_vehicle_no || rawData.driverVehicleNo || existingLocal?.driverVehicleNo || undefined;
   const driverVehicleModel =
+    rawData.vehicle_model ||
     rawData.driver_vehicle_model ||
     rawData.driverVehicleModel ||
     existingLocal?.driverVehicleModel ||
-    (driverName ? vehicleType : undefined);
+    (driverName ? cabType : undefined);
 
   const rawTripType = String(
     rawData.trip_type || rawData.tripType || existingLocal?.tripType || 'oneway'
   ).toLowerCase();
-  const tripType: BookingRecord['tripType'] = ['oneway', 'roundtrip', 'local', 'airport'].includes(rawTripType)
+  const tripType: BookingRecord['tripType'] = ['oneway', 'roundtrip', 'local', 'airport', 'multiday', 'custom'].includes(
+    rawTripType
+  )
     ? (rawTripType as BookingRecord['tripType'])
     : 'oneway';
 
   return {
     ...(existingLocal || {}),
-    ...(rawData as unknown as Partial<BookingRecord>),
     id: cleanId,
     bookingId: cleanId,
     bookingReference: cleanId,
@@ -504,8 +453,8 @@ export function normalizeFirestoreDocToBooking(
     tripDays,
     pickupCity: existingLocal?.pickupCity || pickupLocation,
     dropCity: existingLocal?.dropCity || dropLocation,
-    pickupAddress: rawData.pickupAddress || rawData.pickup_location || existingLocal?.pickupAddress || pickupLocation,
-    dropAddress: rawData.dropAddress || rawData.drop_location || existingLocal?.dropAddress || dropLocation,
+    pickupAddress: rawData.pickup_location || rawData.pickupAddress || existingLocal?.pickupAddress || pickupLocation,
+    dropAddress: rawData.drop_location || rawData.dropAddress || existingLocal?.dropAddress || dropLocation,
     pickupDate: String(
       rawData.trip_date || rawData.pickup_date || rawData.pickupDate || existingLocal?.pickupDate || createdAt.slice(0, 10)
     ),
@@ -513,11 +462,8 @@ export function normalizeFirestoreDocToBooking(
       rawData.trip_time || rawData.pickup_time || rawData.pickupTime || existingLocal?.pickupTime || '08:00 AM'
     ),
     cabId,
-    cabName: vehicleType,
-    distanceKm: Math.max(
-      1,
-      Number(rawData.distance_km ?? rawData.distanceKm ?? existingLocal?.distanceKm ?? 230)
-    ),
+    cabName: cabType,
+    distanceKm: Math.max(1, Number(rawData.distance_km ?? rawData.distanceKm ?? existingLocal?.distanceKm ?? 1)),
     baseFare,
     driverAllowance,
     tollsAndTaxes,
@@ -539,32 +485,26 @@ export function normalizeFirestoreDocToBooking(
       rawData.paymentMethod ||
         rawData.payment_method ||
         existingLocal?.paymentMethod ||
-        'Cashfree Verified'
+        (paymentStatus === 'PAID' ? 'Cashfree Verified' : 'Cashfree Pending')
     ),
-    paymentMethodDetail:
-      rawData.paymentMethodDetail || existingLocal?.paymentMethodDetail || undefined,
+    paymentStatus,
+    paymentMethodDetail: rawData.paymentMethodDetail || existingLocal?.paymentMethodDetail || undefined,
     cashfreeOrderId:
       rawData.cashfreeOrderId || rawData.cashfree_order_id || existingLocal?.cashfreeOrderId || undefined,
     bankReference:
       rawData.bankReference || rawData.bank_reference || existingLocal?.bankReference || undefined,
-    paymentVerifiedAt:
-      rawData.paymentVerifiedAt || existingLocal?.paymentVerifiedAt || undefined,
+    paymentVerifiedAt: rawData.paymentVerifiedAt || existingLocal?.paymentVerifiedAt || undefined,
     transactionId: String(
       rawData.transactionId || rawData.transaction_id || existingLocal?.transactionId || ''
     ),
     customerName: String(
-      rawData.customer_name || rawData.customerName || existingLocal?.customerName || 'Verified Passenger'
+      rawData.customer_name || rawData.customerName || existingLocal?.customerName || 'Passenger'
     ),
-    customerPhone:
-      String(
-        rawData.customer_phone ||
-          rawData.customerPhone ||
-          rawData.customerMobile ||
-          existingLocal?.customerPhone ||
-          ''
-      )
-        .replace(/\D/g, '')
-        .slice(-10) || '9570571516',
+    customerPhone: String(
+      rawData.customer_phone || rawData.customerPhone || existingLocal?.customerPhone || ''
+    )
+      .replace(/\D/g, '')
+      .slice(-10),
     status,
     supabaseStatus,
     driverName,
@@ -572,31 +512,12 @@ export function normalizeFirestoreDocToBooking(
     driverVehicleModel,
     driverVehicleNo,
     createdAt,
-    updatedAt: rawData.updatedAt || existingLocal?.updatedAt || new Date().toISOString(),
+    updatedAt: rawData.updated_at || rawData.updatedAt || existingLocal?.updatedAt || createdAt,
     completedAt:
       status === 'completed'
         ? rawData.completedAt || existingLocal?.completedAt || new Date().toISOString()
         : undefined
   };
-}
-
-function getLocalBookingsMap(): Map<string, BookingRecord> {
-  const map = new Map<string, BookingRecord>();
-  try {
-    const raw = localStorage.getItem(BOOKINGS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (item && item.id) {
-            const cleanId = normalizeBookingIdInput(item.id) || item.id;
-            map.set(cleanId, item);
-          }
-        }
-      }
-    }
-  } catch {}
-  return map;
 }
 
 function sortBookingsNewestFirst(list: BookingRecord[]): BookingRecord[] {
@@ -611,164 +532,196 @@ function sortBookingsNewestFirst(list: BookingRecord[]): BookingRecord[] {
 }
 
 /**
- * Saves a booking to localStorage list cleanly without duplicates
+ * Helper to fetch rows from Supabase `bookings`, gracefully handling tables with or without `created_at`.
  */
-export function upsertBookingInLocalStorage(booking: BookingRecord): void {
-  if (!booking || !booking.id) return;
-  const cleanId = normalizeBookingIdInput(booking.id) || booking.id;
-  const normalizedBooking: BookingRecord = {
-    ...booking,
-    id: cleanId,
-    bookingId: cleanId,
-    bookingReference: cleanId
-  };
-  try {
-    const raw = localStorage.getItem(BOOKINGS_STORAGE_KEY);
-    const existing: BookingRecord[] = raw ? JSON.parse(raw) : [];
-    const list = Array.isArray(existing) ? existing : [];
-    const idx = list.findIndex((b) => normalizeBookingIdInput(b.id) === cleanId);
-    if (idx >= 0) {
-      list[idx] = { ...list[idx], ...normalizedBooking };
-    } else {
-      list.unshift(normalizedBooking);
+async function selectAllBookingsRows(limit = 150): Promise<Record<string, any>[]> {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('bookings')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (!error && Array.isArray(data)) {
+    return data;
+  }
+
+  // If the user's bookings table doesn't have a `created_at` column (PostgreSQL 42703), query without ordering
+  if (error && (error.code === '42703' || String(error.message || '').includes('created_at'))) {
+    const fallback = await supabase.from('bookings').select('*').limit(limit);
+    if (fallback.error) {
+      throw new Error(formatSupabaseError(fallback.error, 'Failed to read bookings from Supabase.'));
     }
-    localStorage.setItem(BOOKINGS_STORAGE_KEY, JSON.stringify(list));
-  } catch {}
+    return Array.isArray(fallback.data) ? fallback.data : [];
+  }
+
+  if (error) {
+    throw new Error(formatSupabaseError(error, 'Failed to read bookings from Supabase.'));
+  }
+
+  return [];
 }
 
 /**
- * Saves or updates a BookingRecord in Supabase (`bookings` table),
- * local storage, and backend API (`/api/bookings`).
+ * RULE 1, 2, 3:
+ * Inserts a brand-new booking row directly into Supabase `bookings` with exact columns:
+ * booking_id, customer_name, customer_phone, pickup_location, drop_location,
+ * cab_type, fare, payment_status ('PENDING'), booking_status ('PENDING').
+ *
+ * Throws the exact Supabase error message on failure — NEVER uses localStorage or mock fallbacks.
+ */
+export async function insertPendingBookingInSupabase(
+  booking: BookingRecord
+): Promise<SupabaseBookingRow> {
+  assertSupabaseConfigured();
+
+  const row = mapBookingToSupabaseRow(booking, {
+    payment_status: 'PENDING',
+    booking_status: 'PENDING'
+  });
+
+  if (!row.booking_id) {
+    throw new Error('Cannot insert booking: booking_id is required.');
+  }
+  if (!row.customer_name) {
+    throw new Error('Cannot insert booking: customer_name is required.');
+  }
+  if (!row.customer_phone || row.customer_phone.length < 10) {
+    throw new Error('Cannot insert booking: valid 10-digit customer_phone is required.');
+  }
+
+  const { data, error } = await supabase
+    .from('bookings')
+    .insert([row])
+    .select();
+
+  if (error) {
+    const exactMessage = formatSupabaseError(
+      error,
+      'Supabase failed to insert booking row.'
+    );
+    console.error('[Supabase bookings INSERT failed]', error);
+    throw new Error(`Supabase booking insert failed: ${exactMessage}`);
+  }
+
+  return (Array.isArray(data) && data[0] ? (data[0] as SupabaseBookingRow) : row);
+}
+
+/**
+ * RULE 4:
+ * Updates an existing booking row in Supabase `bookings` once Cashfree payment succeeds,
+ * setting `payment_status = 'PAID'` and `booking_status = 'CONFIRMED'`.
+ *
+ * Throws the exact Supabase error if the update fails.
+ */
+export async function markBookingPaidInSupabase(
+  bookingId: string
+): Promise<SupabaseBookingRow> {
+  assertSupabaseConfigured();
+
+  const cleanId = normalizeBookingIdInput(bookingId) || String(bookingId || '').trim().toUpperCase();
+  if (!cleanId) {
+    throw new Error('Cannot update booking payment status: booking_id is missing.');
+  }
+
+  const { data, error } = await supabase
+    .from('bookings')
+    .update({
+      payment_status: 'PAID',
+      booking_status: 'CONFIRMED'
+    })
+    .eq('booking_id', cleanId)
+    .select();
+
+  if (error) {
+    const exactMessage = formatSupabaseError(
+      error,
+      'Supabase failed to update booking payment status.'
+    );
+    console.error('[Supabase bookings UPDATE PAID failed]', error);
+    throw new Error(`Supabase booking update failed: ${exactMessage}`);
+  }
+
+  if (!Array.isArray(data) || data.length === 0) {
+    throw new Error(
+      `Supabase update affected 0 rows for booking_id "${cleanId}". Verify the row exists and RLS allows UPDATE.`
+    );
+  }
+
+  return data[0] as SupabaseBookingRow;
+}
+
+/**
+ * Persists or updates a BookingRecord strictly in Supabase `bookings` table
+ * using the exact 9 columns (no localStorage, throws exact Supabase error on failure).
  */
 export async function saveBookingToCloudDatabase(booking: BookingRecord): Promise<void> {
   if (!booking || !booking.id) return;
+  assertSupabaseConfigured();
 
-  const cleanId = normalizeBookingIdInput(booking.id) || booking.id;
-  const normalizedBooking: BookingRecord = {
-    ...booking,
-    id: cleanId,
-    bookingId: cleanId,
-    bookingReference: cleanId
-  };
+  const row = mapBookingToSupabaseRow(booking);
 
-  // Always persist immediately to localStorage as well
-  upsertBookingInLocalStorage(normalizedBooking);
+  const { data: updatedRows, error: updateError } = await supabase
+    .from('bookings')
+    .update({
+      customer_name: row.customer_name,
+      customer_phone: row.customer_phone,
+      pickup_location: row.pickup_location,
+      drop_location: row.drop_location,
+      cab_type: row.cab_type,
+      fare: row.fare,
+      payment_status: row.payment_status,
+      booking_status: row.booking_status
+    })
+    .eq('booking_id', row.booking_id)
+    .select();
 
-  const seq = parseSequentialNumberFromBookingId(cleanId);
-  if (seq > 0) {
-    try {
-      const currentSaved = Number(localStorage.getItem(COUNTER_STORAGE_KEY) || '0');
-      if (seq > currentSaved) {
-        localStorage.setItem(COUNTER_STORAGE_KEY, String(seq));
-      }
-    } catch {}
+  if (updateError) {
+    const exactMsg = formatSupabaseError(updateError, 'Failed to update booking in Supabase.');
+    console.error('[Supabase bookings UPDATE failed]', updateError);
+    throw new Error(`Supabase booking update failed: ${exactMsg}`);
   }
 
-  // 1. Persist to Supabase `bookings` table (attempts payment_status: 'PAID' first, then falls back cleanly to exact 17-column schema)
-  const supabasePayload = mapBookingToSupabaseRow(normalizedBooking);
-  const exactBookingCodePayload = {
-    booking_code: supabasePayload.booking_code || cleanId,
-    customer_name: supabasePayload.customer_name,
-    customer_phone: supabasePayload.customer_phone,
-    pickup: supabasePayload.pickup || supabasePayload.pickup_location,
-    drop: supabasePayload.drop || supabasePayload.drop_location,
-    pickup_datetime:
-      supabasePayload.pickup_datetime || `${supabasePayload.trip_date} @ ${supabasePayload.trip_time}`,
-    trip_type: supabasePayload.trip_type,
-    vehicle_type: supabasePayload.vehicle_type,
-    total_fare: supabasePayload.total_fare,
-    advance_paid: supabasePayload.advance_paid,
-    balance_due: supabasePayload.balance_due ?? supabasePayload.remaining_balance,
-    driver_name: supabasePayload.driver_name,
-    driver_phone: supabasePayload.driver_phone,
-    vehicle_model: supabasePayload.vehicle_model || null,
-    vehicle_number: supabasePayload.vehicle_number,
-    status: 'CONFIRMED',
-    created_at: supabasePayload.created_at
-  };
-
-  const bookingWithPaymentStatusPayload = {
-    ...exactBookingCodePayload,
-    payment_status: normalizedBooking.paymentStatus || 'PAID'
-  };
-
-  try {
-    const { error: paidUpsertErr } = await supabase
+  if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+    const { error: insertError } = await supabase
       .from('bookings')
-      .upsert(bookingWithPaymentStatusPayload, { onConflict: 'booking_code' });
+      .insert([row])
+      .select();
 
-    if (paidUpsertErr) {
-      const { error: exactUpsertErr } = await supabase
-        .from('bookings')
-        .upsert(exactBookingCodePayload, { onConflict: 'booking_code' });
-
-      if (exactUpsertErr) {
-        const { error: upsertErr } = await supabase
-          .from('bookings')
-          .upsert(supabasePayload, { onConflict: 'booking_id' });
-
-        if (upsertErr) {
-          const { data: existingRows } = await supabase
-            .from('bookings')
-            .select('booking_id')
-            .eq('booking_id', cleanId)
-            .limit(1);
-
-          if (Array.isArray(existingRows) && existingRows.length > 0) {
-            await supabase
-              .from('bookings')
-              .update(supabasePayload)
-              .eq('booking_id', cleanId);
-          } else {
-            await supabase.from('bookings').insert([exactBookingCodePayload]);
-          }
-        }
-      }
+    if (insertError) {
+      const exactMsg = formatSupabaseError(insertError, 'Failed to insert booking into Supabase.');
+      console.error('[Supabase bookings INSERT failed]', insertError);
+      throw new Error(`Supabase booking insert failed: ${exactMsg}`);
     }
-  } catch (err) {
-    console.warn('Supabase booking persistence notice:', err);
   }
-
-  // 2. Sync with backend /api/bookings best-effort
-  try {
-    fetch('/api/bookings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ booking: normalizedBooking })
-    }).catch(() => {});
-  } catch {}
 }
 
 /**
- * Updates driver assignment details, tolls/taxes, and/or booking status in Supabase `bookings`,
- * backend API, and localStorage.
+ * Updates booking status/details strictly in Supabase `bookings` (no localStorage).
  */
 export async function updateBookingDriverAndStatusInCloud(
   bookingId: string,
   updates: Partial<BookingRecord>,
   existingBooking?: BookingRecord
 ): Promise<BookingRecord | null> {
+  assertSupabaseConfigured();
   const cleanId = normalizeBookingIdInput(bookingId) || bookingId;
-  const localMap = getLocalBookingsMap();
-  let targetBooking: BookingRecord | null = existingBooking
-    ? { ...existingBooking }
-    : localMap.get(cleanId) || null;
+
+  let targetBooking: BookingRecord | null = existingBooking ? { ...existingBooking } : null;
 
   if (!targetBooking) {
-    try {
-      const { data } = await supabase
-        .from('bookings')
-        .select('*')
-        .eq('booking_id', cleanId)
-        .maybeSingle();
-      if (data) {
-        targetBooking = normalizeFirestoreDocToBooking(
-          data as Record<string, any>,
-          cleanId,
-          localMap.get(cleanId)
-        );
-      }
-    } catch {}
+    const { data, error } = await supabase
+      .from('bookings')
+      .select('*')
+      .eq('booking_id', cleanId)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(formatSupabaseError(error, 'Failed to fetch booking from Supabase.'));
+    }
+    if (data) {
+      targetBooking = normalizeFirestoreDocToBooking(data as Record<string, any>, cleanId);
+    }
   }
 
   if (!targetBooking) return null;
@@ -776,12 +729,12 @@ export async function updateBookingDriverAndStatusInCloud(
   const nextStatus = updates.status || targetBooking.status;
   const nextSupabaseStatus =
     nextStatus === 'completed'
-      ? 'Completed'
+      ? 'COMPLETED'
       : nextStatus === 'cancelled'
-      ? 'Cancelled'
-      : updates.driverName || targetBooking.driverName
-      ? 'Confirmed'
-      : targetBooking.supabaseStatus || 'Pending';
+      ? 'CANCELLED'
+      : updates.paymentStatus === 'PAID' || targetBooking.paymentStatus === 'PAID'
+      ? 'CONFIRMED'
+      : String(targetBooking.supabaseStatus || 'PENDING').toUpperCase();
 
   const merged: BookingRecord = {
     ...targetBooking,
@@ -795,26 +748,16 @@ export async function updateBookingDriverAndStatusInCloud(
   };
 
   await saveBookingToCloudDatabase(merged);
-
-  try {
-    await fetch('/api/bookings', {
-      method: 'PATCH',
-      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({
-        id: cleanId,
-        ...updates
-      })
-    });
-  } catch {}
-
   return merged;
 }
 
 /**
- * Dedicated Admin & Customer Supabase Search:
- * Instantly searches Supabase `bookings` table by Booking ID (e.g. SIC2604), phone number, or customer name.
+ * Searches Supabase `bookings` table strictly by booking_id, customer_phone, or customer_name.
+ * No localStorage or mock arrays.
  */
 export async function searchBookingInFirestore(searchQuery: string): Promise<BookingRecord[]> {
+  if (!isSupabaseConfigured) return [];
+
   const rawQuery = String(searchQuery || '').trim();
   if (!rawQuery) {
     return fetchBookingsFromCloudDatabase();
@@ -822,7 +765,6 @@ export async function searchBookingInFirestore(searchQuery: string): Promise<Boo
 
   const normalizedId = normalizeBookingIdInput(rawQuery);
   const cleanDigits = rawQuery.replace(/\D/g, '');
-  const localMap = getLocalBookingsMap();
   const matchedMap = new Map<string, BookingRecord>();
 
   const addRecord = (rec: BookingRecord | undefined | null) => {
@@ -838,45 +780,36 @@ export async function searchBookingInFirestore(searchQuery: string): Promise<Boo
 
   // 1. Direct lookup in Supabase `bookings` by `booking_id`
   if (normalizedId.startsWith('SIC')) {
-    try {
-      const { data } = await supabase
-        .from('bookings')
-        .select('*')
-        .ilike('booking_id', normalizedId)
-        .limit(10);
-      if (Array.isArray(data)) {
-        for (const row of data) {
-          const cleanRowId = normalizeBookingIdInput(row.booking_id);
-          addRecord(
-            normalizeFirestoreDocToBooking(row, cleanRowId, localMap.get(cleanRowId))
-          );
-        }
+    const { data } = await supabase
+      .from('bookings')
+      .select('*')
+      .ilike('booking_id', normalizedId)
+      .limit(10);
+    if (Array.isArray(data)) {
+      for (const row of data) {
+        const cleanRowId = normalizeBookingIdInput(row.booking_id);
+        addRecord(normalizeFirestoreDocToBooking(row, cleanRowId));
       }
-    } catch {}
+    }
   }
 
-  // 2. Phone number lookup in Supabase `bookings` if 10-digit mobile entered
+  // 2. Phone number lookup in Supabase `bookings`
   if (cleanDigits.length >= 10) {
     const phone10 = cleanDigits.slice(-10);
-    try {
-      const { data } = await supabase
-        .from('bookings')
-        .select('*')
-        .ilike('customer_phone', `%${phone10}%`)
-        .order('created_at', { ascending: false })
-        .limit(50);
-      if (Array.isArray(data)) {
-        for (const row of data) {
-          const cleanRowId = normalizeBookingIdInput(row.booking_id);
-          addRecord(
-            normalizeFirestoreDocToBooking(row, cleanRowId, localMap.get(cleanRowId))
-          );
-        }
+    const { data } = await supabase
+      .from('bookings')
+      .select('*')
+      .ilike('customer_phone', `%${phone10}%`)
+      .limit(50);
+    if (Array.isArray(data)) {
+      for (const row of data) {
+        const cleanRowId = normalizeBookingIdInput(row.booking_id);
+        addRecord(normalizeFirestoreDocToBooking(row, cleanRowId));
       }
-    } catch {}
+    }
   }
 
-  // 3. Fallback scan across all Supabase + Server + Local bookings
+  // 3. Fallback search across Supabase `bookings` rows
   if (matchedMap.size === 0) {
     try {
       const allCloud = await fetchBookingsFromCloudDatabase();
@@ -897,7 +830,9 @@ export async function searchBookingInFirestore(searchQuery: string): Promise<Boo
           addRecord(b);
         }
       }
-    } catch {}
+    } catch {
+      // Surface empty match list if SELECT is restricted
+    }
   }
 
   return sortBookingsNewestFirst(Array.from(matchedMap.values()));
@@ -906,13 +841,16 @@ export async function searchBookingInFirestore(searchQuery: string): Promise<Boo
 export const searchBookingInSupabase = searchBookingInFirestore;
 
 /**
- * Real-time Supabase listener (`postgres_changes` on `public.bookings`) + periodic Supabase/API sync
- * so the Customer "My Rides" view, "Booking Confirmed Summary" modal, and Admin Console
- * immediately reflect driver assignments and `status = 'Completed'` invoice unlocks in real time.
+ * Real-time Supabase listener (`postgres_changes` on `public.bookings`) + periodic Supabase sync.
+ * Strictly backed by Supabase — ZERO localStorage or mock arrays.
  */
 export function subscribeToBookingsFromCloudDatabase(
   onUpdate: (bookings: BookingRecord[]) => void
 ): () => void {
+  if (!isSupabaseConfigured) {
+    return () => {};
+  }
+
   const combinedMap = new Map<string, BookingRecord>();
 
   const emitCombined = () => {
@@ -928,117 +866,62 @@ export function subscribeToBookingsFromCloudDatabase(
       combinedMap.set(cleanId, b);
       return;
     }
-    const existingMs =
-      Date.parse(existing.updatedAt || existing.completedAt || existing.createdAt || '') || 0;
-    const nextMs = Date.parse(b.updatedAt || b.completedAt || b.createdAt || '') || 0;
-    const primary = nextMs >= existingMs ? b : existing;
-    const secondary = nextMs >= existingMs ? existing : b;
     combinedMap.set(cleanId, {
-      ...secondary,
-      ...primary,
-      driverName: primary.driverName || secondary.driverName,
-      driverPhone: primary.driverPhone || secondary.driverPhone,
-      driverVehicleModel: primary.driverVehicleModel || secondary.driverVehicleModel,
-      driverVehicleNo: primary.driverVehicleNo || secondary.driverVehicleNo,
-      status:
-        b.status === 'completed' || existing.status === 'completed'
-          ? 'completed'
-          : b.status === 'cancelled' || existing.status === 'cancelled'
-          ? 'cancelled'
-          : primary.status
+      ...existing,
+      ...b,
+      driverName: b.driverName || existing.driverName,
+      driverPhone: b.driverPhone || existing.driverPhone,
+      driverVehicleModel: b.driverVehicleModel || existing.driverVehicleModel,
+      driverVehicleNo: b.driverVehicleNo || existing.driverVehicleNo
     });
   };
 
-  // Seed map from localStorage first
-  const initialLocalMap = getLocalBookingsMap();
-  initialLocalMap.forEach((b) => upsertIntoMap(b));
-
-  // Fetch latest rows from Supabase `bookings` table
-  const syncFromSupabaseAndServer = async () => {
-    const localMap = getLocalBookingsMap();
-    let changed = false;
-
+  const syncFromSupabase = async () => {
     try {
-      const { data, error } = await supabase
-        .from('bookings')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(150);
-
-      if (!error && Array.isArray(data)) {
-        for (const row of data) {
-          const cleanId = normalizeBookingIdInput(row.booking_id);
-          const parsed = normalizeFirestoreDocToBooking(
-            row,
-            cleanId,
-            localMap.get(cleanId) || combinedMap.get(cleanId)
-          );
-          if (parsed) {
-            upsertIntoMap(parsed);
-            upsertBookingInLocalStorage(parsed);
-            changed = true;
-          }
+      const rows = await selectAllBookingsRows(150);
+      combinedMap.clear();
+      for (const row of rows) {
+        const cleanId = normalizeBookingIdInput(row.booking_id || row.id);
+        const parsed = normalizeFirestoreDocToBooking(row, cleanId);
+        if (parsed) {
+          upsertIntoMap(parsed);
         }
       }
-    } catch {}
-
-    try {
-      const res = await fetch('/api/bookings', { headers: getAdminAuthHeaders() });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data?.bookings)) {
-          for (const raw of data.bookings) {
-            const cleanId = normalizeBookingIdInput(raw?.id || raw?.booking_id);
-            const parsed = normalizeFirestoreDocToBooking(
-              raw,
-              cleanId,
-              localMap.get(cleanId) || combinedMap.get(cleanId)
-            );
-            if (parsed) {
-              const prev = combinedMap.get(parsed.id);
-              upsertIntoMap(parsed);
-              if (!prev) {
-                changed = true;
-              }
-            }
-          }
-        }
-      }
-    } catch {}
-
-    if (changed) {
       emitCombined();
+    } catch (err) {
+      console.error('[Supabase bookings sync error]', err);
     }
   };
 
-  // 1. Subscribe to Supabase Realtime changes on `public.bookings`
   const channel = supabase
     .channel(`safar-bookings-live-${Math.random().toString(36).slice(2, 8)}`)
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'bookings' },
       (payload) => {
+        if (payload.eventType === 'DELETE') {
+          const oldRow = payload.old as Record<string, any> | undefined;
+          const deletedId = normalizeBookingIdInput(oldRow?.booking_id || oldRow?.id || '');
+          if (deletedId) {
+            combinedMap.delete(deletedId);
+            emitCombined();
+          }
+          return;
+        }
         const row = (payload.new || payload.old) as Record<string, any> | undefined;
         if (!row) return;
         const cleanId = normalizeBookingIdInput(row.booking_id || row.id);
-        const localMap = getLocalBookingsMap();
-        const parsed = normalizeFirestoreDocToBooking(
-          row,
-          cleanId,
-          localMap.get(cleanId) || combinedMap.get(cleanId)
-        );
+        const parsed = normalizeFirestoreDocToBooking(row, cleanId, combinedMap.get(cleanId));
         if (parsed) {
           upsertIntoMap(parsed);
-          upsertBookingInLocalStorage(parsed);
           emitCombined();
         }
       }
     )
     .subscribe();
 
-  // 2. Run initial fetch and poll every 6 seconds as a resilient fallback
-  syncFromSupabaseAndServer();
-  const pollInterval = setInterval(syncFromSupabaseAndServer, 6000);
+  syncFromSupabase();
+  const pollInterval = setInterval(syncFromSupabase, 10000);
 
   return () => {
     try {
@@ -1049,138 +932,33 @@ export function subscribeToBookingsFromCloudDatabase(
 }
 
 /**
- * Fetches all bookings from Supabase (`bookings` table), `/api/bookings`, and localStorage.
+ * Fetches all bookings strictly from Supabase `bookings` table.
+ * No localStorage or mock arrays.
  */
 export async function fetchBookingsFromCloudDatabase(): Promise<BookingRecord[]> {
+  if (!isSupabaseConfigured) return [];
+
+  const rows = await selectAllBookingsRows(150);
   const resultsMap = new Map<string, BookingRecord>();
-  const localMap = getLocalBookingsMap();
 
-  const addRecord = (rec: BookingRecord | null | undefined) => {
-    if (!rec || !rec.id) return;
-    const cleanId = normalizeBookingIdInput(rec.id) || rec.id;
-    const existing = resultsMap.get(cleanId);
-    if (!existing) {
-      resultsMap.set(cleanId, rec);
-      return;
+  for (const row of rows) {
+    const cleanId = normalizeBookingIdInput(row.booking_id || row.id);
+    const parsed = normalizeFirestoreDocToBooking(row, cleanId);
+    if (parsed) {
+      resultsMap.set(parsed.id, parsed);
     }
-    const existingMs =
-      Date.parse(existing.updatedAt || existing.completedAt || existing.createdAt || '') || 0;
-    const nextMs = Date.parse(rec.updatedAt || rec.completedAt || rec.createdAt || '') || 0;
-    resultsMap.set(
-      cleanId,
-      nextMs >= existingMs ? { ...existing, ...rec } : { ...rec, ...existing }
-    );
-  };
-
-  // 1. Read from Supabase `bookings` table (authoritative cloud source)
-  try {
-    const { data, error } = await supabase
-      .from('bookings')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(150);
-
-    if (!error && Array.isArray(data)) {
-      for (const row of data) {
-        const cleanId = normalizeBookingIdInput(row.booking_id || row.id);
-        const parsed = normalizeFirestoreDocToBooking(
-          row,
-          cleanId,
-          localMap.get(cleanId)
-        );
-        if (parsed) {
-          addRecord(parsed);
-          upsertBookingInLocalStorage(parsed);
-        }
-      }
-    }
-  } catch {}
-
-  // 2. Also read from `/api/bookings` (authenticated admin only)
-  try {
-    const res = await fetch('/api/bookings', { headers: getAdminAuthHeaders() });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data?.bookings)) {
-        for (const raw of data.bookings) {
-          const cleanId = normalizeBookingIdInput(raw?.id || raw?.booking_id);
-          const parsed = normalizeFirestoreDocToBooking(
-            raw,
-            cleanId,
-            localMap.get(cleanId)
-          );
-          if (parsed && !resultsMap.has(parsed.id)) {
-            addRecord(parsed);
-          }
-        }
-      }
-    }
-  } catch {}
-
-  // 3. Also merge localStorage bookings so local state is never lost
-  localMap.forEach((item) => {
-    const parsed = normalizeFirestoreDocToBooking(
-      item as Record<string, any>,
-      item?.id,
-      item
-    );
-    if (parsed && !resultsMap.has(parsed.id)) {
-      addRecord(parsed);
-    }
-  });
+  }
 
   return sortBookingsNewestFirst(Array.from(resultsMap.values()));
 }
 
 /**
- * Persists a PaymentAuditLogRecord to localStorage
- */
-export async function savePaymentAuditLogToCloud(log: PaymentAuditLogRecord): Promise<void> {
-  if (!log || !log.id) return;
-
-  const cleanLog: PaymentAuditLogRecord = {
-    id: String(log.id).slice(0, 80),
-    bookingId:
-      normalizeBookingIdInput(log.bookingId) || String(log.bookingId || 'PENDING').slice(0, 36),
-    customerName: String(log.customerName || 'Guest Passenger').slice(0, 110),
-    customerPhone: String(log.customerPhone || '').replace(/\D/g, '').slice(-10),
-    bookingAmount: Math.max(0, Math.round(Number(log.bookingAmount) || 0)),
-    advanceAmount: Math.max(0, Math.round(Number(log.advanceAmount) || 0)),
-    payableAmount: Math.max(0, Math.round(Number(log.payableAmount) || 0)),
-    razorpayOrderId: String(log.razorpayOrderId || '').slice(0, 80),
-    paymentId: String(log.paymentId || '').slice(0, 80),
-    qrId: String(log.qrId || '').slice(0, 80),
-    paymentMethod: String(log.paymentMethod || 'upi').slice(0, 60),
-    paymentStatus: log.paymentStatus || 'order_created',
-    timestamp: String(log.timestamp || new Date().toISOString()).slice(0, 60),
-    failureReason: String(log.failureReason || '').slice(0, 240),
-    gatewayResponseSummary: String(log.gatewayResponseSummary || '').slice(0, 280),
-    retryAttempts: Math.max(0, Math.round(Number(log.retryAttempts) || 0)),
-    webhookVerified: Boolean(log.webhookVerified)
-  };
-
-  try {
-    const raw = localStorage.getItem(PAYMENT_LOGS_STORAGE_KEY);
-    const list: PaymentAuditLogRecord[] = raw ? JSON.parse(raw) : [];
-    const safeList = Array.isArray(list) ? list : [];
-    const filtered = safeList.filter((item) => item && item.id !== cleanLog.id);
-    filtered.unshift(cleanLog);
-    localStorage.setItem(PAYMENT_LOGS_STORAGE_KEY, JSON.stringify(filtered.slice(0, 200)));
-  } catch {}
-}
-
-/**
- * Fetches Payment Audit Logs from `/api/payment-gateway` and localStorage
+ * Fetches Payment Audit Logs strictly from server `/api/payment-gateway` (no localStorage).
  */
 export async function fetchPaymentAuditLogsFromCloud(
   searchFilter?: string
 ): Promise<PaymentAuditLogRecord[]> {
   const logsMap = new Map<string, PaymentAuditLogRecord>();
-
-  const addLog = (item?: PaymentAuditLogRecord | null) => {
-    if (!item || !item.id) return;
-    logsMap.set(item.id, item);
-  };
 
   try {
     const res = await fetch('/api/payment-gateway', { headers: getAdminAuthHeaders() });
@@ -1188,20 +966,8 @@ export async function fetchPaymentAuditLogsFromCloud(
       const data = await res.json();
       if (Array.isArray(data.logs)) {
         for (const item of data.logs as PaymentAuditLogRecord[]) {
-          addLog(item);
-        }
-      }
-    }
-  } catch {}
-
-  try {
-    const raw = localStorage.getItem(PAYMENT_LOGS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        for (const item of parsed as PaymentAuditLogRecord[]) {
-          if (!logsMap.has(item.id)) {
-            addLog(item);
+          if (item && item.id) {
+            logsMap.set(item.id, item);
           }
         }
       }

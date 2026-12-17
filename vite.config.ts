@@ -13,6 +13,7 @@ dotenv.config({ path: path.resolve(__dirname, '.env') });
 export default defineConfig(({ command }) => {
   return {
     base: '/',
+    envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
     plugins: [
       react(), 
       tailwindcss(),
