@@ -470,7 +470,7 @@ export default function App() {
   const [extraKm, setExtraKm] = useState(0);
   const [waitingMinutes, setWaitingMinutes] = useState(0);
   const [promoCode, setPromoCode] = useState<string>(() =>
-    isDrVijayKumarMatch(currentUser?.name) ? 'FIRST300' : ''
+    isDrVijayKumarMatch(currentUser?.name) ? 'FIRST600' : ''
   );
   const [isPromoApplied, setIsPromoApplied] = useState<boolean>(() =>
     isDrVijayKumarMatch(currentUser?.name)
@@ -479,7 +479,7 @@ export default function App() {
   useEffect(() => {
     if (isDrVijayKumarMatch(currentUser?.name) || isDrVijayKumarMatch(authNotice)) {
       setIsPromoApplied(true);
-      if (!promoCode) setPromoCode('FIRST300');
+      if (!promoCode) setPromoCode('FIRST600');
     }
   }, [currentUser?.name, authNotice]);
 

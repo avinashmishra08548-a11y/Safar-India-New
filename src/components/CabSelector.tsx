@@ -26,10 +26,11 @@ import {
   calculateTripFare,
   computeTripFare,
   FareBreakdown,
+  PROMO_CODE,
   PROMO_DISCOUNT_AMOUNT,
   PROMO_SUCCESS_MESSAGE,
   isDrVijayKumarMatch,
-  isValidFirst300Promo
+  isValidFirst600Promo
 } from '../utils/fareCalculator';
 
 interface CabSelectorProps {
@@ -143,14 +144,14 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
     setExternalIsPromoApplied?.(val);
   };
 
-  // Automatically apply ₹300 discount if currentUser or welcomeMessage matches Dr. Vijay Kumar
+  // Automatically apply ₹600 discount if currentUser or welcomeMessage matches Dr. Vijay Kumar
   useEffect(() => {
     const welcomeOrUserText = `${currentUser?.name || ''} ${welcomeMessage || ''}`.trim();
     if (isDrVijayKumarMatch(welcomeOrUserText)) {
       if (!activePromoApplied) {
         setActivePromoApplied(true);
         if (!activePromoInput) {
-          setActivePromoInput('FIRST300');
+          setActivePromoInput(PROMO_CODE);
         }
       }
       setPromoFeedback({ type: 'success', text: PROMO_SUCCESS_MESSAGE });
@@ -163,19 +164,26 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
     const candidate = (overrideCode !== undefined ? overrideCode : activePromoInput).trim();
     const welcomeOrUserText = `${currentUser?.name || ''} ${welcomeMessage || ''}`.trim();
 
-    if (isValidFirst300Promo(candidate, welcomeOrUserText)) {
-      setActivePromoInput(candidate.toUpperCase() === 'FIRST300' || !candidate ? 'FIRST300' : candidate);
+    if (isValidFirst600Promo(candidate, welcomeOrUserText)) {
+      setActivePromoInput(PROMO_CODE);
       setActivePromoApplied(true);
       setPromoFeedback({ type: 'success', text: PROMO_SUCCESS_MESSAGE });
     } else {
       setActivePromoApplied(false);
       setPromoFeedback({
         type: 'error',
-        text: 'Invalid promo code. Please enter a valid code.'
+        text: `Invalid promo code. Please enter ${PROMO_CODE} for ₹${PROMO_DISCOUNT_AMOUNT} off.`
       });
     }
   };
 
+  const handleRemovePromoCode = () => {
+    setActivePromoInput('');
+    setActivePromoApplied(false);
+    setPromoFeedback(null);
+  };
+
+  const promoCodeValue = activePromoApplied ? PROMO_CODE : '';
   const promoDiscountValue = activePromoApplied ? PROMO_DISCOUNT_AMOUNT : 0;
 
   const sedanVehicleToll = useMemo(
@@ -216,6 +224,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
           : safeEstimatedTollInr,
         estimatedCashTollInr: isLiveServerToll ? sedanVehicleToll.cashCost : 0,
         tollSource: activeTollSource,
+        promoCode: promoCodeValue,
         promoDiscount: promoDiscountValue,
         routeGeometry,
         routeVerified: !requiresManualQuote
@@ -282,6 +291,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
             : safeEstimatedTollInr,
           estimatedCashTollInr: isLiveServerToll ? vehicleToll.cashCost : 0,
           tollSource: activeTollSource,
+          promoCode: promoCodeValue,
           promoDiscount: promoDiscountValue,
           routeGeometry,
           routeVerified: !requiresManualQuote
@@ -492,7 +502,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
             <label htmlFor="booking-summary-promo-input" className="cursor-pointer">
               {currentUser?.name
                 ? `Welcome, ${currentUser.name}! Have a Promo Code?`
-                : 'Have a Promo Code?'}
+                : `Have a Promo Code? Use ${PROMO_CODE} for ₹${PROMO_DISCOUNT_AMOUNT} OFF`}
             </label>
           </div>
           {promoFeedback && (
@@ -517,7 +527,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
             type="text"
             value={activePromoInput}
             onChange={(e) => {
-              setActivePromoInput(e.target.value);
+              setActivePromoInput(e.target.value.toUpperCase());
               if (promoFeedback?.type === 'error') setPromoFeedback(null);
             }}
             onKeyDown={(e) => {
@@ -526,17 +536,27 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                 handleApplyPromoCode();
               }
             }}
-            placeholder="Enter promo code"
+            placeholder={`Enter ${PROMO_CODE}`}
             aria-label="Enter promo code"
             className="flex-1 sm:w-52 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-mono font-bold text-slate-900 uppercase placeholder:normal-case placeholder:font-sans placeholder:font-medium placeholder:text-slate-500 focus:outline-none focus:border-amber-500 focus:bg-white"
           />
-          <button
-            type="button"
-            onClick={() => handleApplyPromoCode()}
-            className="px-4 py-2 rounded-xl bg-sky-700 hover:bg-amber-400 text-white hover:text-slate-950 font-black text-xs transition cursor-pointer shrink-0"
-          >
-            Apply
-          </button>
+          {activePromoApplied ? (
+            <button
+              type="button"
+              onClick={handleRemovePromoCode}
+              className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-black text-xs transition cursor-pointer shrink-0"
+            >
+              Remove
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleApplyPromoCode()}
+              className="px-4 py-2 rounded-xl bg-sky-700 hover:bg-amber-400 text-white hover:text-slate-950 font-black text-xs transition cursor-pointer shrink-0"
+            >
+              Apply
+            </button>
+          )}
         </div>
       </div>
 
@@ -833,6 +853,14 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                       ₹{activeFare.gstAmount.toLocaleString('en-IN')}
                     </span>
                   </div>
+                  {activeFare.promoDiscount > 0 && (
+                    <div className="flex justify-between text-emerald-700 font-bold">
+                      <span>Coupon Discount ({activeFare.promoCodeApplied || PROMO_CODE}):</span>
+                      <span className="font-mono font-black text-emerald-700">
+                        -₹{activeFare.promoDiscount.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  )}
                   <div className="pt-1 border-t border-slate-200/80 flex items-center justify-between text-[10px] text-slate-500">
                     <span>
                       {activeFare.isRegionalPricingActive
@@ -911,14 +939,20 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
               <div className="p-6 pt-4 border-t border-sky-100/80 bg-[#FDFBF7]">
                 <div className="flex items-end justify-between mb-4">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs text-slate-500 line-through font-mono tabular-nums">
-                        ₹{activeFare.originalFare.toLocaleString('en-IN')}
+                        ₹{(activeFare.promoDiscount > 0 ? activeFare.totalFareBeforePromo : activeFare.originalFare).toLocaleString('en-IN')}
                       </span>
-                      <span className="text-[11px] font-extrabold text-emerald-700">
-                        Save ₹{activeFare.discountAmount.toLocaleString('en-IN')} vs{' '}
-                        {activeFare.isRegionalPricingActive ? 'Local Market Avg' : 'Market Aggregator Avg'}
-                      </span>
+                      {activeFare.promoDiscount > 0 ? (
+                        <span className="text-[11px] font-extrabold text-emerald-700">
+                          {PROMO_CODE} Applied (-₹{activeFare.promoDiscount.toLocaleString('en-IN')})
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-extrabold text-emerald-700">
+                          Save ₹{activeFare.discountAmount.toLocaleString('en-IN')} vs{' '}
+                          {activeFare.isRegionalPricingActive ? 'Local Market Avg' : 'Market Aggregator Avg'}
+                        </span>
+                      )}
                     </div>
                     <div className="text-2xl font-black text-slate-900 font-mono tabular-nums tracking-tight">
                       ₹{activeFare.totalFare.toLocaleString('en-IN')}

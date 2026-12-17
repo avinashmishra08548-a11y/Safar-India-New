@@ -133,8 +133,9 @@ export interface FareCalculationResult {
 
 export type FareBreakdown = FareCalculationResult;
 
-export const PROMO_DISCOUNT_AMOUNT = 300;
-export const PROMO_SUCCESS_MESSAGE = '₹300 discount applied successfully';
+export const PROMO_CODE = 'FIRST600';
+export const PROMO_DISCOUNT_AMOUNT = 600;
+export const PROMO_SUCCESS_MESSAGE = 'FIRST600 applied! ₹600 discount unlocked';
 
 export function isDrVijayKumarMatch(text?: string | null): boolean {
   if (!text) return false;
@@ -146,13 +147,13 @@ export function isDrVijayKumarMatch(text?: string | null): boolean {
   return normalized.includes('dr vijay kumar') || normalized.includes('vijay kumar');
 }
 
-export function isValidFirst300Promo(
+export function isValidFirst600Promo(
   codeInput?: string | null,
   customerNameOrWelcome?: string | null
 ): boolean {
   if (codeInput) {
     const cleanCode = String(codeInput).trim().toUpperCase().replace(/\s+/g, '');
-    if (cleanCode === 'FIRST300') return true;
+    if (cleanCode === PROMO_CODE) return true;
     if (isDrVijayKumarMatch(codeInput)) return true;
   }
   if (customerNameOrWelcome && isDrVijayKumarMatch(customerNameOrWelcome)) {
@@ -160,6 +161,9 @@ export function isValidFirst300Promo(
   }
   return false;
 }
+
+/** @deprecated Use isValidFirst600Promo — FIRST300 has been replaced by FIRST600 */
+export const isValidFirst300Promo = isValidFirst600Promo;
 
 // Daily High-Frequency Plains/Metro Hub Cities
 export const DAILY_ROUTE_HUB_KEYWORDS: string[] = [
@@ -3371,14 +3375,19 @@ export function computeTripFare(params: {
     hillTierLabel
   } = computeHillTerrainPricing(tripType, pickupCity, dropCity);
 
+  const cleanPromoInput = String(promoCode || '').trim().toUpperCase().replace(/\s+/g, '');
   const shouldApplyPromo =
     promoDiscount === true ||
-    Number(promoDiscount) >= PROMO_DISCOUNT_AMOUNT ||
-    isValidFirst300Promo(promoCode, customerName);
-  const requestedPromoAmount =
-    Number(promoDiscount) > 0 ? Number(promoDiscount) : shouldApplyPromo ? PROMO_DISCOUNT_AMOUNT : 0;
+    isValidFirst600Promo(promoCode, customerName) ||
+    (!cleanPromoInput && Number(promoDiscount) >= PROMO_DISCOUNT_AMOUNT);
+  const requestedPromoAmount = shouldApplyPromo
+    ? PROMO_DISCOUNT_AMOUNT
+    : !cleanPromoInput && Number(promoDiscount) > 0
+    ? Math.min(PROMO_DISCOUNT_AMOUNT, Math.round(Number(promoDiscount)))
+    : 0;
 
   // Delegate core dynamic pricing + profit protection floor + competitor benchmarking to /lib/pricing engine
+  // Compute clean pre-promo base fare first so FIRST600 deducts the exact ₹600 transparently on every route
   const intel = calculateIntelligentFare(
     {
       tripType,
@@ -3396,7 +3405,7 @@ export function computeTripFare(params: {
       returnTime,
       days: daysCount,
       localPackageId,
-      promoDiscount: requestedPromoAmount,
+      promoDiscount: 0,
       routeGeometry,
       routeVerified
     },
@@ -3564,7 +3573,7 @@ export function computeTripFare(params: {
 
     const protectedRegional = applyCompetitorAdvantageAndProfitProtection({
       preDiscountSubTotal: baseFare + driverAllowance + nightCharges + (intel.statePermitTax || 0) + addonsTotal,
-      promoDiscountRequested: requestedPromoAmount,
+      promoDiscountRequested: 0,
       gstPct,
       billedDistanceKm,
       actualRoadDistanceKm: billedDistanceKm,
@@ -3588,8 +3597,8 @@ export function computeTripFare(params: {
 
     const regionalHimachalEntryFee = Math.max(0, Math.round(Number(intel.himachalEntryFee || 0)));
     gstAmount = protectedRegional.gstAmount;
-    appliedPromoDiscount = protectedRegional.appliedPromoDiscount;
-    totalFareBeforePromo = protectedRegional.totalFare + regionalHimachalEntryFee + appliedPromoDiscount;
+    appliedPromoDiscount = 0;
+    totalFareBeforePromo = protectedRegional.totalFare + regionalHimachalEntryFee;
     totalFare = protectedRegional.totalFare + regionalHimachalEntryFee;
   } else if (addonsTotal > 0) {
     const addonGst = tripType === 'roundtrip' ? 0 : Math.round(addonsTotal * (Number(adminCfg.gstRatePct ?? 5) / 100));
@@ -3686,6 +3695,18 @@ export function computeTripFare(params: {
     totalFare += appliedHighwayToll;
   }
 
+  // Apply official FIRST600 coupon cleanly on the final fare (preserving a ₹499 minimum payable safety floor)
+  if (requestedPromoAmount > 0 && totalFareBeforePromo > 499) {
+    appliedPromoDiscount = Math.min(
+      Math.round(requestedPromoAmount),
+      Math.max(0, totalFareBeforePromo - 499)
+    );
+    totalFare = Math.max(499, totalFareBeforePromo - appliedPromoDiscount);
+  } else {
+    appliedPromoDiscount = 0;
+    totalFare = totalFareBeforePromo;
+  }
+
   const originalMarketFare = Math.max(
     totalFareBeforePromo + 150,
     (intel.competitorBenchmark?.competitorFare || intel.originalFare || totalFareBeforePromo + 185) +
@@ -3708,7 +3729,7 @@ export function computeTripFare(params: {
 
   const advanceFare = Math.round(totalFare * 0.2);
   const balanceDue = Math.max(0, totalFare - advanceFare);
-  const promoCodeApplied = appliedPromoDiscount > 0 ? 'FIRST300' : '';
+  const promoCodeApplied = appliedPromoDiscount > 0 ? PROMO_CODE : '';
 
   const leadBucket = intel.leadTime?.bucket || 'next_day';
   const compatLeadTier =

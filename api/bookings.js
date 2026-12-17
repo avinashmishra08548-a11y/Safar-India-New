@@ -1558,22 +1558,24 @@ export function computeServerTripFare({
 
   const { isHillRoute } = computeServerHillAreaPricing(tripType, pickupCity, dropCity);
 
-  // Check promo eligibility (FIRST300 or explicit promoDiscount)
+  // Check promo eligibility (FIRST600 = flat ₹600 discount; legacy FIRST300 removed)
   const cleanPromoCode = String(promoCode || '').trim().toUpperCase().replace(/\s+/g, '');
   const cleanNameNorm = String(customerName || '').trim().toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ');
   const cleanPromoNorm = String(promoCode || '').trim().toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ');
+  const isFirst600Eligible =
+    cleanPromoCode === 'FIRST600' ||
+    cleanNameNorm.includes('dr vijay kumar') ||
+    cleanNameNorm.includes('vijay kumar') ||
+    cleanPromoNorm.includes('dr vijay kumar') ||
+    cleanPromoNorm.includes('vijay kumar');
   const requestedPromoAmount =
-    Number(promoDiscount) > 0
-      ? Number(promoDiscount)
-      : cleanPromoCode === 'FIRST300' ||
-        cleanNameNorm.includes('dr vijay kumar') ||
-        cleanNameNorm.includes('vijay kumar') ||
-        cleanPromoNorm.includes('dr vijay kumar') ||
-        cleanPromoNorm.includes('vijay kumar')
-      ? 300
+    isFirst600Eligible
+      ? 600
+      : !cleanPromoCode && Number(promoDiscount) > 0
+      ? Math.min(600, Math.round(Number(promoDiscount)))
       : 0;
 
-  // Run the Intelligent Intercity Pricing Engine (always sanitized for public output)
+  // Run the Intelligent Intercity Pricing Engine (compute clean pre-promo base fare first, then deduct FIRST600 cleanly)
   const intel = calculateIntelligentFare(
     {
       tripType,
@@ -1591,8 +1593,8 @@ export function computeServerTripFare({
       returnTime,
       days: computedDaysCount,
       localPackageId,
-      promoCode,
-      promoDiscount: requestedPromoAmount,
+      promoCode: '',
+      promoDiscount: 0,
       routeGeometry,
       routeVerified,
       demandLevel,
@@ -1670,7 +1672,7 @@ export function computeServerTripFare({
 
     const protectedRegional = applyCompetitorAdvantageAndProfitProtection({
       preDiscountSubTotal: baseFare + driverAllowance + nightCharges + intel.statePermitTax + addonsTotal,
-      promoDiscountRequested: requestedPromoAmount,
+      promoDiscountRequested: 0,
       gstPct,
       billedDistanceKm,
       actualRoadDistanceKm: billedDistanceKm,
@@ -1693,8 +1695,8 @@ export function computeServerTripFare({
     });
 
     gstAmount = protectedRegional.gstAmount;
-    appliedPromoDiscount = protectedRegional.appliedPromoDiscount;
-    totalFareBeforePromo = protectedRegional.totalFare + appliedPromoDiscount;
+    appliedPromoDiscount = 0;
+    totalFareBeforePromo = protectedRegional.totalFare;
     totalFare = protectedRegional.totalFare;
   } else if (addonsTotal > 0) {
     const addonGst = tripType === 'roundtrip' ? 0 : Math.round(addonsTotal * (Number(activeConfig.gstRatePct ?? 5) / 100));
@@ -1749,6 +1751,18 @@ export function computeServerTripFare({
   if (appliedHighwayToll > 0) {
     totalFareBeforePromo += appliedHighwayToll;
     totalFare += appliedHighwayToll;
+  }
+
+  // Apply official FIRST600 coupon cleanly on the final fare (preserving a ₹499 minimum payable safety floor)
+  if (requestedPromoAmount > 0 && totalFareBeforePromo > 499) {
+    appliedPromoDiscount = Math.min(
+      Math.round(requestedPromoAmount),
+      Math.max(0, totalFareBeforePromo - 499)
+    );
+    totalFare = Math.max(499, totalFareBeforePromo - appliedPromoDiscount);
+  } else {
+    appliedPromoDiscount = 0;
+    totalFare = totalFareBeforePromo;
   }
 
   const advanceFare = Math.round(totalFare * 0.2);
@@ -1858,17 +1872,26 @@ export function verifyOrderVerificationToken(payload, token, secret) {
 }
 
 // Sequential Booking ID generator state (SIC2601, SIC2602, SIC2603, SIC2604, ...)
-let serverSic26Counter = 4;
+// Synced directly with live Supabase `public.bookings` so every new booking gets a fresh, unique ID.
+let serverSic26Counter = 0;
+
+function extractSic26Sequence(rawId) {
+  const m = String(rawId || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .match(/^SIC26(\d{1,5})$/);
+  if (!m) return 0;
+  const seq = parseInt(m[1], 10);
+  return Number.isFinite(seq) && seq > 0 && seq <= 99999 ? seq : 0;
+}
 
 export function generateServerSequentialBookingId() {
   for (const b of storedBookings) {
     if (b && b.id) {
-      const m = String(b.id).trim().toUpperCase().replace(/[^A-Z0-9]/g, '').match(/^SIC26(\d{1,5})$/);
-      if (m) {
-        const seq = parseInt(m[1], 10);
-        if (Number.isFinite(seq) && seq > serverSic26Counter && seq <= 9000) {
-          serverSic26Counter = seq;
-        }
+      const seq = extractSic26Sequence(b.id);
+      if (seq > serverSic26Counter) {
+        serverSic26Counter = seq;
       }
     }
   }
@@ -1876,76 +1899,63 @@ export function generateServerSequentialBookingId() {
   return `SIC26${String(serverSic26Counter).padStart(2, '0')}`;
 }
 
-// In-memory cache for warm serverless invocations
-let storedBookings = [
-  {
-    id: 'SIC2604',
-    tripType: 'oneway',
-    tripDays: 1,
-    pickupCity: 'Zirakpur, Punjab',
-    dropCity: 'Nagrota Bagwan, India',
-    pickupAddress: 'Zirakpur, Punjab',
-    dropAddress: 'Nagrota Bagwan, Himachal Pradesh, India',
-    pickupDate: '2026-11-07',
-    pickupTime: '03:30 PM',
-    cabId: 'sedan',
-    cabName: 'Comfort Sedan AC (Maruti Suzuki Dzire, Toyota Etios, Hyundai Aura)',
-    distanceKm: 235,
-    baseFare: 1550,
-    driverAllowance: 260,
-    tollsAndTaxes: 0,
-    highwayToll: 0,
-    statePermitTax: 0,
-    hillStationCharge: 160,
-    gstAmount: 99,
-    totalFare: 2069,
-    advancePaid: 414,
-    balanceDue: 1655,
-    paymentMode: 'advance_20',
-    paymentMethod: 'upi_razorpay',
-    transactionId: 'pay_live_captured_2604',
-    customerName: 'Ashish Dhawan',
-    customerPhone: '8080401779',
-    customerEmail: '',
-    status: 'confirmed',
-    createdAt: '2026-11-07T05:08:00.000Z',
-    notes: '20% advance Rs. 414 received via Razorpay. Balance Rs. 1,655 payable to driver during trip (Toll & Parking Extra as per actuals).'
-  },
-  {
-    id: 'SIC2603',
-    tripType: 'oneway',
-    tripDays: 1,
-    pickupCity: 'Delhi NCR',
-    dropCity: 'Agra',
-    pickupAddress: 'T3 IGI Airport, New Delhi',
-    dropAddress: 'Tajganj, Agra, Uttar Pradesh',
-    landmark: 'Taj View Point',
-    pickupDate: '2026-10-18',
-    pickupTime: '08:00 AM',
-    cabId: 'sedan',
-    cabName: 'Sedan AC (Maruti Dzire)',
-    distanceKm: 230,
-    baseFare: 1470,
-    driverAllowance: 260,
-    tollsAndTaxes: 0,
-    highwayToll: 0,
-    statePermitTax: 0,
-    hillStationCharge: 0,
-    gstAmount: 87,
-    totalFare: 1817,
-    advancePaid: 363,
-    balanceDue: 1454,
-    paymentMode: 'advance_20',
-    paymentMethod: 'upi_razorpay',
-    transactionId: 'pay_live_captured_2603',
-    customerName: 'Verified Passenger',
-    customerPhone: '9570571516',
-    customerEmail: 'passenger@safarindiacabs.in',
-    status: 'confirmed',
-    createdAt: '2026-10-17T08:30:00.000Z',
-    notes: '20% advance received via Razorpay. Balance Rs. 1,454 payable to driver at destination (Toll & Parking Extra as per actuals).'
+export async function generateAuthoritativeSequentialBookingId() {
+  let highestSeq = serverSic26Counter;
+
+  for (const b of storedBookings) {
+    if (b && b.id) {
+      const seq = extractSic26Sequence(b.id);
+      if (seq > highestSeq) highestSeq = seq;
+    }
   }
-];
+
+  // Query live Supabase `bookings` table using service-role key (fallback anon) so RLS never hides other customers' IDs
+  const sbUrl = String(
+    process.env.SUPABASE_URL ||
+      process.env.VITE_SUPABASE_URL ||
+      process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const sbKey = String(
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      ''
+  ).trim();
+
+  if (sbUrl && sbKey) {
+    try {
+      const res = await fetch(`${sbUrl}/rest/v1/bookings?select=booking_id&limit=1000`, {
+        method: 'GET',
+        headers: {
+          apikey: sbKey,
+          Authorization: `Bearer ${sbKey}`,
+          'Content-Type': 'application/json'
+        }
+      });
+      if (res.ok) {
+        const rows = await res.json().catch(() => []);
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            const seq = extractSic26Sequence(row?.booking_id);
+            if (seq > highestSeq) highestSeq = seq;
+          }
+        }
+      }
+    } catch {
+      // Fallback gracefully to in-memory counter if Supabase is momentarily unreachable
+    }
+  }
+
+  serverSic26Counter = highestSeq + 1;
+  return `SIC26${String(serverSic26Counter).padStart(2, '0')}`;
+}
+
+// In-memory cache for warm serverless invocations (strictly live records — NO mock/seed bookings)
+let storedBookings = [];
 
 const pendingOrdersById = new Map();
 const verifiedPaymentsById = new Map();
@@ -1955,49 +1965,8 @@ const activeOrdersByBookingKey = new Map();
 const activeQrsByBookingKey = new Map();
 const retryCountsByBookingId = new Map();
 
-// Seed initial verified payment log for SIC2604 & SIC2603 so Admin Panel immediately shows real records
-const paymentAuditLogs = [
-  {
-    id: 'LOG-SIC2604-1',
-    bookingId: 'SIC2604',
-    customerName: 'Ashish Dhawan',
-    customerPhone: '8080401779',
-    customerEmail: '',
-    totalBookingAmount: 2069,
-    advanceAmount: 414,
-    amountInPaise: 41400,
-    razorpayOrderId: 'order_live_sic2604',
-    razorpayPaymentId: 'pay_live_captured_2604',
-    qrId: '',
-    paymentMethod: 'upi_intent',
-    paymentStatus: 'paid',
-    timestamp: '2026-11-07T05:08:00.000Z',
-    failureReason: '',
-    gatewayResponse: 'HTTP 200 OK — Payment captured & HMAC-SHA256 verified',
-    retryAttempts: 0,
-    webhookVerificationStatus: 'verified'
-  },
-  {
-    id: 'LOG-SIC2603-1',
-    bookingId: 'SIC2603',
-    customerName: 'Verified Passenger',
-    customerPhone: '9570571516',
-    customerEmail: 'passenger@safarindiacabs.in',
-    totalBookingAmount: 1817,
-    advanceAmount: 363,
-    amountInPaise: 36300,
-    razorpayOrderId: 'order_live_sic2603',
-    razorpayPaymentId: 'pay_live_captured_2603',
-    qrId: '',
-    paymentMethod: 'upi_razorpay',
-    paymentStatus: 'paid',
-    timestamp: '2026-10-17T08:30:00.000Z',
-    failureReason: '',
-    gatewayResponse: 'HTTP 200 OK — Payment captured & verified',
-    retryAttempts: 0,
-    webhookVerificationStatus: 'verified'
-  }
-];
+// Live payment audit logs (no fake seed records)
+const paymentAuditLogs = [];
 
 export function incrementBookingRetryAttempt(bookingId) {
   const cleanId = String(bookingId || '').trim().toUpperCase();
@@ -3264,7 +3233,7 @@ export default async function handler(req, res) {
       }
 
       if (action === 'next_booking_id') {
-        const nextId = generateServerSequentialBookingId();
+        const nextId = await generateAuthoritativeSequentialBookingId();
         return res.status(200).json({ success: true, bookingId: nextId, counter: serverSic26Counter });
       }
 

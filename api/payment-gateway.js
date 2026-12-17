@@ -701,10 +701,25 @@ export async function handleCashfreeCreateOrder(req, res, body) {
     .replace(/[^A-Z0-9_-]/g, '')
     .slice(0, 18);
 
-  // Prevent duplicate payment order creation for an already verified paid booking
+  // Prevent duplicate payment order creation ONLY if the booking is genuinely PAID in live Supabase or current session
   if (cleanBookingId) {
+    const sbCheck = await fetchSupabaseBookingById(cleanBookingId);
+    const sbRow = sbCheck?.row || null;
+    const sbPayStatus = String(sbRow?.payment_status || '').trim().toUpperCase();
+    const sbBookStatus = String(sbRow?.booking_status || sbRow?.status || '').trim().toUpperCase();
+    if (sbRow && sbPayStatus === 'PAID' && sbBookStatus !== 'CANCELLED') {
+      return res.status(409).json({
+        success: false,
+        alreadyPaid: true,
+        booking_id: cleanBookingId,
+        order_id: sbRow.cashfree_order_id || null,
+        cf_payment_id: sbRow.cf_payment_id || null,
+        error: `Booking ${cleanBookingId} is already paid and confirmed.`
+      });
+    }
+
     const alreadyVerified = getVerifiedBookingById(cleanBookingId);
-    if (alreadyVerified && alreadyVerified.paymentId) {
+    if (alreadyVerified && alreadyVerified.paymentId && (!sbRow || sbPayStatus === 'PAID')) {
       return res.status(409).json({
         success: false,
         alreadyPaid: true,

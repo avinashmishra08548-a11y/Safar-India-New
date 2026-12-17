@@ -338,7 +338,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                     The remaining <strong>80% Balance Payable</strong> amount is paid directly to the assigned chauffeur via Cash or UPI during the trip or upon reaching the destination.
                   </li>
                   <li>
-                    Promotional discount codes (such as <code>FIRST300</code>) apply to eligible bookings and are deducted transparently in the fare summary prior to payment.
+                    Promotional discount codes (such as <code>FIRST600</code>) apply to eligible bookings and are deducted transparently in the fare summary prior to payment.
                   </li>
                 </ul>
               </section>

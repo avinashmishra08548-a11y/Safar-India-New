@@ -21,10 +21,11 @@ import {
   computeTripFare,
   formatINR,
   FareCalculationResult,
+  PROMO_CODE,
   PROMO_DISCOUNT_AMOUNT,
   PROMO_SUCCESS_MESSAGE,
   isDrVijayKumarMatch,
-  isValidFirst300Promo,
+  isValidFirst600Promo,
   buildBookingFareSnapshot
 } from '../utils/fareCalculator';
 import { Coordinates } from '../utils/googleMapsService';
@@ -46,8 +47,7 @@ import {
 import {
   generateNextSequentialBookingId,
   insertPendingBookingInSupabase,
-  markBookingPaidInSupabase,
-  peekNextSequentialBookingId
+  markBookingPaidInSupabase
 } from '../lib/bookingDatabase';
 import {
   markCustomerSearchBooked,
@@ -185,23 +185,28 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [addonAssuredModel, setAddonAssuredModel] = useState(false);
   const [addonPet, setAddonPet] = useState(false);
 
-  // Promo Code & Dr. Vijay Kumar Automatic ₹300 Discount States
+  // Promo Code (FIRST600 = ₹600 Flat Discount)
   const initialPromoApplied = Boolean(
     externalIsPromoApplied ||
-      fareDetails.promoDiscount >= PROMO_DISCOUNT_AMOUNT ||
-      isValidFirst300Promo(externalPromoCode, `${currentUser?.name || ''} ${welcomeMessage || ''}`)
+      fareDetails.promoDiscount > 0 ||
+      isValidFirst600Promo(externalPromoCode, `${currentUser?.name || ''} ${welcomeMessage || ''}`)
   );
   const [promoCodeInput, setPromoCodeInput] = useState<string>(
-    externalPromoCode || (initialPromoApplied ? 'FIRST300' : '')
+    externalPromoCode && isValidFirst600Promo(externalPromoCode)
+      ? PROMO_CODE
+      : initialPromoApplied
+      ? PROMO_CODE
+      : ''
   );
   const [promoApplied, setPromoApplied] = useState<boolean>(initialPromoApplied);
   const [promoStatus, setPromoStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(
     initialPromoApplied ? { type: 'success', message: PROMO_SUCCESS_MESSAGE } : null
   );
 
-  // Stable Booking ID per BookingModal session so retries NEVER create duplicate Booking IDs
-  const [sessionBookingId, setSessionBookingId] = useState<string>(() => peekNextSequentialBookingId());
+  // Stable Booking ID per BookingModal session reserved directly from live Supabase sequence
+  const [sessionBookingId, setSessionBookingId] = useState<string>('');
   const hasReservedSessionIdRef = useRef<boolean>(false);
+  const reservingSessionIdPromiseRef = useRef<Promise<string> | null>(null);
   const insertedBookingIdRef = useRef<string | null>(null);
 
   // Payment choice: 20% advance or 100% full via Cashfree v3 Checkout
@@ -215,43 +220,60 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
   const bottomAlertRef = useRef<HTMLDivElement | null>(null);
 
-  // Sync fields when modal opens with latest props
+  // Sync fields and immediately reserve the next live sequential SIC26XX Booking ID when modal opens
   useEffect(() => {
-    if (isOpen) {
-      if (currentUser?.name) setCustomerName(currentUser.name);
-      if (currentUser?.phone) setCustomerPhone(currentUser.phone);
-      if (currentUser?.email) setCustomerEmail(currentUser.email);
-      setPickupAddress(pickupCity || '');
-      setDropAddress(dropCity || '');
-      setIncludeTollsState(Boolean(externalIncludeTolls ?? (fareDetails.highwayToll > 0)));
-      setReturnDateState(returnDate || pickupDate);
-      setReturnTimeState(returnTime || '06:00 PM');
-      setErrorMessage('');
-      setIsProcessing(false);
-      setCheckoutStep(null);
-      setIsCheckingStatus(false);
-      setLastCashfreeOrderId('');
-      hasReservedSessionIdRef.current = false;
-      insertedBookingIdRef.current = null;
-      setSessionBookingId(peekNextSequentialBookingId());
-    }
+    if (!isOpen) return;
+    let cancelled = false;
+
+    if (currentUser?.name) setCustomerName(currentUser.name);
+    if (currentUser?.phone) setCustomerPhone(currentUser.phone);
+    if (currentUser?.email) setCustomerEmail(currentUser.email);
+    setPickupAddress(pickupCity || '');
+    setDropAddress(dropCity || '');
+    setIncludeTollsState(Boolean(externalIncludeTolls ?? (fareDetails.highwayToll > 0)));
+    setReturnDateState(returnDate || pickupDate);
+    setReturnTimeState(returnTime || '06:00 PM');
+    setErrorMessage('');
+    setIsProcessing(false);
+    setCheckoutStep(null);
+    setIsCheckingStatus(false);
+    setLastCashfreeOrderId('');
+    hasReservedSessionIdRef.current = false;
+    insertedBookingIdRef.current = null;
+    setSessionBookingId('');
+
+    const reservePromise = generateNextSequentialBookingId();
+    reservingSessionIdPromiseRef.current = reservePromise;
+    reservePromise
+      .then((nextId) => {
+        if (cancelled) return;
+        hasReservedSessionIdRef.current = true;
+        setSessionBookingId(nextId);
+      })
+      .catch(() => {
+        // Handled on Pay click if network was briefly unavailable
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, currentUser, pickupCity, dropCity, tripType, externalIncludeTolls, fareDetails.highwayToll, returnDate, pickupDate, returnTime]);
 
-  // Automatically check if user name, welcome message, or external promo matches Dr. Vijay Kumar or FIRST300
+  // Automatically sync if external promo FIRST600 or Dr. Vijay Kumar is active
   useEffect(() => {
     const combinedWelcomeOrName = `${customerName || ''} ${currentUser?.name || ''} ${welcomeMessage || ''}`.trim();
     if (isDrVijayKumarMatch(combinedWelcomeOrName)) {
       setPromoApplied(true);
       setExternalIsPromoApplied?.(true);
       if (!promoCodeInput.trim()) {
-        setPromoCodeInput('FIRST300');
-        setExternalPromoCode?.('FIRST300');
+        setPromoCodeInput(PROMO_CODE);
+        setExternalPromoCode?.(PROMO_CODE);
       }
       setPromoStatus({ type: 'success', message: PROMO_SUCCESS_MESSAGE });
-    } else if (externalIsPromoApplied || fareDetails.promoDiscount >= PROMO_DISCOUNT_AMOUNT) {
+    } else if (externalIsPromoApplied || fareDetails.promoDiscount > 0) {
       setPromoApplied(true);
       if (!promoCodeInput.trim()) {
-        setPromoCodeInput(externalPromoCode || 'FIRST300');
+        setPromoCodeInput(PROMO_CODE);
       }
       setPromoStatus({ type: 'success', message: PROMO_SUCCESS_MESSAGE });
     }
@@ -261,10 +283,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     const rawCode = (codeOverride !== undefined ? codeOverride : promoCodeInput).trim();
     const combinedWelcomeOrName = `${customerName || ''} ${currentUser?.name || ''} ${welcomeMessage || ''}`.trim();
 
-    if (isValidFirst300Promo(rawCode, combinedWelcomeOrName)) {
-      const normalizedDisplayCode = rawCode.toUpperCase() === 'FIRST300' || !rawCode ? 'FIRST300' : rawCode;
-      setPromoCodeInput(normalizedDisplayCode);
-      setExternalPromoCode?.(normalizedDisplayCode);
+    if (isValidFirst600Promo(rawCode, combinedWelcomeOrName)) {
+      setPromoCodeInput(PROMO_CODE);
+      setExternalPromoCode?.(PROMO_CODE);
       setPromoApplied(true);
       setExternalIsPromoApplied?.(true);
       setPromoStatus({ type: 'success', message: PROMO_SUCCESS_MESSAGE });
@@ -273,9 +294,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       setExternalIsPromoApplied?.(false);
       setPromoStatus({
         type: 'error',
-        message: 'Invalid promo code. Please enter a valid code.'
+        message: `Invalid promo code. Please enter ${PROMO_CODE} for ₹${PROMO_DISCOUNT_AMOUNT} off.`
       });
     }
+  };
+
+  const handleRemovePromo = () => {
+    setPromoCodeInput('');
+    setExternalPromoCode?.('');
+    setPromoApplied(false);
+    setExternalIsPromoApplied?.(false);
+    setPromoStatus(null);
   };
 
   // Pre-warm Cashfree v3 Checkout SDK as soon as BookingModal opens
@@ -347,7 +376,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     addonCarrier,
     addonPet,
     addonAssuredModel,
-    promoCode: promoApplied ? 'FIRST300' : '',
+    promoCode: promoApplied ? PROMO_CODE : '',
     promoDiscount: promoApplied ? PROMO_DISCOUNT_AMOUNT : 0,
     customerName,
     routeGeometry,
@@ -448,7 +477,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 ? `HIGHWAY TOLL INCLUDED (₹${activeFare.highwayToll}) · PARKING EXTRA AS PER ACTUALS`
                 : 'HIGHWAY TOLL INCLUDED (₹0) · PARKING EXTRA AS PER ACTUALS'
               : 'TOLL & PARKING EXTRA AS PER ACTUALS',
-            activeFare.promoDiscount > 0 ? `Promo Applied: FIRST300 (-₹${activeFare.promoDiscount})` : '',
+            activeFare.promoDiscount > 0 ? `Promo Applied: ${PROMO_CODE} (-₹${activeFare.promoDiscount})` : '',
             extraKmState > 0 ? `Extra Slider KM Included: +${extraKmState} KM` : '',
             addonCarrier ? 'Add-on: Roof Carrier' : '',
             addonAssuredModel ? 'Add-on: Assured New Model' : '',
@@ -638,7 +667,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     if (hasReservedSessionIdRef.current && sessionBookingId) {
       return sessionBookingId;
     }
-    const reservedId = await generateNextSequentialBookingId();
+    const reservedId = reservingSessionIdPromiseRef.current
+      ? await reservingSessionIdPromiseRef.current
+      : await generateNextSequentialBookingId();
+    reservingSessionIdPromiseRef.current = null;
     hasReservedSessionIdRef.current = true;
     setSessionBookingId(reservedId);
     return reservedId;
@@ -696,18 +728,23 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     setProcessingStatus('Saving your booking to Supabase...');
 
     try {
-      const bookingId = await getOrReserveSessionBookingId();
-      const preCheckoutDraft = buildCurrentBookingDraft(bookingId, 'UPI / QR');
+      let bookingId = await getOrReserveSessionBookingId();
+      let preCheckoutDraft = buildCurrentBookingDraft(bookingId, 'UPI / QR');
 
       // RULE 1, 2, 3: Insert the booking directly into Supabase `bookings` table with
       // exact columns and default PENDING statuses BEFORE launching Cashfree checkout.
       // If Supabase INSERT fails, abort immediately and display the exact error message on screen.
       if (insertedBookingIdRef.current !== bookingId) {
-        await insertPendingBookingInSupabase({
+        const insertedRow = await insertPendingBookingInSupabase({
           ...preCheckoutDraft,
           paymentStatus: 'PENDING',
           supabaseStatus: 'PENDING'
         });
+        if (insertedRow?.booking_id && insertedRow.booking_id !== bookingId) {
+          bookingId = insertedRow.booking_id;
+          setSessionBookingId(bookingId);
+          preCheckoutDraft = buildCurrentBookingDraft(bookingId, 'UPI / QR');
+        }
         insertedBookingIdRef.current = bookingId;
       }
 
@@ -829,7 +866,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   Confirm Cab Booking &amp; Payment
                 </h3>
                 <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-100 border border-amber-300 text-amber-900 font-mono font-black text-[11px]">
-                  ID: {sessionBookingId}
+                  ID: {sessionBookingId || 'Generating...'}
                 </span>
               </div>
               <p className="text-[11px] sm:text-xs text-slate-500 font-medium truncate">
@@ -1067,6 +1104,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   <span className="font-mono font-bold text-slate-900">{formatINR(activeFare.addonsTotal)}</span>
                 </div>
               )}
+              {activeFare.promoDiscount > 0 && (
+                <div className="flex justify-between text-emerald-700 font-bold">
+                  <span>Coupon Discount ({activeFare.promoCodeApplied || PROMO_CODE}):</span>
+                  <span className="font-mono font-black text-emerald-700">
+                    -{formatINR(activeFare.promoDiscount)}
+                  </span>
+                </div>
+              )}
             </div>
             <div className="pt-1 border-t border-slate-100 text-[10px] font-semibold text-emerald-700">
               {activeFare.cancellationPolicy || 'Free cancellation up to 6 hours before pickup'}
@@ -1081,7 +1126,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 className="font-bold text-slate-800 flex items-center gap-1.5 text-[11px] sm:text-xs"
               >
                 <Tag className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                <span>Have a Promo Code?</span>
+                <span>Have a Promo Code? (Use {PROMO_CODE})</span>
               </label>
 
               <div className="flex items-center gap-2">
@@ -1091,7 +1136,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   type="text"
                   value={promoCodeInput}
                   onChange={(e) => {
-                    setPromoCodeInput(e.target.value);
+                    setPromoCodeInput(e.target.value.toUpperCase());
                     if (promoStatus?.type === 'error') setPromoStatus(null);
                   }}
                   onKeyDown={(e) => {
@@ -1100,17 +1145,27 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                       handleApplyPromo();
                     }
                   }}
-                  placeholder="Enter promo code"
+                  placeholder={`Enter ${PROMO_CODE}`}
                   aria-label="Promo code"
-                  className="flex-1 sm:w-48 bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-slate-900 uppercase placeholder:normal-case placeholder:font-sans placeholder:font-medium focus:outline-none focus:border-amber-500"
+                  className="flex-1 sm:w-44 bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-slate-900 uppercase placeholder:normal-case placeholder:font-sans placeholder:font-medium focus:outline-none focus:border-amber-500"
                 />
-                <button
-                  type="button"
-                  onClick={() => handleApplyPromo()}
-                  className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-amber-400 text-white hover:text-slate-950 font-black text-xs transition cursor-pointer shrink-0"
-                >
-                  Apply
-                </button>
+                {promoApplied ? (
+                  <button
+                    type="button"
+                    onClick={handleRemovePromo}
+                    className="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-black text-xs transition cursor-pointer shrink-0"
+                  >
+                    Remove
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleApplyPromo()}
+                    className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-amber-400 text-white hover:text-slate-950 font-black text-xs transition cursor-pointer shrink-0"
+                  >
+                    Apply
+                  </button>
+                )}
               </div>
             </div>
 

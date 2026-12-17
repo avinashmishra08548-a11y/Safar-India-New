@@ -158,20 +158,46 @@ export function peekNextSequentialBookingId(bookingsList?: BookingRecord[]): str
 }
 
 /**
- * Generates the next unique sequential Booking ID (e.g., SIC2601, SIC2602)
- * strictly by inspecting existing `booking_id` values in the Supabase `bookings` table.
+ * Generates the next unique sequential Booking ID (e.g., SIC2605, SIC2606, ...)
+ * by asking the authoritative server endpoint (backed by live Supabase `bookings` via service role)
+ * and falling back to direct Supabase query if needed.
  */
 export async function generateNextSequentialBookingId(
   bookingsList?: BookingRecord[]
 ): Promise<string> {
   const knownHighest = getHighestKnownSequence(bookingsList);
 
+  // 1. Primary: Authoritative server-side Supabase sequence lookup (bypasses RLS and prevents concurrent collisions)
+  if (typeof fetch !== 'undefined') {
+    try {
+      const apiRes = await fetch('/api/bookings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'next_booking_id' })
+      });
+      if (apiRes.ok) {
+        const apiJson = await apiRes.json().catch(() => null);
+        const serverId = normalizeBookingIdInput(String(apiJson?.bookingId || ''));
+        const serverSeq = parseSequentialNumberFromBookingId(serverId);
+        if (serverId && serverSeq > 0) {
+          if (serverSeq <= knownHighest) {
+            return formatSequentialBookingId(knownHighest + 1);
+          }
+          return serverId;
+        }
+      }
+    } catch {
+      // Fall through to direct Supabase query
+    }
+  }
+
+  // 2. Fallback: Direct Supabase `bookings` lookup
   if (isSupabaseConfigured) {
     try {
       const { data, error } = await supabase
         .from('bookings')
         .select('booking_id')
-        .limit(300);
+        .limit(1000);
 
       if (!error && Array.isArray(data)) {
         let highestRemote = knownHighest;
@@ -687,66 +713,102 @@ async function selectAllBookingsRows(limit = 150): Promise<Record<string, any>[]
  *
  * Throws the exact Supabase error message on failure — NEVER uses localStorage or mock fallbacks.
  */
+function isDuplicateKeySupabaseError(error: unknown): boolean {
+  const errObj = error as { code?: string; message?: string } | null;
+  const code = String(errObj?.code || '').trim();
+  const msg = String(errObj?.message || '').toLowerCase();
+  return code === '23505' || msg.includes('duplicate key') || msg.includes('already exists');
+}
+
 export async function insertPendingBookingInSupabase(
   booking: BookingRecord
 ): Promise<SupabaseBookingRow> {
   assertSupabaseConfigured();
 
-  const coreRow = mapBookingToSupabaseRow(booking, {
-    payment_status: 'PENDING',
-    booking_status: 'PENDING'
-  });
+  let currentBooking = { ...booking };
 
-  if (!coreRow.booking_id) {
-    throw new Error('Cannot insert booking: booking_id is required.');
-  }
-  if (!coreRow.customer_name) {
-    throw new Error('Cannot insert booking: customer_name is required.');
-  }
-  if (!coreRow.customer_phone || coreRow.customer_phone.length < 10) {
-    throw new Error('Cannot insert booking: valid 10-digit customer_phone is required.');
-  }
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const coreRow = mapBookingToSupabaseRow(currentBooking, {
+      payment_status: 'PENDING',
+      booking_status: 'PENDING'
+    });
 
-  const extendedRow = buildExtendedSupabaseBookingPayload(booking, coreRow);
-
-  const firstAttempt = await supabase
-    .from('bookings')
-    .insert([extendedRow])
-    .select();
-
-  if (!firstAttempt.error) {
-    return (Array.isArray(firstAttempt.data) && firstAttempt.data[0]
-      ? (firstAttempt.data[0] as SupabaseBookingRow)
-      : coreRow);
-  }
-
-  // Only retry with strict 9 columns if an optional extended column doesn't exist in this Supabase table
-  if (isUnknownColumnSupabaseError(firstAttempt.error)) {
-    const strictAttempt = await supabase
-      .from('bookings')
-      .insert([coreRow])
-      .select();
-
-    if (!strictAttempt.error) {
-      return (Array.isArray(strictAttempt.data) && strictAttempt.data[0]
-        ? (strictAttempt.data[0] as SupabaseBookingRow)
-        : coreRow);
+    if (!coreRow.booking_id) {
+      throw new Error('Cannot insert booking: booking_id is required.');
+    }
+    if (!coreRow.customer_name) {
+      throw new Error('Cannot insert booking: customer_name is required.');
+    }
+    if (!coreRow.customer_phone || coreRow.customer_phone.length < 10) {
+      throw new Error('Cannot insert booking: valid 10-digit customer_phone is required.');
     }
 
-    const exactStrictMessage = formatSupabaseError(
-      strictAttempt.error,
+    const extendedRow = buildExtendedSupabaseBookingPayload(currentBooking, coreRow);
+
+    const firstAttempt = await supabase
+      .from('bookings')
+      .insert([extendedRow])
+      .select();
+
+    if (!firstAttempt.error) {
+      return Array.isArray(firstAttempt.data) && firstAttempt.data[0]
+        ? (firstAttempt.data[0] as SupabaseBookingRow)
+        : coreRow;
+    }
+
+    // If booking_id already exists in Supabase (e.g. concurrent customer), reserve the next sequential ID and retry cleanly
+    if (isDuplicateKeySupabaseError(firstAttempt.error) && attempt < 3) {
+      const nextId = await generateNextSequentialBookingId([currentBooking]);
+      currentBooking = {
+        ...currentBooking,
+        id: nextId,
+        bookingId: nextId,
+        bookingReference: nextId
+      };
+      continue;
+    }
+
+    // Only retry with strict 9 columns if an optional extended column doesn't exist in this Supabase table
+    if (isUnknownColumnSupabaseError(firstAttempt.error)) {
+      const strictAttempt = await supabase
+        .from('bookings')
+        .insert([coreRow])
+        .select();
+
+      if (!strictAttempt.error) {
+        return Array.isArray(strictAttempt.data) && strictAttempt.data[0]
+          ? (strictAttempt.data[0] as SupabaseBookingRow)
+          : coreRow;
+      }
+
+      if (isDuplicateKeySupabaseError(strictAttempt.error) && attempt < 3) {
+        const nextId = await generateNextSequentialBookingId([currentBooking]);
+        currentBooking = {
+          ...currentBooking,
+          id: nextId,
+          bookingId: nextId,
+          bookingReference: nextId
+        };
+        continue;
+      }
+
+      const exactStrictMessage = formatSupabaseError(
+        strictAttempt.error,
+        'Supabase failed to insert booking row.'
+      );
+      console.error('[Supabase bookings strict INSERT failed]', strictAttempt.error);
+      throw new Error(`Supabase booking insert failed: ${exactStrictMessage}`);
+    }
+
+    const exactMessage = formatSupabaseError(
+      firstAttempt.error,
       'Supabase failed to insert booking row.'
     );
-    console.error('[Supabase bookings strict INSERT failed]', strictAttempt.error);
-    throw new Error(`Supabase booking insert failed: ${exactStrictMessage}`);
+    console.error('[Supabase bookings INSERT failed]', firstAttempt.error);
+    throw new Error(`Supabase booking insert failed: ${exactMessage}`);
   }
 
-  const exactMessage = formatSupabaseError(
-    firstAttempt.error,
-    'Supabase failed to insert booking row.'
-  );
-  console.error('[Supabase bookings INSERT failed]', firstAttempt.error);
-  throw new Error(`Supabase booking insert failed: ${exactMessage}`);
+  throw new Error('Supabase booking insert failed: could not allocate a unique Booking ID.');
 }
 
 /**
