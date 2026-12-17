@@ -46,6 +46,8 @@ import {
 } from './utils/cashfreeService';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from './utils/whatsapp';
 import {
+  cancelBookingWithRefundApi,
+  CancelBookingApiResult,
   fetchBookingsFromCloudDatabase,
   markBookingPaidInSupabase,
   saveBookingToCloudDatabase,
@@ -1193,7 +1195,15 @@ export default function App() {
 
           if (!verifyRes.supabase_updated && resolvedBookingId) {
             try {
-              await markBookingPaidInSupabase(resolvedBookingId);
+              const draftForSync = pendingRecord?.bookingDraft;
+              await markBookingPaidInSupabase(resolvedBookingId, {
+                totalFare: draftForSync?.totalFare,
+                advancePaid:
+                  verifyRes.order_amount ?? draftForSync?.advancePaid,
+                balanceDue: draftForSync?.balanceDue,
+                cashfreeOrderId: returnedOrderId,
+                cfPaymentId: verifyRes.cf_payment_id || returnedOrderId
+              });
             } catch (dbErr: any) {
               if (!cancelled) {
                 setCashfreeReturnBanner({
@@ -1273,22 +1283,52 @@ export default function App() {
     };
   }, []);
 
-  const handleCancelBooking = (bookingId: string) => {
-    if (!currentUser?.phone) return;
-    const cleanUserPhone = sanitize10DigitPhone(currentUser.phone);
-    let cancelledRecord: BookingRecord | null = null;
-    // Strict ownership verification: only allow cancelling own booking
-    setAllBookings(prev => prev.map(b => {
-      if (b.id === bookingId && sanitize10DigitPhone(b.customerPhone) === cleanUserPhone) {
-        const updated: BookingRecord = { ...b, status: 'cancelled' };
-        cancelledRecord = updated;
-        return updated;
-      }
-      return b;
-    }));
-    if (cancelledRecord) {
-      saveBookingToCloudDatabase(cancelledRecord).catch(() => {});
+  const handleCancelBooking = async (
+    bookingId: string,
+    reason?: string
+  ): Promise<CancelBookingApiResult> => {
+    if (!currentUser?.phone) {
+      throw new Error('Please sign in with your registered mobile number to cancel a booking.');
     }
+    const cleanUserPhone = sanitize10DigitPhone(currentUser.phone);
+    const targetBooking = allBookings.find(
+      (b) => b.id === bookingId && sanitize10DigitPhone(b.customerPhone) === cleanUserPhone
+    );
+    if (!targetBooking) {
+      throw new Error(`Booking ${bookingId} was not found under your verified mobile number.`);
+    }
+
+    const result = await cancelBookingWithRefundApi({
+      bookingId: targetBooking.id,
+      customerPhone: cleanUserPhone,
+      reason: reason || 'Customer requested cancellation',
+      cashfreeOrderId: targetBooking.cashfreeOrderId
+    });
+
+    setAllBookings((prev) =>
+      prev.map((b) => {
+        if (b.id !== targetBooking.id) return b;
+        return {
+          ...b,
+          status: 'cancelled',
+          supabaseStatus: 'Cancelled',
+          balanceDue: 0,
+          paymentStatus: result.payment_status || b.paymentStatus,
+          cancellationReason: result.cancellation_reason || reason,
+          cancelledAt: result.cancelled_at || new Date().toISOString(),
+          cancellationFee: result.policy?.cancellation_fee ?? b.cancellationFee,
+          refundAmount: result.refund?.amount ?? result.policy?.refund_amount ?? 0,
+          refundStatus: result.refund?.status || 'CANCELLED',
+          refundId: result.refund?.refund_id || undefined,
+          cfRefundId: result.refund?.cf_refund_id || undefined,
+          refundEta: result.refund?.eta,
+          refundMessage: result.refund?.message,
+          updatedAt: new Date().toISOString()
+        };
+      })
+    );
+
+    return result;
   };
 
   const handlePopularRouteClick = (route: PopularRouteDeal) => {

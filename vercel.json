@@ -100,6 +100,10 @@
       "destination": "/api/payment-gateway?endpoint=cashfree-webhook"
     },
     {
+      "source": "/api/cashfree/cancel-booking",
+      "destination": "/api/payment-gateway?endpoint=cashfree-cancel-booking"
+    },
+    {
       "source": "/api/booking-notifications",
       "destination": "/api/send-booking-sms?endpoint=booking-notifications"
     },

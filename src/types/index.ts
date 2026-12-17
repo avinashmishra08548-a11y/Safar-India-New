@@ -110,6 +110,15 @@ export interface BookingRecord {
   extraTollCharges?: number;
   otherSurcharges?: number;
   completedAt?: string;
+  cancellationReason?: string;
+  cancelledAt?: string;
+  cancellationFee?: number;
+  refundAmount?: number;
+  refundStatus?: string;
+  refundId?: string;
+  cfRefundId?: string;
+  refundEta?: string;
+  refundMessage?: string;
   pickupCoords?: { lat: number; lng: number };
   dropCoords?: { lat: number; lng: number };
   routeProvider?: string;

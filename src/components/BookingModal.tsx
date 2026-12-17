@@ -532,10 +532,16 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         transactionId: paymentId
       };
 
-      // RULE 4: Ensure the exact booking row in Supabase has payment_status = 'PAID' and booking_status = 'CONFIRMED'
+      // RULE 4: Ensure the exact booking row in Supabase has payment_status = 'PAID', booking_status = 'CONFIRMED', and accurate advance/balance
       if (!paymentMeta?.supabaseUpdated) {
         try {
-          await markBookingPaidInSupabase(finalConfirmedBooking.id);
+          await markBookingPaidInSupabase(finalConfirmedBooking.id, {
+            totalFare: finalConfirmedBooking.totalFare,
+            advancePaid: finalConfirmedBooking.advancePaid,
+            balanceDue: finalConfirmedBooking.balanceDue,
+            cashfreeOrderId: finalConfirmedBooking.cashfreeOrderId,
+            cfPaymentId: finalConfirmedBooking.transactionId
+          });
         } catch (dbErr: any) {
           const exactDbError =
             dbErr?.message ||

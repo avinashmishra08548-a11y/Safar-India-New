@@ -22,10 +22,19 @@ import {
   Phone,
   Navigation,
   KeyRound,
-  Check
+  Check,
+  XCircle,
+  RotateCcw,
+  Ban,
+  Info
 } from 'lucide-react';
 import { BookingRecord, CustomerUser } from '../types';
 import { formatINR } from '../utils/fareCalculator';
+import { CancelBookingApiResult } from '../lib/bookingDatabase';
+import {
+  evaluateCancellationPolicy,
+  formatHoursRemainingLabel
+} from '../utils/cancellationPolicy';
 import {
   generateBookingInvoicePdf,
   shareBookingInvoicePdf,
@@ -39,13 +48,21 @@ import {
   sanitize10DigitPhone
 } from '../utils/smsService';
 
+const CANCELLATION_REASONS = [
+  'Change of travel plans',
+  'Trip postponed / rescheduled',
+  'Booked wrong date, time, or route',
+  'Found alternative transport',
+  'Other personal reason'
+];
+
 interface MyBookingsViewProps {
   currentUser: CustomerUser | null;
   bookings: BookingRecord[];
   onOpenLogin: () => void;
   onLoginSuccess?: (user: CustomerUser) => void;
   onSelectBookingForInvoice: (booking: BookingRecord) => void;
-  onCancelBooking: (bookingId: string) => void;
+  onCancelBooking: (bookingId: string, reason?: string) => Promise<CancelBookingApiResult>;
   onNavigateToBooking: () => void;
   onTrackBookingOnMap?: (booking: BookingRecord) => void;
 }
@@ -63,6 +80,17 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   const [filterStatus, setFilterStatus] = useState<'all' | 'confirmed' | 'completed' | 'cancelled'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [cancelModalId, setCancelModalId] = useState<string | null>(null);
+  const [cancelReason, setCancelReason] = useState<string>(CANCELLATION_REASONS[0]);
+  const [isCancelling, setIsCancelling] = useState<boolean>(false);
+  const [cancelError, setCancelError] = useState<string>('');
+  const [cancelSuccessBanner, setCancelSuccessBanner] = useState<{
+    bookingId: string;
+    refundAmount: number;
+    refundStatus: string;
+    refundRef?: string | null;
+    message: string;
+    eta: string;
+  } | null>(null);
   const [downloadingBookingId, setDownloadingBookingId] = useState<string | null>(null);
   const [expandedPdfBookingId, setExpandedPdfBookingId] = useState<string | null>(null);
   const [billActionNotice, setBillActionNotice] = useState<{ id: string; text: string } | null>(null);
@@ -245,6 +273,50 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
 
   const completedCount = bookings.filter((b) => b.status === 'completed').length;
   const activeCount = bookings.filter((b) => b.status === 'confirmed').length;
+  const cancelledCount = bookings.filter((b) => b.status === 'cancelled').length;
+
+  const cancelModalBooking = cancelModalId
+    ? bookings.find((b) => b.id === cancelModalId) || null
+    : null;
+  const cancelPolicyPreview = cancelModalBooking
+    ? evaluateCancellationPolicy(cancelModalBooking)
+    : null;
+
+  const handleOpenCancelModal = (bookingId: string) => {
+    setCancelReason(CANCELLATION_REASONS[0]);
+    setCancelError('');
+    setIsCancelling(false);
+    setCancelModalId(bookingId);
+  };
+
+  const handleConfirmCancelRide = async () => {
+    if (!cancelModalId || isCancelling) return;
+    setIsCancelling(true);
+    setCancelError('');
+    try {
+      const res = await onCancelBooking(cancelModalId, cancelReason);
+      setCancelSuccessBanner({
+        bookingId: res.booking_id || cancelModalId,
+        refundAmount: Number(res.refund?.amount ?? res.policy?.refund_amount ?? 0),
+        refundStatus: String(res.refund?.status || 'CANCELLED'),
+        refundRef: res.refund?.cf_refund_id || res.refund?.refund_id || null,
+        message:
+          res.refund?.message ||
+          `Booking ${cancelModalId} has been cancelled permanently.`,
+        eta:
+          res.refund?.eta ||
+          'UPI: Instant to 24–48 hrs · Cards / NetBanking: 3–5 business days'
+      });
+      setCancelModalId(null);
+      setFilterStatus('cancelled');
+    } catch (err: any) {
+      setCancelError(
+        err?.message || 'Unable to cancel booking right now. Please try again.'
+      );
+    } finally {
+      setIsCancelling(false);
+    }
+  };
 
   const handleShareWhatsApp = async (b: BookingRecord) => {
     setDownloadingBookingId(b.id);
@@ -525,21 +597,66 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5 shrink-0">
-          <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5 text-center backdrop-blur-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0">
+          <div className="bg-white/10 border border-white/15 rounded-2xl px-3 py-2.5 text-center backdrop-blur-xs">
             <div className="text-base sm:text-lg font-black text-white tabular-nums">{bookings.length}</div>
             <div className="text-[10px] font-bold uppercase tracking-wide text-slate-200">Total Rides</div>
           </div>
-          <div className="bg-emerald-400/15 border border-emerald-300/30 rounded-2xl px-3.5 py-2.5 text-center backdrop-blur-xs">
+          <div className="bg-emerald-400/15 border border-emerald-300/30 rounded-2xl px-3 py-2.5 text-center backdrop-blur-xs">
             <div className="text-base sm:text-lg font-black text-emerald-200 tabular-nums">{completedCount}</div>
             <div className="text-[10px] font-bold uppercase tracking-wide text-emerald-200/90">Completed</div>
           </div>
-          <div className="bg-amber-400/15 border border-amber-300/30 rounded-2xl px-3.5 py-2.5 text-center backdrop-blur-xs">
+          <div className="bg-amber-400/15 border border-amber-300/30 rounded-2xl px-3 py-2.5 text-center backdrop-blur-xs">
             <div className="text-base sm:text-lg font-black text-amber-300 tabular-nums">{activeCount}</div>
             <div className="text-[10px] font-bold uppercase tracking-wide text-amber-200/90">Upcoming</div>
           </div>
+          <div className="bg-rose-400/15 border border-rose-300/30 rounded-2xl px-3 py-2.5 text-center backdrop-blur-xs">
+            <div className="text-base sm:text-lg font-black text-rose-200 tabular-nums">{cancelledCount}</div>
+            <div className="text-[10px] font-bold uppercase tracking-wide text-rose-200/90">Cancelled</div>
+          </div>
         </div>
       </div>
+
+      {/* Cancellation & Refund Confirmation Banner */}
+      {cancelSuccessBanner && (
+        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-950 shadow-xs space-y-2 animate-in fade-in">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <RotateCcw className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="space-y-1 text-xs">
+                <div className="font-black text-sm text-emerald-950">
+                  Booking {cancelSuccessBanner.bookingId} Cancelled
+                  {cancelSuccessBanner.refundAmount > 0
+                    ? ` · Refund of ${formatINR(cancelSuccessBanner.refundAmount)} ${
+                        cancelSuccessBanner.refundStatus === 'PROCESSED'
+                          ? 'Processed'
+                          : cancelSuccessBanner.refundStatus === 'INITIATED'
+                          ? 'Initiated via Cashfree'
+                          : 'Queued (24–48 hrs)'
+                      }`
+                    : ''}
+                </div>
+                <p className="text-emerald-900 font-medium leading-relaxed">
+                  {cancelSuccessBanner.message}
+                </p>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-bold text-emerald-800 pt-0.5">
+                  {cancelSuccessBanner.refundRef && (
+                    <span>Refund Ref: {cancelSuccessBanner.refundRef}</span>
+                  )}
+                  <span>Timeline: {cancelSuccessBanner.eta}</span>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCancelSuccessBanner(null)}
+              className="text-xs font-extrabold text-emerald-800 hover:text-emerald-950 px-2 py-1 rounded-lg hover:bg-emerald-100 cursor-pointer shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Light-Theme Segmented Filter Tabs & Search Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs">
@@ -547,7 +664,8 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           {[
             { id: 'all' as const, label: `All Rides (${bookings.length})` },
             { id: 'completed' as const, label: `Completed (${completedCount})` },
-            { id: 'confirmed' as const, label: `Upcoming (${activeCount})` }
+            { id: 'confirmed' as const, label: `Upcoming (${activeCount})` },
+            { id: 'cancelled' as const, label: `Cancelled (${cancelledCount})` }
           ].map((tab) => (
             <button
               key={tab.id}
@@ -555,7 +673,9 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               onClick={() => setFilterStatus(tab.id)}
               className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-extrabold transition cursor-pointer ${
                 filterStatus === tab.id
-                  ? 'bg-white text-slate-950 shadow-xs border border-slate-200/80'
+                  ? tab.id === 'cancelled'
+                    ? 'bg-rose-600 text-white shadow-xs border border-rose-600'
+                    : 'bg-white text-slate-950 shadow-xs border border-slate-200/80'
                   : 'text-slate-600 hover:text-slate-950'
               }`}
             >
@@ -603,8 +723,17 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         <div className="space-y-4">
           {filteredBookings.map((b) => {
             const isCompleted = b.status === 'completed';
+            const isCancelled = b.status === 'cancelled';
             const isDownloading = downloadingBookingId === b.id;
-            const gstAmount = b.gstAmount ?? Math.round((b.baseFare || b.totalFare) * 0.05);
+            const safeTotalFare = Math.max(0, Math.round(Number(b.totalFare || 0)));
+            const safeAdvancePaid = Math.min(
+              safeTotalFare,
+              Math.max(0, Math.round(Number(b.advancePaid || 0)))
+            );
+            const safeBalanceDue =
+              isCompleted || isCancelled ? 0 : Math.max(0, safeTotalFare - safeAdvancePaid);
+            const hasValidDistance = Number(b.distanceKm || 0) > 1;
+            const gstAmount = b.gstAmount ?? Math.round((b.baseFare || safeTotalFare) * 0.05);
             const rawTolls = b.tollsAndTaxes || 0;
             const highwayToll =
               b.highwayToll !== undefined
@@ -632,7 +761,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               b.baseFare ||
               Math.max(
                 0,
-                b.totalFare -
+                safeTotalFare -
                   gstAmount -
                   rawTolls -
                   parkingCharge -
@@ -653,15 +782,32 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
             const documentRefNumber = isCompleted ? `INV-SIC${cleanIdSuffix}` : `VCR-SIC${cleanIdSuffix}`;
             const boardingPin = computeRideBoardingPin(b.id);
             const isDriverAssigned = Boolean(b.driverName);
-            const paymentStatusLabel =
-              isCompleted || b.balanceDue === 0
-                ? 'Paid in Full'
-                : `20% Advance Paid · ₹${b.advancePaid}`;
+            const computedRefundAmt =
+              b.refundAmount !== undefined
+                ? Math.max(0, Math.round(Number(b.refundAmount)))
+                : safeAdvancePaid;
+            const paymentStatusLabel = isCancelled
+              ? computedRefundAmt > 0
+                ? b.refundStatus === 'PROCESSED' || b.paymentStatus === 'REFUNDED'
+                  ? `Refunded · ${formatINR(computedRefundAmt)}`
+                  : b.refundStatus === 'INITIATED' || b.paymentStatus === 'REFUND_INITIATED'
+                  ? `Cashfree Refund Initiated · ${formatINR(computedRefundAmt)}`
+                  : `Refund Queued (24–48h) · ${formatINR(computedRefundAmt)}`
+                : 'Cancelled'
+              : isCompleted || (safeBalanceDue === 0 && safeAdvancePaid > 0)
+              ? `Paid in Full · ${formatINR(safeTotalFare)}`
+              : safeAdvancePaid > 0
+              ? `Advance Paid · ${formatINR(safeAdvancePaid)} · Balance ${formatINR(safeBalanceDue)}`
+              : 'Payment Pending';
 
             return (
               <div
                 key={b.id}
-                className="bg-white border border-slate-200/90 hover:border-sky-300 rounded-3xl p-5 sm:p-6 transition shadow-xs space-y-4"
+                className={`bg-white border rounded-3xl p-5 sm:p-6 transition shadow-xs space-y-4 ${
+                  isCancelled
+                    ? 'border-rose-200/90 bg-rose-50/15'
+                    : 'border-slate-200/90 hover:border-sky-300'
+                }`}
               >
                 {/* Clean Light Header Row: Booking ID, Metadata & Single Crisp Status */}
                 <div className="flex flex-wrap items-start sm:items-center justify-between gap-2.5 border-b border-slate-100 pb-3.5">
@@ -687,7 +833,15 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                     <div className="text-xs font-medium text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span>{b.pickupDate} · {b.pickupTime}</span>
                       <span className="text-slate-300">·</span>
-                      <span className={isCompleted || b.balanceDue === 0 ? 'text-emerald-700 font-bold' : 'text-sky-800 font-semibold'}>
+                      <span
+                        className={
+                          isCancelled
+                            ? 'text-rose-700 font-bold'
+                            : isCompleted || (safeBalanceDue === 0 && safeAdvancePaid > 0)
+                            ? 'text-emerald-700 font-bold'
+                            : 'text-sky-800 font-semibold'
+                        }
+                      >
                         {paymentStatusLabel}
                       </span>
                     </div>
@@ -707,8 +861,9 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                       </span>
                     )}
                     {b.status === 'cancelled' && (
-                      <span className="text-[11px] bg-rose-50 text-rose-700 border border-rose-200 px-3 py-1 rounded-xl font-extrabold">
-                        Cancelled
+                      <span className="inline-flex items-center gap-1.5 text-[11px] bg-rose-50 text-rose-700 border border-rose-200 px-3 py-1 rounded-xl font-extrabold">
+                        <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                        <span>Cancelled</span>
                       </span>
                     )}
                   </div>
@@ -790,16 +945,18 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                       <Clock className="w-4 h-4 text-amber-600 shrink-0" />
                       <span>Pickup Time: {b.pickupTime}</span>
                     </div>
-                    <div className="text-xs text-slate-600 font-semibold">
-                      Billed Distance:{' '}
-                      <strong className="text-slate-900">
-                        {b.distanceKm} KM
-                        {b.actualOdometerKm && b.actualOdometerKm > b.distanceKm
-                          ? ` (Actual Odometer: ${b.actualOdometerKm} KM)`
-                          : ''}
-                      </strong>
-                    </div>
-                    {b.driverName && (
+                    {hasValidDistance && (
+                      <div className="text-xs text-slate-600 font-semibold">
+                        Billed Distance:{' '}
+                        <strong className="text-slate-900">
+                          {b.distanceKm} KM
+                          {b.actualOdometerKm && b.actualOdometerKm > b.distanceKm
+                            ? ` (Actual Odometer: ${b.actualOdometerKm} KM)`
+                            : ''}
+                        </strong>
+                      </div>
+                    )}
+                    {b.driverName && !isCancelled && (
                       <div className="pt-1 text-[11px] text-emerald-800 font-bold flex items-center gap-1">
                         <Phone className="w-3 h-3 text-emerald-600 shrink-0" />
                         <span>
@@ -809,10 +966,10 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                     )}
                   </div>
 
-                  {/* Itemized Fare Breakup Box (Base Fare, Driver Bata, Highway Toll, State Permit Tax, Hill Charge, Post-Trip Adjustments, GST) */}
+                  {/* Itemized Fare Breakup Box */}
                   <div className="lg:col-span-4 bg-slate-50 p-3.5 rounded-2xl border border-slate-200 space-y-1.5">
                     <div className="flex justify-between items-center text-slate-600">
-                      <span>Base Cab Fare ({b.distanceKm} KM):</span>
+                      <span>{hasValidDistance ? `Base Cab Fare (${b.distanceKm} KM):` : 'Base Cab Fare:'}</span>
                       <span className="font-mono font-bold text-slate-900">
                         {formatINR(baseFareAmount)}
                       </span>
@@ -883,22 +1040,93 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                     </div>
                     <div className="flex justify-between items-center border-t border-slate-200 pt-1.5">
                       <span className="font-extrabold text-slate-950">
-                        {isCompleted ? 'Final GST Invoice Total:' : 'Estimated Total Fare:'}
+                        {isCompleted
+                          ? 'Final GST Invoice Total:'
+                          : isCancelled
+                          ? 'Original Trip Fare:'
+                          : 'Total Trip Fare:'}
                       </span>
-                      <span className="text-sm font-black font-mono text-slate-950">{formatINR(b.totalFare)}</span>
+                      <span className="text-sm font-black font-mono text-slate-950">{formatINR(safeTotalFare)}</span>
                     </div>
                     <div className="flex justify-between items-center text-[11px] pt-0.5">
                       <span className="text-emerald-700 font-bold">
-                        {isCompleted ? `Paid in Full: ${formatINR(b.totalFare)}` : `Advance Paid: ${formatINR(b.advancePaid)}`}
+                        {isCompleted
+                          ? `Paid in Full: ${formatINR(safeTotalFare)}`
+                          : `Advance Paid: ${formatINR(safeAdvancePaid)}`}
                       </span>
-                      <span className="font-bold text-amber-800">
-                        {isCompleted ? 'Balance: ₹0 (Settled)' : `Balance: ${formatINR(b.balanceDue)}`}
+                      <span className={`font-bold ${isCancelled ? 'text-rose-700' : 'text-amber-800'}`}>
+                        {isCompleted
+                          ? 'Balance: ₹0 (Settled)'
+                          : isCancelled
+                          ? `Refund: ${formatINR(computedRefundAmt)}`
+                          : `Balance: ${formatINR(safeBalanceDue)}`}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                {/* Live Driver & Cab Assignment Updates Card */}
+                {/* Cancelled Ride Refund Status Card OR Live Driver & Cab Assignment Card */}
+                {isCancelled ? (
+                  <div className="p-4 rounded-2xl bg-rose-50/70 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-rose-700">
+                          <Ban className="w-3.5 h-3.5" />
+                          <span>Ride Cancelled</span>
+                        </span>
+                        {computedRefundAmt > 0 && (
+                          <span
+                            className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md border ${
+                              b.refundStatus === 'PROCESSED' || b.paymentStatus === 'REFUNDED'
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : 'bg-amber-100 text-amber-900 border-amber-300'
+                            }`}
+                          >
+                            {b.refundStatus === 'PROCESSED' || b.paymentStatus === 'REFUNDED'
+                              ? 'Refund Credited'
+                              : b.refundStatus === 'INITIATED' || b.paymentStatus === 'REFUND_INITIATED'
+                              ? 'Cashfree Refund Initiated'
+                              : 'Refund Queued (24–48 hrs)'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-slate-800 font-semibold">
+                        {b.refundMessage ||
+                          (computedRefundAmt > 0
+                            ? `Refund of ${formatINR(computedRefundAmt)} will be credited to your original UPI / Bank / Card via Cashfree within 24–48 hours (UPI) or 3–5 business days (Cards).`
+                            : 'Booking cancelled. No pending balance payable.')}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 font-medium">
+                        {b.cancellationReason && (
+                          <span>
+                            <strong className="text-slate-800">Reason:</strong> {b.cancellationReason}
+                          </span>
+                        )}
+                        {b.cancellationFee !== undefined && b.cancellationFee > 0 && (
+                          <span>
+                            <strong className="text-slate-800">Cancellation Fee:</strong>{' '}
+                            {formatINR(b.cancellationFee)}
+                          </span>
+                        )}
+                        {(b.cfRefundId || b.refundId) && (
+                          <span className="font-mono">
+                            <strong className="text-slate-800 font-sans">Refund Ref:</strong>{' '}
+                            {b.cfRefundId || b.refundId}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <a
+                        href="tel:+919570571516"
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 font-extrabold text-xs flex items-center gap-1.5 transition"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        <span>Refund Helpdesk</span>
+                      </a>
+                    </div>
+                  </div>
+                ) : (
                 <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                   {b.driverName ? (
                     <>
@@ -932,7 +1160,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {onTrackBookingOnMap && b.status !== 'cancelled' && (
+                        {onTrackBookingOnMap && (
                           <button
                             type="button"
                             onClick={() => onTrackBookingOnMap(b)}
@@ -971,7 +1199,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
-                        {onTrackBookingOnMap && b.status !== 'cancelled' && (
+                        {onTrackBookingOnMap && (
                           <button
                             type="button"
                             onClick={() => onTrackBookingOnMap(b)}
@@ -992,6 +1220,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                     </>
                   )}
                 </div>
+                )}
 
                 {/* Inline A4 Final GST Invoice PDF Sheet Preview (ONLY when COMPLETED) */}
                 {isCompleted && expandedPdfBookingId === b.id && (
@@ -1098,7 +1327,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                     {b.status === 'confirmed' && (
                       <button
                         type="button"
-                        onClick={() => setCancelModalId(b.id)}
+                        onClick={() => handleOpenCancelModal(b.id)}
                         className="min-h-[42px] px-3 py-2 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl font-bold transition cursor-pointer"
                       >
                         Cancel Booking
@@ -1112,39 +1341,151 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         </div>
       )}
 
-      {/* Cancel Confirmation Modal */}
-      {cancelModalId && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl">
-            <div className="text-center space-y-2">
-              <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto border border-rose-200">
-                <AlertTriangle className="w-6 h-6" />
+      {/* Enterprise Cancellation & 6-Hour Cashfree Refund Modal */}
+      {cancelModalId && cancelModalBooking && cancelPolicyPreview && (
+        <div
+          className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[10060] flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isCancelling) {
+              setCancelModalId(null);
+            }
+          }}
+        >
+          <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl my-auto">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 border border-rose-200">
+                <AlertTriangle className="w-5 h-5" />
               </div>
-              <h4 className="text-base font-black text-slate-950">Cancel Cab Booking?</h4>
-              <p className="text-xs text-slate-600">
-                Booking ID: <strong className="text-amber-700 font-mono">{cancelModalId}</strong>
-                <br />
-                Cancellations made more than 6 hours prior to scheduled pickup are eligible for 100% advance refund.
-              </p>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-base font-black text-slate-950">Cancel Cab Booking</h4>
+                  <span className="text-[11px] font-mono font-black px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300">
+                    {cancelModalBooking.id}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 mt-0.5 font-medium">
+                  {cancelModalBooking.pickupCity} → {cancelModalBooking.dropCity} ·{' '}
+                  {cancelModalBooking.pickupDate} {cancelModalBooking.pickupTime}
+                </p>
+              </div>
             </div>
 
-            <div className="flex gap-2.5">
+            {/* 6-Hour Refund Eligibility Policy Box */}
+            <div
+              className={`p-3.5 rounded-2xl border text-xs space-y-2 ${
+                cancelPolicyPreview.eligibleFullRefund
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                  : 'bg-amber-50 border-amber-200 text-amber-950'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-black">{cancelPolicyPreview.policyTitle}</span>
+                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-white/80 border border-black/10 shrink-0">
+                  {formatHoursRemainingLabel(cancelPolicyPreview.hoursUntilPickup)}
+                </span>
+              </div>
+              <p className="leading-relaxed font-medium opacity-90">
+                {cancelPolicyPreview.policySummary}
+              </p>
+
+              <div className="bg-white/90 rounded-xl p-2.5 border border-black/10 space-y-1 font-semibold">
+                <div className="flex justify-between text-slate-600">
+                  <span>Amount Paid Online:</span>
+                  <span className="font-mono font-bold text-slate-900">
+                    {formatINR(cancelPolicyPreview.advancePaid)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>Cancellation Fee:</span>
+                  <span className="font-mono font-bold text-rose-700">
+                    {cancelPolicyPreview.cancellationFee > 0
+                      ? `-${formatINR(cancelPolicyPreview.cancellationFee)}`
+                      : '₹0 (Free)'}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-slate-200 pt-1 text-slate-950 font-black">
+                  <span>Refund to Original Source:</span>
+                  <span className="font-mono text-emerald-700 text-sm">
+                    {formatINR(cancelPolicyPreview.refundAmount)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* How Cashfree Refund Works */}
+            {cancelPolicyPreview.refundAmount > 0 && (
+              <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-[11px] text-sky-950 flex items-start gap-2">
+                <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+                <div className="space-y-0.5 leading-relaxed">
+                  <div className="font-extrabold">Automatic Cashfree Refund Process</div>
+                  <div>
+                    Refund is sent directly back to your original UPI / GPay / PhonePe / Bank / Card — no bank details needed.{' '}
+                    <strong>{cancelPolicyPreview.refundTimeline}</strong>.
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Reason Selector */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="cancel-reason-select"
+                className="block text-xs font-bold text-slate-700"
+              >
+                Reason for Cancellation
+              </label>
+              <select
+                id="cancel-reason-select"
+                value={cancelReason}
+                disabled={isCancelling}
+                onChange={(e) => setCancelReason(e.target.value)}
+                className="w-full min-h-[44px] bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-rose-500 focus:bg-white"
+              >
+                {CANCELLATION_REASONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {cancelError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-bold flex items-start gap-2"
+              >
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{cancelError}</span>
+              </div>
+            )}
+
+            <div className="flex gap-2.5 pt-1">
               <button
                 type="button"
+                disabled={isCancelling}
                 onClick={() => setCancelModalId(null)}
-                className="flex-1 min-h-[46px] py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer"
+                className="flex-1 min-h-[46px] py-2.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 Keep Booking
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  onCancelBooking(cancelModalId);
-                  setCancelModalId(null);
-                }}
-                className="flex-1 min-h-[46px] py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+                disabled={isCancelling}
+                onClick={handleConfirmCancelRide}
+                className="flex-1 min-h-[46px] py-2.5 bg-rose-600 hover:bg-rose-700 disabled:bg-rose-400 text-white rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                Yes, Cancel Ride
+                {isCancelling ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>Cancelling...</span>
+                  </>
+                ) : (
+                  <span>
+                    {cancelPolicyPreview.refundAmount > 0
+                      ? `Cancel & Refund ${formatINR(cancelPolicyPreview.refundAmount)}`
+                      : 'Yes, Cancel Ride'}
+                  </span>
+                )}
               </button>
             </div>
           </div>

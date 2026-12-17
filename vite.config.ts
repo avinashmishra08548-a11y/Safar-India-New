@@ -64,6 +64,7 @@ export default defineConfig(({ command }) => {
                   urlPath === '/api/cashfree/create-order' ||
                   urlPath === '/api/cashfree/verify-order' ||
                   urlPath === '/api/cashfree/webhook' ||
+                  urlPath === '/api/cashfree/cancel-booking' ||
                   urlPath === '/api/payment-gateway'
                 ) {
                   handlerMod = await import('./api/payment-gateway.js');

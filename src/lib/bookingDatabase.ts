@@ -9,7 +9,7 @@ const SERIES_PREFIX = `SIC${SERIES_YEAR_CODE}`; // 'SIC26'
 export const supabaseClient: SupabaseClient = supabase;
 
 /**
- * Exact Supabase `bookings` table schema:
+ * Exact Supabase `bookings` table core columns:
  * booking_id, customer_name, customer_phone, pickup_location, drop_location,
  * cab_type, fare, payment_status (default 'PENDING'), booking_status (default 'PENDING')
  */
@@ -23,6 +23,33 @@ export interface SupabaseBookingRow {
   fare: number;
   payment_status: string;
   booking_status: string;
+}
+
+export interface CancelBookingApiResult {
+  success: boolean;
+  booking_id?: string;
+  booking_status?: string;
+  payment_status?: string;
+  cancellation_reason?: string;
+  cancelled_at?: string;
+  policy?: {
+    eligible_full_refund: boolean;
+    hours_before_pickup: number | null;
+    advance_paid: number;
+    cancellation_fee: number;
+    refund_amount: number;
+    summary: string;
+  };
+  refund?: {
+    status: string;
+    refund_id?: string | null;
+    cf_refund_id?: string | null;
+    amount: number;
+    mode: string;
+    eta: string;
+    message: string;
+  };
+  error?: string;
 }
 
 /**
@@ -47,6 +74,18 @@ export function formatSupabaseError(error: unknown, fallback = 'Supabase operati
     .map((p) => String(p || '').trim())
     .filter(Boolean);
   return parts.length > 0 ? parts.join(' — ') : fallback;
+}
+
+function isUnknownColumnSupabaseError(error: unknown): boolean {
+  const errObj = error as { code?: string; message?: string } | null;
+  const code = String(errObj?.code || '').trim();
+  const msg = String(errObj?.message || '').toLowerCase();
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    msg.includes('could not find the') ||
+    (msg.includes('column') && msg.includes('does not exist'))
+  );
 }
 
 /**
@@ -149,7 +188,6 @@ export async function generateNextSequentialBookingId(
     }
   }
 
-  // Unique fallback when SELECT is restricted (e.g. insert-only RLS): SIC26 + last 4 digits of timestamp
   const suffix = String(Date.now()).slice(-4);
   return `${SERIES_PREFIX}${suffix}`;
 }
@@ -205,17 +243,24 @@ export function mapBookingToSupabaseRow(
 
   let bookingStatus = overrides?.booking_status;
   if (!bookingStatus) {
-    const rawStatus = String(booking.supabaseStatus || booking.status || 'PENDING')
-      .trim()
-      .toUpperCase();
-    if (rawStatus === 'COMPLETED') {
-      bookingStatus = 'COMPLETED';
-    } else if (rawStatus === 'CANCELLED') {
+    // Check primary status first so explicit 'cancelled' / 'completed' transitions are never overridden by stale supabaseStatus
+    if (booking.status === 'cancelled') {
       bookingStatus = 'CANCELLED';
-    } else if (rawStatus === 'CONFIRMED') {
-      bookingStatus = 'CONFIRMED';
+    } else if (booking.status === 'completed') {
+      bookingStatus = 'COMPLETED';
     } else {
-      bookingStatus = 'PENDING';
+      const rawStatus = String(booking.supabaseStatus || booking.status || 'PENDING')
+        .trim()
+        .toUpperCase();
+      if (rawStatus === 'COMPLETED') {
+        bookingStatus = 'COMPLETED';
+      } else if (rawStatus === 'CANCELLED') {
+        bookingStatus = 'CANCELLED';
+      } else if (rawStatus === 'CONFIRMED') {
+        bookingStatus = 'CONFIRMED';
+      } else {
+        bookingStatus = 'PENDING';
+      }
     }
   }
 
@@ -239,8 +284,46 @@ export function mapBookingToSupabaseRow(
 }
 
 /**
- * Normalizes a Supabase `bookings` row (supporting the exact 9 columns and any optional extra columns)
- * into a BookingRecord for UI rendering.
+ * Builds the extended payload matching the live Supabase `bookings` table columns
+ * so `total_fare`, `advance_paid`, `remaining_balance`, `trip_date`, `trip_time`,
+ * `toll_charges`, `state_tax`, and `status` stay 100% mathematically consistent with `fare`.
+ */
+function buildExtendedSupabaseBookingPayload(
+  booking: BookingRecord,
+  coreRow: SupabaseBookingRow
+): Record<string, any> {
+  const totalFare = coreRow.fare;
+  const isPaid = coreRow.payment_status === 'PAID';
+  const isCompleted = coreRow.booking_status === 'COMPLETED';
+  const isCancelled = coreRow.booking_status === 'CANCELLED';
+
+  const advancePaid = isCompleted
+    ? totalFare
+    : isPaid
+    ? Math.min(totalFare, Math.max(0, Math.round(Number(booking.advancePaid || 0))))
+    : 0;
+  const remainingBalance =
+    isCompleted || isCancelled ? 0 : Math.max(0, totalFare - advancePaid);
+
+  return {
+    ...coreRow,
+    total_fare: totalFare,
+    advance_paid: advancePaid,
+    remaining_balance: remainingBalance,
+    trip_type: String(booking.tripType || 'oneway'),
+    vehicle_type: coreRow.cab_type,
+    trip_date: String(booking.pickupDate || new Date().toISOString().slice(0, 10)),
+    trip_time: String(booking.pickupTime || '08:00 AM'),
+    toll_charges: Math.max(0, Math.round(Number(booking.highwayToll || 0))),
+    state_tax: Math.max(0, Math.round(Number(booking.statePermitTax || 0))),
+    status: coreRow.booking_status
+  };
+}
+
+/**
+ * Normalizes a Supabase `bookings` row into a mathematically consistent BookingRecord.
+ * Enforces: `advancePaid + balanceDue === totalFare` for all active bookings so mismatched
+ * legacy columns (like `remaining_balance: 2728` vs `fare: 1299`) can NEVER corrupt the UI.
  */
 export function normalizeFirestoreDocToBooking(
   rawData: Record<string, any> | undefined | null,
@@ -265,30 +348,32 @@ export function normalizeFirestoreDocToBooking(
   const nowIso = new Date().toISOString();
   const createdAt = String(rawData.created_at || rawData.createdAt || existingLocal?.createdAt || nowIso);
 
-  const rawBookingStatusStr = String(
-    rawData.booking_status ||
-      rawData.status ||
-      existingLocal?.supabaseStatus ||
-      existingLocal?.status ||
-      'PENDING'
-  ).trim();
-  const rawStatusLower = rawBookingStatusStr.toLowerCase();
+  // Check BOTH `booking_status` and `status` so cancellations/completions in either column are honored
+  const bookingStatusCol = String(rawData.booking_status || '').trim().toLowerCase();
+  const legacyStatusCol = String(rawData.status || '').trim().toLowerCase();
+  const existingStatusCol = String(existingLocal?.supabaseStatus || existingLocal?.status || '').trim().toLowerCase();
 
-  const status: 'confirmed' | 'completed' | 'cancelled' =
-    rawStatusLower === 'completed'
-      ? 'completed'
-      : rawStatusLower === 'cancelled'
-      ? 'cancelled'
-      : 'confirmed';
+  let status: 'confirmed' | 'completed' | 'cancelled' = 'confirmed';
+  let supabaseStatus: 'Pending' | 'Confirmed' | 'Completed' | 'Cancelled' = 'Pending';
 
-  const supabaseStatus: 'Pending' | 'Confirmed' | 'Completed' | 'Cancelled' =
-    rawStatusLower === 'completed'
-      ? 'Completed'
-      : rawStatusLower === 'cancelled'
-      ? 'Cancelled'
-      : rawStatusLower === 'confirmed'
-      ? 'Confirmed'
-      : 'Pending';
+  if (bookingStatusCol === 'cancelled' || legacyStatusCol === 'cancelled') {
+    status = 'cancelled';
+    supabaseStatus = 'Cancelled';
+  } else if (bookingStatusCol === 'completed' || legacyStatusCol === 'completed') {
+    status = 'completed';
+    supabaseStatus = 'Completed';
+  } else if (
+    bookingStatusCol === 'confirmed' ||
+    legacyStatusCol === 'confirmed' ||
+    legacyStatusCol === 'driver_assigned' ||
+    existingStatusCol === 'confirmed'
+  ) {
+    status = 'confirmed';
+    supabaseStatus = 'Confirmed';
+  } else {
+    status = 'confirmed';
+    supabaseStatus = 'Pending';
+  }
 
   const paymentStatus = String(
     rawData.payment_status || rawData.paymentStatus || existingLocal?.paymentStatus || 'PENDING'
@@ -296,44 +381,53 @@ export function normalizeFirestoreDocToBooking(
     .trim()
     .toUpperCase();
 
+  // Authoritative fare: prefer exact `fare` column first, then `total_fare`
+  const rawFareCol = Number(rawData.fare);
+  const rawTotalFareCol = Number(rawData.total_fare ?? rawData.totalFare);
   const totalFare = Math.max(
     0,
     Math.round(
-      Number(
-        rawData.fare ??
-          rawData.total_fare ??
-          rawData.totalFare ??
-          existingLocal?.totalFare ??
-          0
-      )
+      Number.isFinite(rawFareCol) && rawFareCol > 0
+        ? rawFareCol
+        : Number.isFinite(rawTotalFareCol) && rawTotalFareCol > 0
+        ? rawTotalFareCol
+        : Number(existingLocal?.totalFare || 0)
     )
   );
-  const advancePaid = Math.max(
-    0,
-    Math.round(
-      Number(
-        rawData.advance_paid ??
-          rawData.advancePaid ??
-          existingLocal?.advancePaid ??
-          (paymentStatus === 'PAID' ? totalFare : 0)
-      )
-    )
-  );
+
+  // Authoritative advance paid — strictly bounded to [0, totalFare]
+  const rawAdvance = Number(rawData.advance_paid ?? rawData.advancePaid ?? existingLocal?.advancePaid ?? 0);
+  const rawRemaining =
+    rawData.remaining_balance !== undefined && rawData.remaining_balance !== null
+      ? Number(rawData.remaining_balance)
+      : rawData.balance_due !== undefined && rawData.balance_due !== null
+      ? Number(rawData.balance_due)
+      : null;
+
+  let advancePaid = 0;
+  if (status === 'completed') {
+    advancePaid = totalFare;
+  } else if (Number.isFinite(rawAdvance) && rawAdvance > 0 && rawAdvance <= totalFare) {
+    advancePaid = Math.round(rawAdvance);
+  } else if (Number.isFinite(rawAdvance) && rawAdvance > totalFare && totalFare > 0) {
+    // Legacy row had corrupted advance_paid (e.g., 2728) higher than fare (1299)
+    advancePaid = totalFare;
+  } else if (paymentStatus === 'PAID' || paymentStatus === 'REFUND_INITIATED' || paymentStatus === 'REFUNDED' || paymentStatus === 'REFUND_PENDING') {
+    // Legacy PAID row where advance_paid wasn't recorded: if remaining_balance was explicitly 0, full fare was paid; otherwise 20% advance
+    if (rawRemaining === 0 && totalFare > 0) {
+      advancePaid = totalFare;
+    } else if (totalFare > 0) {
+      advancePaid = Math.round(totalFare * 0.2);
+    }
+  } else {
+    advancePaid = 0;
+  }
+
+  // Strictly enforce mathematical integrity: balanceDue = totalFare - advancePaid (0 for completed/cancelled)
   const balanceDue =
-    status === 'completed'
+    status === 'completed' || status === 'cancelled'
       ? 0
-      : Math.max(
-          0,
-          Math.round(
-            Number(
-              rawData.remaining_balance ??
-                rawData.balance_due ??
-                rawData.balanceDue ??
-                existingLocal?.balanceDue ??
-                Math.max(0, totalFare - advancePaid)
-            )
-          )
-        );
+      : Math.max(0, totalFare - advancePaid);
 
   const highwayToll = Math.max(
     0,
@@ -444,6 +538,9 @@ export function normalizeFirestoreDocToBooking(
     ? (rawTripType as BookingRecord['tripType'])
     : 'oneway';
 
+  const rawDist = Number(rawData.distance_km ?? rawData.distanceKm ?? existingLocal?.distanceKm ?? 0);
+  const distanceKm = Number.isFinite(rawDist) && rawDist > 1 ? Math.round(rawDist) : 0;
+
   return {
     ...(existingLocal || {}),
     id: cleanId,
@@ -463,7 +560,7 @@ export function normalizeFirestoreDocToBooking(
     ),
     cabId,
     cabName: cabType,
-    distanceKm: Math.max(1, Number(rawData.distance_km ?? rawData.distanceKm ?? existingLocal?.distanceKm ?? 1)),
+    distanceKm,
     baseFare,
     driverAllowance,
     tollsAndTaxes,
@@ -474,13 +571,13 @@ export function normalizeFirestoreDocToBooking(
     hillStationCharge: Number(rawData.hillStationCharge ?? existingLocal?.hillStationCharge ?? 0),
     gstAmount,
     totalFare,
-    advancePaid: status === 'completed' ? totalFare : advancePaid,
+    advancePaid,
     balanceDue,
     paymentMode:
       rawData.paymentMode ||
       rawData.payment_mode ||
       existingLocal?.paymentMode ||
-      (balanceDue === 0 ? 'full' : 'advance_20'),
+      (advancePaid >= totalFare && totalFare > 0 ? 'full' : 'advance_20'),
     paymentMethod: String(
       rawData.paymentMethod ||
         rawData.payment_method ||
@@ -490,12 +587,12 @@ export function normalizeFirestoreDocToBooking(
     paymentStatus,
     paymentMethodDetail: rawData.paymentMethodDetail || existingLocal?.paymentMethodDetail || undefined,
     cashfreeOrderId:
-      rawData.cashfreeOrderId || rawData.cashfree_order_id || existingLocal?.cashfreeOrderId || undefined,
+      rawData.cashfree_order_id || rawData.cashfreeOrderId || existingLocal?.cashfreeOrderId || undefined,
     bankReference:
       rawData.bankReference || rawData.bank_reference || existingLocal?.bankReference || undefined,
     paymentVerifiedAt: rawData.paymentVerifiedAt || existingLocal?.paymentVerifiedAt || undefined,
     transactionId: String(
-      rawData.transactionId || rawData.transaction_id || existingLocal?.transactionId || ''
+      rawData.cf_payment_id || rawData.transactionId || rawData.transaction_id || existingLocal?.transactionId || ''
     ),
     customerName: String(
       rawData.customer_name || rawData.customerName || existingLocal?.customerName || 'Passenger'
@@ -511,6 +608,26 @@ export function normalizeFirestoreDocToBooking(
     driverPhone,
     driverVehicleModel,
     driverVehicleNo,
+    cancellationReason:
+      rawData.cancellation_reason || rawData.cancellationReason || existingLocal?.cancellationReason || undefined,
+    cancelledAt:
+      rawData.cancelled_at || rawData.cancelledAt || existingLocal?.cancelledAt || undefined,
+    cancellationFee:
+      rawData.cancellation_fee !== undefined && rawData.cancellation_fee !== null
+        ? Math.max(0, Math.round(Number(rawData.cancellation_fee)))
+        : existingLocal?.cancellationFee,
+    refundAmount:
+      rawData.refund_amount !== undefined && rawData.refund_amount !== null
+        ? Math.max(0, Math.round(Number(rawData.refund_amount)))
+        : existingLocal?.refundAmount,
+    refundStatus:
+      rawData.refund_status || rawData.refundStatus || existingLocal?.refundStatus || undefined,
+    refundId:
+      rawData.refund_id || rawData.refundId || existingLocal?.refundId || undefined,
+    cfRefundId:
+      rawData.cf_refund_id || rawData.cfRefundId || existingLocal?.cfRefundId || undefined,
+    refundEta: existingLocal?.refundEta,
+    refundMessage: existingLocal?.refundMessage,
     createdAt,
     updatedAt: rawData.updated_at || rawData.updatedAt || existingLocal?.updatedAt || createdAt,
     completedAt:
@@ -546,7 +663,6 @@ async function selectAllBookingsRows(limit = 150): Promise<Record<string, any>[]
     return data;
   }
 
-  // If the user's bookings table doesn't have a `created_at` column (PostgreSQL 42703), query without ordering
   if (error && (error.code === '42703' || String(error.message || '').includes('created_at'))) {
     const fallback = await supabase.from('bookings').select('*').limit(limit);
     if (fallback.error) {
@@ -563,10 +679,11 @@ async function selectAllBookingsRows(limit = 150): Promise<Record<string, any>[]
 }
 
 /**
- * RULE 1, 2, 3:
  * Inserts a brand-new booking row directly into Supabase `bookings` with exact columns:
  * booking_id, customer_name, customer_phone, pickup_location, drop_location,
- * cab_type, fare, payment_status ('PENDING'), booking_status ('PENDING').
+ * cab_type, fare, payment_status ('PENDING'), booking_status ('PENDING'),
+ * plus matching financial/schedule columns (`total_fare`, `advance_paid`, `remaining_balance`, etc.)
+ * so all columns stay 100% in sync (falls back to strict 9 columns on minimal schemas).
  *
  * Throws the exact Supabase error message on failure — NEVER uses localStorage or mock fallbacks.
  */
@@ -575,47 +692,76 @@ export async function insertPendingBookingInSupabase(
 ): Promise<SupabaseBookingRow> {
   assertSupabaseConfigured();
 
-  const row = mapBookingToSupabaseRow(booking, {
+  const coreRow = mapBookingToSupabaseRow(booking, {
     payment_status: 'PENDING',
     booking_status: 'PENDING'
   });
 
-  if (!row.booking_id) {
+  if (!coreRow.booking_id) {
     throw new Error('Cannot insert booking: booking_id is required.');
   }
-  if (!row.customer_name) {
+  if (!coreRow.customer_name) {
     throw new Error('Cannot insert booking: customer_name is required.');
   }
-  if (!row.customer_phone || row.customer_phone.length < 10) {
+  if (!coreRow.customer_phone || coreRow.customer_phone.length < 10) {
     throw new Error('Cannot insert booking: valid 10-digit customer_phone is required.');
   }
 
-  const { data, error } = await supabase
+  const extendedRow = buildExtendedSupabaseBookingPayload(booking, coreRow);
+
+  const firstAttempt = await supabase
     .from('bookings')
-    .insert([row])
+    .insert([extendedRow])
     .select();
 
-  if (error) {
-    const exactMessage = formatSupabaseError(
-      error,
-      'Supabase failed to insert booking row.'
-    );
-    console.error('[Supabase bookings INSERT failed]', error);
-    throw new Error(`Supabase booking insert failed: ${exactMessage}`);
+  if (!firstAttempt.error) {
+    return (Array.isArray(firstAttempt.data) && firstAttempt.data[0]
+      ? (firstAttempt.data[0] as SupabaseBookingRow)
+      : coreRow);
   }
 
-  return (Array.isArray(data) && data[0] ? (data[0] as SupabaseBookingRow) : row);
+  // Only retry with strict 9 columns if an optional extended column doesn't exist in this Supabase table
+  if (isUnknownColumnSupabaseError(firstAttempt.error)) {
+    const strictAttempt = await supabase
+      .from('bookings')
+      .insert([coreRow])
+      .select();
+
+    if (!strictAttempt.error) {
+      return (Array.isArray(strictAttempt.data) && strictAttempt.data[0]
+        ? (strictAttempt.data[0] as SupabaseBookingRow)
+        : coreRow);
+    }
+
+    const exactStrictMessage = formatSupabaseError(
+      strictAttempt.error,
+      'Supabase failed to insert booking row.'
+    );
+    console.error('[Supabase bookings strict INSERT failed]', strictAttempt.error);
+    throw new Error(`Supabase booking insert failed: ${exactStrictMessage}`);
+  }
+
+  const exactMessage = formatSupabaseError(
+    firstAttempt.error,
+    'Supabase failed to insert booking row.'
+  );
+  console.error('[Supabase bookings INSERT failed]', firstAttempt.error);
+  throw new Error(`Supabase booking insert failed: ${exactMessage}`);
 }
 
 /**
- * RULE 4:
  * Updates an existing booking row in Supabase `bookings` once Cashfree payment succeeds,
- * setting `payment_status = 'PAID'` and `booking_status = 'CONFIRMED'`.
- *
- * Throws the exact Supabase error if the update fails.
+ * setting `payment_status = 'PAID'`, `booking_status = 'CONFIRMED'`, and exact `advance_paid` / `remaining_balance`.
  */
 export async function markBookingPaidInSupabase(
-  bookingId: string
+  bookingId: string,
+  paymentMeta?: {
+    totalFare?: number;
+    advancePaid?: number;
+    balanceDue?: number;
+    cashfreeOrderId?: string;
+    cfPaymentId?: string;
+  }
 ): Promise<SupabaseBookingRow> {
   assertSupabaseConfigured();
 
@@ -624,14 +770,43 @@ export async function markBookingPaidInSupabase(
     throw new Error('Cannot update booking payment status: booking_id is missing.');
   }
 
-  const { data, error } = await supabase
+  const totalFare = Math.max(0, Math.round(Number(paymentMeta?.totalFare || 0)));
+  const advancePaid = Math.min(
+    totalFare || Math.round(Number(paymentMeta?.advancePaid || 0)),
+    Math.max(0, Math.round(Number(paymentMeta?.advancePaid || 0)))
+  );
+  const remainingBalance = Math.max(0, totalFare - advancePaid);
+
+  const extendedUpdate: Record<string, any> = {
+    payment_status: 'PAID',
+    booking_status: 'CONFIRMED',
+    status: 'CONFIRMED'
+  };
+  if (totalFare > 0) {
+    extendedUpdate.fare = totalFare;
+    extendedUpdate.total_fare = totalFare;
+    extendedUpdate.advance_paid = advancePaid;
+    extendedUpdate.remaining_balance = remainingBalance;
+  }
+
+  let { data, error } = await supabase
     .from('bookings')
-    .update({
-      payment_status: 'PAID',
-      booking_status: 'CONFIRMED'
-    })
+    .update(extendedUpdate)
     .eq('booking_id', cleanId)
     .select();
+
+  if (error && isUnknownColumnSupabaseError(error)) {
+    const strictRes = await supabase
+      .from('bookings')
+      .update({
+        payment_status: 'PAID',
+        booking_status: 'CONFIRMED'
+      })
+      .eq('booking_id', cleanId)
+      .select();
+    data = strictRes.data;
+    error = strictRes.error;
+  }
 
   if (error) {
     const exactMessage = formatSupabaseError(
@@ -652,29 +827,82 @@ export async function markBookingPaidInSupabase(
 }
 
 /**
+ * Cancels a booking on the server (`/api/cashfree/cancel-booking`), enforcing ownership verification,
+ * calculating the 6-hour cancellation & refund policy, initiating automatic Cashfree PG refund when
+ * eligible, and permanently updating Supabase `bookings` (`booking_status = 'CANCELLED'`, `status = 'CANCELLED'`).
+ */
+export async function cancelBookingWithRefundApi(params: {
+  bookingId: string;
+  customerPhone: string;
+  reason?: string;
+  cashfreeOrderId?: string;
+}): Promise<CancelBookingApiResult> {
+  const cleanId = normalizeBookingIdInput(params.bookingId) || String(params.bookingId || '').trim().toUpperCase();
+  const cleanPhone = String(params.customerPhone || '').replace(/\D/g, '').slice(-10);
+
+  const res = await fetch('/api/cashfree/cancel-booking', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json'
+    },
+    body: JSON.stringify({
+      booking_id: cleanId,
+      customer_phone: cleanPhone,
+      reason: String(params.reason || 'Customer requested cancellation').trim().slice(0, 200),
+      cashfree_order_id: params.cashfreeOrderId || undefined
+    })
+  });
+
+  const data: CancelBookingApiResult = await res.json().catch(() => ({
+    success: false,
+    error: `Cancellation server returned unexpected response (HTTP ${res.status}).`
+  }));
+
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || `Unable to cancel booking (HTTP ${res.status}).`);
+  }
+
+  return data;
+}
+
+/**
  * Persists or updates a BookingRecord strictly in Supabase `bookings` table
- * using the exact 9 columns (no localStorage, throws exact Supabase error on failure).
+ * (no localStorage, throws exact Supabase error on failure).
  */
 export async function saveBookingToCloudDatabase(booking: BookingRecord): Promise<void> {
   if (!booking || !booking.id) return;
   assertSupabaseConfigured();
 
-  const row = mapBookingToSupabaseRow(booking);
+  const coreRow = mapBookingToSupabaseRow(booking);
+  const extendedPayload = buildExtendedSupabaseBookingPayload(booking, coreRow);
 
-  const { data: updatedRows, error: updateError } = await supabase
+  const { booking_id: _omitId, ...extendedUpdateFields } = extendedPayload;
+
+  let { data: updatedRows, error: updateError } = await supabase
     .from('bookings')
-    .update({
-      customer_name: row.customer_name,
-      customer_phone: row.customer_phone,
-      pickup_location: row.pickup_location,
-      drop_location: row.drop_location,
-      cab_type: row.cab_type,
-      fare: row.fare,
-      payment_status: row.payment_status,
-      booking_status: row.booking_status
-    })
-    .eq('booking_id', row.booking_id)
+    .update(extendedUpdateFields)
+    .eq('booking_id', coreRow.booking_id)
     .select();
+
+  if (updateError && isUnknownColumnSupabaseError(updateError)) {
+    const strictUpdate = await supabase
+      .from('bookings')
+      .update({
+        customer_name: coreRow.customer_name,
+        customer_phone: coreRow.customer_phone,
+        pickup_location: coreRow.pickup_location,
+        drop_location: coreRow.drop_location,
+        cab_type: coreRow.cab_type,
+        fare: coreRow.fare,
+        payment_status: coreRow.payment_status,
+        booking_status: coreRow.booking_status
+      })
+      .eq('booking_id', coreRow.booking_id)
+      .select();
+    updatedRows = strictUpdate.data;
+    updateError = strictUpdate.error;
+  }
 
   if (updateError) {
     const exactMsg = formatSupabaseError(updateError, 'Failed to update booking in Supabase.');
@@ -683,10 +911,15 @@ export async function saveBookingToCloudDatabase(booking: BookingRecord): Promis
   }
 
   if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
-    const { error: insertError } = await supabase
+    let { error: insertError } = await supabase
       .from('bookings')
-      .insert([row])
+      .insert([extendedPayload])
       .select();
+
+    if (insertError && isUnknownColumnSupabaseError(insertError)) {
+      const strictInsert = await supabase.from('bookings').insert([coreRow]).select();
+      insertError = strictInsert.error;
+    }
 
     if (insertError) {
       const exactMsg = formatSupabaseError(insertError, 'Failed to insert booking into Supabase.');
@@ -753,7 +986,6 @@ export async function updateBookingDriverAndStatusInCloud(
 
 /**
  * Searches Supabase `bookings` table strictly by booking_id, customer_phone, or customer_name.
- * No localStorage or mock arrays.
  */
 export async function searchBookingInFirestore(searchQuery: string): Promise<BookingRecord[]> {
   if (!isSupabaseConfigured) return [];
@@ -778,7 +1010,6 @@ export async function searchBookingInFirestore(searchQuery: string): Promise<Boo
     });
   };
 
-  // 1. Direct lookup in Supabase `bookings` by `booking_id`
   if (normalizedId.startsWith('SIC')) {
     const { data } = await supabase
       .from('bookings')
@@ -793,7 +1024,6 @@ export async function searchBookingInFirestore(searchQuery: string): Promise<Boo
     }
   }
 
-  // 2. Phone number lookup in Supabase `bookings`
   if (cleanDigits.length >= 10) {
     const phone10 = cleanDigits.slice(-10);
     const { data } = await supabase
@@ -809,7 +1039,6 @@ export async function searchBookingInFirestore(searchQuery: string): Promise<Boo
     }
   }
 
-  // 3. Fallback search across Supabase `bookings` rows
   if (matchedMap.size === 0) {
     try {
       const allCloud = await fetchBookingsFromCloudDatabase();
@@ -830,9 +1059,7 @@ export async function searchBookingInFirestore(searchQuery: string): Promise<Boo
           addRecord(b);
         }
       }
-    } catch {
-      // Surface empty match list if SELECT is restricted
-    }
+    } catch {}
   }
 
   return sortBookingsNewestFirst(Array.from(matchedMap.values()));
@@ -872,19 +1099,34 @@ export function subscribeToBookingsFromCloudDatabase(
       driverName: b.driverName || existing.driverName,
       driverPhone: b.driverPhone || existing.driverPhone,
       driverVehicleModel: b.driverVehicleModel || existing.driverVehicleModel,
-      driverVehicleNo: b.driverVehicleNo || existing.driverVehicleNo
+      driverVehicleNo: b.driverVehicleNo || existing.driverVehicleNo,
+      cancellationReason: b.cancellationReason || existing.cancellationReason,
+      cancelledAt: b.cancelledAt || existing.cancelledAt,
+      refundAmount: b.refundAmount ?? existing.refundAmount,
+      cancellationFee: b.cancellationFee ?? existing.cancellationFee,
+      refundStatus: b.refundStatus || existing.refundStatus,
+      refundId: b.refundId || existing.refundId,
+      cfRefundId: b.cfRefundId || existing.cfRefundId,
+      refundEta: b.refundEta || existing.refundEta,
+      refundMessage: b.refundMessage || existing.refundMessage
     });
   };
 
   const syncFromSupabase = async () => {
     try {
       const rows = await selectAllBookingsRows(150);
-      combinedMap.clear();
+      const nextIds = new Set<string>();
       for (const row of rows) {
         const cleanId = normalizeBookingIdInput(row.booking_id || row.id);
-        const parsed = normalizeFirestoreDocToBooking(row, cleanId);
+        const parsed = normalizeFirestoreDocToBooking(row, cleanId, combinedMap.get(cleanId));
         if (parsed) {
+          nextIds.add(parsed.id);
           upsertIntoMap(parsed);
+        }
+      }
+      for (const existingId of Array.from(combinedMap.keys())) {
+        if (!nextIds.has(existingId)) {
+          combinedMap.delete(existingId);
         }
       }
       emitCombined();
@@ -933,7 +1175,6 @@ export function subscribeToBookingsFromCloudDatabase(
 
 /**
  * Fetches all bookings strictly from Supabase `bookings` table.
- * No localStorage or mock arrays.
  */
 export async function fetchBookingsFromCloudDatabase(): Promise<BookingRecord[]> {
   if (!isSupabaseConfigured) return [];

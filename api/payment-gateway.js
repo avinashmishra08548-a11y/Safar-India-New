@@ -106,40 +106,12 @@ function extractBookingIdFromOrder(explicitBookingId, orderTags, pendingOrder, o
   return cleanOrder.replace(/[^A-Z0-9_-]/g, '');
 }
 
-/**
- * Updates the exact booking row in Supabase `bookings` table to
- * payment_status = 'PAID' and booking_status = 'CONFIRMED' once Cashfree confirms payment.
- */
-async function updateSupabaseBookingToPaidAndConfirmed(bookingId) {
-  const cleanBookingId = String(bookingId || '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, '');
-
-  if (!cleanBookingId) {
-    return {
-      updated: false,
-      error: 'Missing booking_id for Supabase booking confirmation update.'
-    };
-  }
-
-  const { url, apiKey, keyType } = resolveSupabaseServerConfig();
-  if (!url || !apiKey) {
-    return {
-      updated: false,
-      error:
-        'Supabase environment variables (SUPABASE_URL / VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY / anon key) are not configured on the server.'
-    };
-  }
-
+function validateSupabaseEndpointUrl(url) {
   let parsedUrl;
   try {
     parsedUrl = new URL(url);
   } catch {
-    return {
-      updated: false,
-      error: 'Configured Supabase URL is invalid.'
-    };
+    return { valid: false, error: 'Configured Supabase URL is invalid.' };
   }
   const hostLower = parsedUrl.hostname.toLowerCase();
   if (
@@ -150,31 +122,115 @@ async function updateSupabaseBookingToPaidAndConfirmed(bookingId) {
     hostLower.startsWith('10.') ||
     hostLower.startsWith('192.168.')
   ) {
+    return { valid: false, error: 'Configured Supabase URL must be a valid public HTTPS endpoint.' };
+  }
+  return { valid: true };
+}
+
+function buildSupabaseHeaders(apiKey, prefer) {
+  return {
+    apikey: apiKey,
+    Authorization: `Bearer ${apiKey}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    ...(prefer ? { Prefer: prefer } : {})
+  };
+}
+
+function isSupabaseUnknownColumnPayload(statusCode, payload) {
+  if (statusCode !== 400 && statusCode !== 404) return false;
+  const code = String(payload?.code || '');
+  const msg = String(payload?.message || '').toLowerCase();
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    msg.includes('could not find the') ||
+    (msg.includes('column') && msg.includes('does not exist'))
+  );
+}
+
+async function fetchSupabaseBookingById(bookingId) {
+  const cleanBookingId = String(bookingId || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+  if (!cleanBookingId) {
+    return { row: null, error: 'Missing booking_id.' };
+  }
+
+  const { url, apiKey, keyType } = resolveSupabaseServerConfig();
+  if (!url || !apiKey) {
     return {
-      updated: false,
-      error: 'Configured Supabase URL must be a valid public HTTPS endpoint.'
+      row: null,
+      keyType,
+      error:
+        'Supabase environment variables (SUPABASE_URL / VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY / anon key) are not configured on the server.'
     };
   }
+  const urlCheck = validateSupabaseEndpointUrl(url);
+  if (!urlCheck.valid) return { row: null, keyType, error: urlCheck.error };
+
+  const endpoint = `${url}/rest/v1/bookings?booking_id=eq.${encodeURIComponent(cleanBookingId)}&select=*&limit=1`;
+  try {
+    const res = await fetch(endpoint, {
+      method: 'GET',
+      headers: buildSupabaseHeaders(apiKey)
+    });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok) {
+      return {
+        row: null,
+        keyType,
+        error: payload?.message || `Supabase GET failed (HTTP ${res.status})`
+      };
+    }
+    const row = Array.isArray(payload) && payload.length > 0 ? payload[0] : null;
+    return { row, keyType, error: null };
+  } catch (err) {
+    return {
+      row: null,
+      keyType,
+      error: err?.message || 'Network error while reading booking from Supabase.'
+    };
+  }
+}
+
+async function patchSupabaseBookingWithFallback(bookingId, fullPayload, corePayload) {
+  const cleanBookingId = String(bookingId || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+  const { url, apiKey, keyType } = resolveSupabaseServerConfig();
+  if (!url || !apiKey) {
+    return {
+      updated: false,
+      keyType,
+      error:
+        'Supabase environment variables (SUPABASE_URL / VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY / anon key) are not configured on the server.'
+    };
+  }
+  const urlCheck = validateSupabaseEndpointUrl(url);
+  if (!urlCheck.valid) return { updated: false, keyType, error: urlCheck.error };
 
   const endpoint = `${url}/rest/v1/bookings?booking_id=eq.${encodeURIComponent(cleanBookingId)}`;
 
-  try {
+  const runPatch = async (bodyObj) => {
     const dbRes = await fetch(endpoint, {
       method: 'PATCH',
-      headers: {
-        apikey: apiKey,
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Prefer: 'return=representation'
-      },
-      body: JSON.stringify({
-        payment_status: 'PAID',
-        booking_status: 'CONFIRMED'
-      })
+      headers: buildSupabaseHeaders(apiKey, 'return=representation'),
+      body: JSON.stringify(bodyObj)
     });
-
     const payload = await dbRes.json().catch(() => null);
+    return { dbRes, payload };
+  };
+
+  try {
+    let { dbRes, payload } = await runPatch(fullPayload);
+    if (!dbRes.ok && corePayload && isSupabaseUnknownColumnPayload(dbRes.status, payload)) {
+      const retry = await runPatch(corePayload);
+      dbRes = retry.dbRes;
+      payload = retry.payload;
+    }
 
     if (!dbRes.ok) {
       const parts = [
@@ -208,9 +264,181 @@ async function updateSupabaseBookingToPaidAndConfirmed(bookingId) {
     return {
       updated: false,
       keyType,
-      error: err?.message || 'Network error while updating booking status in Supabase.'
+      error: err?.message || 'Network error while updating booking in Supabase.'
     };
   }
+}
+
+/**
+ * Updates the exact booking row in Supabase `bookings` table to
+ * payment_status = 'PAID', booking_status = 'CONFIRMED', and accurate advance_paid / remaining_balance.
+ */
+async function updateSupabaseBookingToPaidAndConfirmed(bookingId, paidDetails = {}) {
+  const cleanBookingId = String(bookingId || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+
+  if (!cleanBookingId) {
+    return {
+      updated: false,
+      error: 'Missing booking_id for Supabase booking confirmation update.'
+    };
+  }
+
+  // Fetch current row to compute exact remaining_balance = fare - paidAmount
+  const existing = await fetchSupabaseBookingById(cleanBookingId);
+  const existingFare = Number(existing?.row?.fare || existing?.row?.total_fare || 0);
+  const paidAmount = Math.max(0, Math.round(Number(paidDetails.paidAmount || 0)));
+  const finalFare =
+    existingFare > 0 ? Math.round(existingFare) : Math.max(paidAmount, Math.round(Number(paidDetails.totalFare || 0)));
+  const finalAdvance = finalFare > 0 ? Math.min(finalFare, paidAmount) : paidAmount;
+  const finalRemaining = Math.max(0, finalFare - finalAdvance);
+
+  const corePatch = {
+    payment_status: 'PAID',
+    booking_status: 'CONFIRMED'
+  };
+
+  const extendedPatch = {
+    ...corePatch,
+    status: 'CONFIRMED',
+    ...(finalFare > 0
+      ? {
+          fare: finalFare,
+          total_fare: finalFare,
+          advance_paid: finalAdvance,
+          remaining_balance: finalRemaining
+        }
+      : {})
+  };
+
+  const fullWithGatewayIds = {
+    ...extendedPatch,
+    ...(paidDetails.cashfreeOrderId ? { cashfree_order_id: String(paidDetails.cashfreeOrderId).slice(0, 64) } : {}),
+    ...(paidDetails.cfPaymentId ? { cf_payment_id: String(paidDetails.cfPaymentId).slice(0, 64) } : {})
+  };
+
+  // Try richest update first (with Cashfree IDs), fall back cleanly to standard columns, then strict 2 columns
+  const attempt1 = await patchSupabaseBookingWithFallback(
+    cleanBookingId,
+    fullWithGatewayIds,
+    extendedPatch
+  );
+  if (attempt1.updated) return attempt1;
+  return await patchSupabaseBookingWithFallback(cleanBookingId, extendedPatch, corePatch);
+}
+
+function parseIstPickupTimestampServer(pickupDate, pickupTime) {
+  const dateStr = String(pickupDate || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+
+  let hours = 8;
+  let minutes = 0;
+  const timeStr = String(pickupTime || '').trim().toUpperCase();
+  const match12 = timeStr.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/);
+  const match24 = timeStr.match(/^(\d{1,2}):(\d{2})$/);
+
+  if (match12) {
+    hours = parseInt(match12[1], 10);
+    minutes = parseInt(match12[2], 10);
+    const period = match12[3];
+    if (period === 'PM' && hours !== 12) hours += 12;
+    if (period === 'AM' && hours === 12) hours = 0;
+  } else if (match24) {
+    hours = parseInt(match24[1], 10);
+    minutes = parseInt(match24[2], 10);
+  }
+
+  const hh = String(Math.max(0, Math.min(23, hours))).padStart(2, '0');
+  const mm = String(Math.max(0, Math.min(59, minutes))).padStart(2, '0');
+  const parsed = Date.parse(`${dateStr}T${hh}:${mm}:00+05:30`);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function evaluateServerCancellationPolicy(row) {
+  const nowMs = Date.now();
+  const fareCol = Number(row?.fare);
+  const totalFareCol = Number(row?.total_fare);
+  const totalFare = Math.max(
+    0,
+    Math.round(
+      Number.isFinite(fareCol) && fareCol > 0
+        ? fareCol
+        : Number.isFinite(totalFareCol) && totalFareCol > 0
+        ? totalFareCol
+        : 0
+    )
+  );
+  const paymentStatus = String(row?.payment_status || 'PENDING').trim().toUpperCase();
+  const rawAdvance = Number(row?.advance_paid || 0);
+  let advancePaid = 0;
+  if (Number.isFinite(rawAdvance) && rawAdvance > 0 && rawAdvance <= totalFare) {
+    advancePaid = Math.round(rawAdvance);
+  } else if (Number.isFinite(rawAdvance) && rawAdvance > totalFare && totalFare > 0) {
+    advancePaid = totalFare;
+  } else if (paymentStatus === 'PAID' && totalFare > 0) {
+    advancePaid = Number(row?.remaining_balance) === 0 ? totalFare : Math.round(totalFare * 0.2);
+  }
+
+  const pickupMs = parseIstPickupTimestampServer(row?.trip_date, row?.trip_time);
+  const createdMs = Date.parse(String(row?.created_at || ''));
+  const hoursBeforePickup =
+    pickupMs !== null ? Number(((pickupMs - nowMs) / (1000 * 60 * 60)).toFixed(2)) : null;
+  const minutesSinceBooking = Number.isFinite(createdMs)
+    ? Math.max(0, Math.round((nowMs - createdMs) / (1000 * 60)))
+    : null;
+
+  const isGracePeriod = minutesSinceBooking !== null && minutesSinceBooking <= 30;
+  const isBeforeSixHours = hoursBeforePickup === null ? true : hoursBeforePickup >= 6;
+  const eligibleFullRefund = isBeforeSixHours || isGracePeriod;
+
+  if (advancePaid <= 0) {
+    return {
+      eligible_full_refund: true,
+      hours_before_pickup: hoursBeforePickup,
+      minutes_since_booking: minutesSinceBooking,
+      total_fare: totalFare,
+      advance_paid: 0,
+      cancellation_fee: 0,
+      refund_amount: 0,
+      summary: 'Free cancellation — no advance payment was collected.'
+    };
+  }
+
+  if (eligibleFullRefund) {
+    return {
+      eligible_full_refund: true,
+      hours_before_pickup: hoursBeforePickup,
+      minutes_since_booking: minutesSinceBooking,
+      total_fare: totalFare,
+      advance_paid: advancePaid,
+      cancellation_fee: 0,
+      refund_amount: advancePaid,
+      summary:
+        isGracePeriod && !isBeforeSixHours
+          ? `100% Free Cancellation (within 30-min booking grace period) — ₹${advancePaid} eligible for full refund.`
+          : `100% Free Cancellation (>6 hours before pickup) — ₹${advancePaid} eligible for full refund.`
+    };
+  }
+
+  const standardAdvanceFee = Math.round(totalFare * 0.2);
+  const cancellationFee = Math.min(advancePaid, Math.max(0, standardAdvanceFee || advancePaid));
+  const refundAmount = Math.max(0, advancePaid - cancellationFee);
+
+  return {
+    eligible_full_refund: false,
+    hours_before_pickup: hoursBeforePickup,
+    minutes_since_booking: minutesSinceBooking,
+    total_fare: totalFare,
+    advance_paid: advancePaid,
+    cancellation_fee: cancellationFee,
+    refund_amount: refundAmount,
+    summary:
+      refundAmount > 0
+        ? `Late cancellation (<6 hours before pickup) — ₹${cancellationFee} dispatch fee retained, ₹${refundAmount} eligible for refund.`
+        : `Late cancellation (<6 hours before pickup) — ₹${cancellationFee} booking advance retained as chauffeur dispatch fee.`
+  };
 }
 
 function resolveSafeCashfreeReturnUrl(req, requestedReturnUrl, isProduction) {
@@ -759,8 +987,12 @@ export async function handleCashfreeVerifyOrder(req, res, body = {}) {
         orderId
       );
 
-      // Update exact row in Supabase `bookings`: payment_status = 'PAID', booking_status = 'CONFIRMED'
-      const supabaseSync = await updateSupabaseBookingToPaidAndConfirmed(resolvedBookingId);
+      // Update exact row in Supabase `bookings`: payment_status = 'PAID', booking_status = 'CONFIRMED', exact advance_paid & remaining_balance
+      const supabaseSync = await updateSupabaseBookingToPaidAndConfirmed(resolvedBookingId, {
+        paidAmount: paidOrderAmount,
+        cashfreeOrderId: orderData.order_id || orderId,
+        cfPaymentId: cfPaymentId || ''
+      });
 
       // Idempotently bind verified Cashfree payment to server memory store to prevent duplicate payment
       if (resolvedBookingId) {
@@ -930,7 +1162,11 @@ export async function handleCashfreeWebhook(req, res, rawBodyString, body) {
 
   // Idempotent settlement binding & Supabase status update for verified success webhooks
   if (isSuccess && bookingId && orderId) {
-    supabaseSync = await updateSupabaseBookingToPaidAndConfirmed(bookingId);
+    supabaseSync = await updateSupabaseBookingToPaidAndConfirmed(bookingId, {
+      paidAmount: paymentAmount,
+      cashfreeOrderId: orderId,
+      cfPaymentId: cfPaymentId || ''
+    });
 
     saveVerifiedBookingRecord({
       orderId,
@@ -977,6 +1213,239 @@ export async function handleCashfreeWebhook(req, res, rawBodyString, body) {
     order_id: orderId || null,
     supabase_updated: Boolean(supabaseSync.updated),
     supabase_error: supabaseSync.error || null
+  });
+}
+
+// ============================================================================
+// 4. CANCEL BOOKING & AUTOMATIC CASHFREE REFUND (POST /api/cashfree/cancel-booking)
+// ============================================================================
+export async function handleCashfreeCancelBooking(req, res, body = {}) {
+  const cleanBookingId = String(body.booking_id || body.bookingId || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+  const cleanPhone = sanitize10Digit(body.customer_phone || body.customerPhone || '');
+  const cleanReason = String(body.reason || 'Customer requested cancellation')
+    .replace(/[\u0000-\u001F\u007F<>]/g, ' ')
+    .trim()
+    .slice(0, 200);
+
+  if (!cleanBookingId) {
+    return res.status(400).json({
+      success: false,
+      error: 'A valid booking_id is required to cancel a booking.'
+    });
+  }
+  if (cleanPhone.length !== 10) {
+    return res.status(400).json({
+      success: false,
+      error: 'Your verified 10-digit mobile number is required to cancel this booking.'
+    });
+  }
+
+  // 1. Fetch authoritative booking row from Supabase
+  const fetched = await fetchSupabaseBookingById(cleanBookingId);
+  if (fetched.error) {
+    return res.status(502).json({
+      success: false,
+      error: `Unable to load booking from Supabase: ${fetched.error}`
+    });
+  }
+  if (!fetched.row) {
+    return res.status(404).json({
+      success: false,
+      error: `Booking ${cleanBookingId} was not found in Supabase.`
+    });
+  }
+
+  const row = fetched.row;
+
+  // 2. Strict ownership verification
+  const ownerPhone = sanitize10Digit(row.customer_phone || '');
+  if (!ownerPhone || ownerPhone !== cleanPhone) {
+    return res.status(403).json({
+      success: false,
+      error: 'You are not authorized to cancel this booking.'
+    });
+  }
+
+  const currentBookingStatus = String(row.booking_status || row.status || '').trim().toUpperCase();
+  const currentLegacyStatus = String(row.status || '').trim().toUpperCase();
+
+  if (currentBookingStatus === 'COMPLETED' || currentLegacyStatus === 'COMPLETED') {
+    return res.status(409).json({
+      success: false,
+      error: 'Completed rides cannot be cancelled.'
+    });
+  }
+
+  if (currentBookingStatus === 'CANCELLED' || currentLegacyStatus === 'CANCELLED') {
+    return res.status(200).json({
+      success: true,
+      already_cancelled: true,
+      booking_id: cleanBookingId,
+      booking_status: 'CANCELLED',
+      payment_status: String(row.payment_status || 'CANCELLED').toUpperCase(),
+      cancelled_at: row.cancelled_at || new Date().toISOString(),
+      cancellation_reason: row.cancellation_reason || cleanReason,
+      refund: {
+        status: String(row.refund_status || 'ALREADY_CANCELLED'),
+        refund_id: row.refund_id || null,
+        cf_refund_id: row.cf_refund_id || null,
+        amount: Number(row.refund_amount || 0),
+        mode: 'Original UPI / Payment Method via Cashfree PG',
+        eta: 'UPI: Instant to 24–48 hrs · Cards/NetBanking: 3–5 business days',
+        message: 'This booking is already cancelled.'
+      }
+    });
+  }
+
+  // 3. Evaluate 6-hour cancellation & refund policy on the server
+  const policy = evaluateServerCancellationPolicy(row);
+  const cancelledAtIso = new Date().toISOString();
+
+  // 4. Resolve Cashfree order_id (from Supabase row, server memory store, audit log, or sanitized client hint)
+  const verifiedRec = getVerifiedBookingById(cleanBookingId);
+  const matchingAudit = getPaymentAuditLogs(cleanBookingId).find(
+    (l) => l.razorpayOrderId && CASHFREE_ORDER_ID_REGEX.test(l.razorpayOrderId)
+  );
+  const rawOrderIdCandidate = String(
+    row.cashfree_order_id ||
+      verifiedRec?.orderId ||
+      matchingAudit?.razorpayOrderId ||
+      body.cashfree_order_id ||
+      ''
+  ).trim();
+  const cashfreeOrderId = CASHFREE_ORDER_ID_REGEX.test(rawOrderIdCandidate)
+    ? rawOrderIdCandidate
+    : '';
+
+  const refundId = `REF_${cleanBookingId}_${Date.now()}`.slice(0, 48);
+  let refundStatus = policy.refund_amount > 0 ? 'PENDING_MANUAL_REVIEW' : 'NO_REFUND';
+  let cfRefundId = null;
+  let nextPaymentStatus = String(row.payment_status || 'PENDING').trim().toUpperCase();
+  let refundMessage =
+    policy.refund_amount > 0
+      ? `Your ₹${policy.refund_amount} refund has been queued (Ref: ${refundId}) and will be credited to your original UPI / bank account within 24–48 hours.`
+      : policy.advance_paid > 0
+      ? `Cancelled within 6 hours of pickup. ₹${policy.cancellation_fee} advance is retained as late cancellation fee.`
+      : 'Booking cancelled cleanly with ₹0 cancellation fee.';
+
+  // 5. Automatically initiate Cashfree PG Refund if eligible & order_id + credentials exist
+  if (policy.refund_amount > 0) {
+    nextPaymentStatus = 'REFUND_PENDING';
+    const { appId, secretKey, env, ordersBaseUrl } = resolveCashfreeConfig();
+    if (appId && secretKey && cashfreeOrderId) {
+      try {
+        const cfRefundRes = await fetch(
+          `${ordersBaseUrl}/${encodeURIComponent(cashfreeOrderId)}/refunds`,
+          {
+            method: 'POST',
+            headers: buildCashfreeHeaders(appId, secretKey),
+            body: JSON.stringify({
+              refund_amount: Number(policy.refund_amount.toFixed(2)),
+              refund_id: refundId,
+              refund_note: `SafarIndiaCabs cancellation (${cleanBookingId}): ${cleanReason}`.slice(0, 100),
+              refund_speed: 'STANDARD'
+            })
+          }
+        );
+        const cfRefundData = await cfRefundRes.json().catch(() => ({}));
+        if (cfRefundRes.ok && (cfRefundData?.cf_refund_id || cfRefundData?.refund_id)) {
+          cfRefundId = String(cfRefundData.cf_refund_id || '').trim() || null;
+          const cfStatus = String(cfRefundData.refund_status || 'PENDING').trim().toUpperCase();
+          refundStatus = cfStatus === 'SUCCESS' ? 'PROCESSED' : 'INITIATED';
+          nextPaymentStatus = refundStatus === 'PROCESSED' ? 'REFUNDED' : 'REFUND_INITIATED';
+          refundMessage = `₹${policy.refund_amount} refund initiated automatically via Cashfree (${env}) to your original UPI / Bank / Card. Ref: ${cfRefundId || refundId}.`;
+        } else {
+          const cfErr = cfRefundData?.message || `Cashfree Refund API HTTP ${cfRefundRes.status}`;
+          refundStatus = 'PENDING_MANUAL_REVIEW';
+          nextPaymentStatus = 'REFUND_PENDING';
+          refundMessage = `Booking cancelled! Your ₹${policy.refund_amount} refund (Ref: ${refundId}) is queued for priority Cashfree settlement within 24–48 hours. (${cfErr})`;
+        }
+      } catch {
+        refundStatus = 'PENDING_MANUAL_REVIEW';
+        nextPaymentStatus = 'REFUND_PENDING';
+      }
+    }
+  }
+
+  // 6. Permanently update Supabase `bookings` table (`booking_status = 'CANCELLED'`, `status = 'CANCELLED'`)
+  const coreCancelPatch = {
+    booking_status: 'CANCELLED',
+    payment_status: nextPaymentStatus
+  };
+
+  const standardCancelPatch = {
+    ...coreCancelPatch,
+    status: 'CANCELLED',
+    remaining_balance: 0
+  };
+
+  const fullCancelPatch = {
+    ...standardCancelPatch,
+    cancellation_reason: cleanReason,
+    cancelled_at: cancelledAtIso,
+    cancellation_fee: policy.cancellation_fee,
+    refund_amount: policy.refund_amount,
+    refund_status: refundStatus,
+    refund_id: policy.refund_amount > 0 ? refundId : null,
+    cf_refund_id: cfRefundId
+  };
+
+  let dbUpdate = await patchSupabaseBookingWithFallback(
+    cleanBookingId,
+    fullCancelPatch,
+    standardCancelPatch
+  );
+  if (!dbUpdate.updated) {
+    dbUpdate = await patchSupabaseBookingWithFallback(
+      cleanBookingId,
+      standardCancelPatch,
+      coreCancelPatch
+    );
+  }
+
+  if (!dbUpdate.updated) {
+    return res.status(502).json({
+      success: false,
+      error: `Failed to save cancellation in Supabase: ${dbUpdate.error || 'Database update affected 0 rows.'}`
+    });
+  }
+
+  appendPaymentAuditLog({
+    bookingId: cleanBookingId,
+    customerName: String(row.customer_name || 'Passenger'),
+    customerPhone: cleanPhone,
+    payableAmount: policy.refund_amount,
+    advanceAmount: policy.advance_paid,
+    razorpayOrderId: cashfreeOrderId || cleanBookingId,
+    paymentId: cfRefundId || refundId,
+    paymentMethod: 'cashfree_refund',
+    paymentStatus: `cancelled_${refundStatus.toLowerCase()}`,
+    gatewayResponse: `${policy.summary} · refund_status=${refundStatus} · ref=${cfRefundId || refundId}`
+  });
+
+  return res.status(200).json({
+    success: true,
+    booking_id: cleanBookingId,
+    booking_status: 'CANCELLED',
+    payment_status: nextPaymentStatus,
+    cancellation_reason: cleanReason,
+    cancelled_at: cancelledAtIso,
+    policy,
+    refund: {
+      status: refundStatus,
+      refund_id: policy.refund_amount > 0 ? refundId : null,
+      cf_refund_id: cfRefundId,
+      amount: policy.refund_amount,
+      mode: 'Original UPI / Bank / Card via Cashfree PG',
+      eta:
+        policy.refund_amount > 0
+          ? 'UPI: Instant to 24–48 hours · Cards / NetBanking: 3–5 business days'
+          : 'No refund applicable',
+      message: refundMessage
+    }
   });
 }
 
@@ -1107,6 +1576,15 @@ export default async function handler(req, res) {
       Boolean(req.headers?.['x-webhook-signature'] || req.headers?.['X-Webhook-Signature'])
     ) {
       return await handleCashfreeWebhook(req, res, rawBodyString, body);
+    }
+
+    // ROUTE CF-D: /api/cashfree/cancel-booking
+    if (
+      reqUrl.includes('/api/cashfree/cancel-booking') ||
+      queryEndpoint === 'cashfree-cancel-booking' ||
+      body.action === 'cashfree_cancel_booking'
+    ) {
+      return await handleCashfreeCancelBooking(req, res, body);
     }
 
     // Sanitized client diagnostic log event (rate-limited, non-privileged)
