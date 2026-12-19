@@ -1050,7 +1050,7 @@ export default async function handler(req, res) {
                     : Math.max(15, Math.round((r.duration || 0) / 60));
 
                 const rawCoords = Array.isArray(r.geometry?.coordinates) ? r.geometry.coordinates : [];
-                const step = Math.max(1, Math.floor(rawCoords.length / 140));
+                const step = Math.max(1, Math.floor(rawCoords.length / 320));
                 const sampledGeometry = rawCoords
                   .filter((_, i) => i === 0 || i === rawCoords.length - 1 || i % step === 0)
                   .map((pt) => [Number(pt[0].toFixed(5)), Number(pt[1].toFixed(5))]);

@@ -1961,17 +1961,49 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
                         </span>
                       </div>
                     )}
-                    <div className="flex justify-between text-slate-600">
-                      <span>Highway FASTag Toll:</span>
-                      <span
-                        className={`font-mono font-bold tabular-nums ${
-                          itemizedBreakup.highwayToll > 0 ? 'text-emerald-700' : 'text-amber-800'
-                        }`}
-                      >
-                        {itemizedBreakup.highwayToll > 0
-                          ? `${formatINR(itemizedBreakup.highwayToll)} (Included)`
-                          : 'Extra (Paid at Toll Plaza)'}
-                      </span>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-slate-600">
+                        <span>Highway FASTag Toll:</span>
+                        <span
+                          className={`font-mono font-bold tabular-nums ${
+                            (effectiveBooking.tollVerificationStatus || effectiveBooking.fareSnapshot?.tollVerificationStatus) === 'UNVERIFIED'
+                              ? 'text-amber-800'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          {(effectiveBooking.tollVerificationStatus || effectiveBooking.fareSnapshot?.tollVerificationStatus) === 'UNVERIFIED'
+                            ? 'UNVERIFIED'
+                            : `${formatINR(itemizedBreakup.highwayToll)} (Included)`}
+                        </span>
+                      </div>
+                      {(() => {
+                        const plazas =
+                          effectiveBooking.tollPlazaBreakdown ||
+                          effectiveBooking.fareSnapshot?.tollPlazaBreakdown ||
+                          [];
+                        if (!plazas.length) return null;
+                        return (
+                          <div className="rounded-lg bg-slate-50 border border-slate-200 px-2 py-1.5 space-y-1">
+                            {plazas.map((p) => (
+                              <div key={p.id} className="flex items-center justify-between gap-2 text-[10px]">
+                                <span className="text-slate-700 truncate">
+                                  <span className="font-semibold text-slate-900">{p.name}</span>
+                                  <span className="text-slate-400"> · {p.road}</span>
+                                </span>
+                                {p.status === 'VERIFIED' && p.rateApplied !== null ? (
+                                  <span className="font-mono font-bold text-emerald-700 shrink-0">
+                                    ₹{p.rateApplied.toLocaleString('en-IN')}
+                                  </span>
+                                ) : (
+                                  <span className="font-mono font-extrabold text-amber-800 bg-amber-100 px-1 rounded shrink-0">
+                                    UNVERIFIED
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
                     {itemizedBreakup.statePermitTax > 0 && (
                       <div className="flex justify-between text-slate-600">

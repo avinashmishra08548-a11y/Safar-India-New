@@ -1,4 +1,4 @@
-import { CabCategoryId, TripType } from '../types';
+import { CabCategoryId, TollPlazaBreakdownItem, TripType } from '../types';
 import { CABS_FLEET } from '../data/cabsFleet';
 import { getAdminPricingConfigSync } from './googleMapsService';
 import {
@@ -6,6 +6,13 @@ import {
   applyCompetitorAdvantageAndProfitProtection,
   sanitizePublicFareBreakdown
 } from '../../lib/pricing/index.js';
+import {
+  calculateRouteTollsSync,
+  getVehicleTollFromEstimate,
+  type TollGuruEstimateResult,
+  type TollVehicleCategory,
+  type TollVerificationStatus,
+} from './tollGuruService';
 
 export interface StatePermitBreakdownItem {
   state: string;
@@ -35,7 +42,14 @@ export interface FareCalculationResult {
   highwayToll: number;
   estimatedTollInr?: number;
   estimatedCashTollInr?: number;
-  tollSource?: 'tollguru' | 'google_routes' | 'local_default' | 'unavailable' | 'fallback';
+  tollSource?: 'safarindiacabs_db' | 'tollguru' | 'google_routes' | 'local_default' | 'local_package' | 'unverified' | 'unavailable' | 'fallback';
+  tollVerificationStatus?: TollVerificationStatus;
+  tollPlazaBreakdown?: TollPlazaBreakdownItem[];
+  unverifiedTollPlazaCount?: number;
+  tollUnverifiedReason?: string | null;
+  tollVehicleCategory?: TollVehicleCategory;
+  tollDuplicatesRemoved?: number;
+  tollReturnDiscountApplied?: boolean;
   statePermitTax: number;
   stateRoutePath: string[];
   statePermitBreakdown: StatePermitBreakdownItem[];
@@ -3297,7 +3311,9 @@ export function computeTripFare(params: {
   includeTolls?: boolean;
   estimatedTollInr?: number;
   estimatedCashTollInr?: number;
-  tollSource?: 'tollguru' | 'google_routes' | 'local_default' | 'unavailable' | 'fallback';
+  tollSource?: 'safarindiacabs_db' | 'tollguru' | 'google_routes' | 'local_default' | 'local_package' | 'unverified' | 'unavailable' | 'fallback';
+  tollEstimate?: TollGuruEstimateResult | null;
+  routeProvider?: string;
   addonCarrier?: boolean;
   addonPet?: boolean;
   addonAssuredModel?: boolean;
@@ -3322,10 +3338,12 @@ export function computeTripFare(params: {
     returnTime = '',
     days: explicitDays,
     localPackageId = '8h_80k',
-    includeTolls = false,
+    includeTolls = true,
     estimatedTollInr = 0,
     estimatedCashTollInr = 0,
     tollSource,
+    tollEstimate = null,
+    routeProvider = '',
     addonCarrier = false,
     addonPet = false,
     addonAssuredModel = false,
@@ -3619,75 +3637,85 @@ export function computeTripFare(params: {
   const sliderExtraFare = Math.round(cleanExtraKm * extraKmRateUsed);
   const extraHourRate = Number(vehicleCfg?.waitingChargePerHour || 120);
 
-  // Customer-selected Highway Toll Tax (TollGuru FASTag primary; graceful ₹0 on API limit/local)
-  // State Tax / Border Permit logic remains completely untouched.
-  const rawExternalTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedTollInr || 0))));
-  const rawExternalCashTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedCashTollInr || 0))));
-  const fallbackRouteTollInr =
-    tripType === 'roundtrip'
-      ? Math.round(
-          Math.max(0, tollInfo.baseTollOneWay || 0) *
-            (daysCount <= 1 ? 1.5 : 2)
-        )
-      : Math.round(Math.max(0, tollInfo.baseTollOneWay || 0));
-  const effectiveTollDistanceKm =
-    tripType === 'roundtrip'
-      ? Math.max(distanceKm * 2, billedDistanceKm)
-      : Math.max(distanceKm, billedDistanceKm);
-  const vehicleTollCapMultiplier = cabId === 'tempo' ? 1.65 : 1.0;
-  const maxSaneFastagTollInr = Math.max(
-    300,
-    Math.round(effectiveTollDistanceKm * 2.95 * vehicleTollCapMultiplier)
-  );
-
+  // All-Inclusive Highway Toll Calculation via SafarIndiaCabs 1,674-Plaza India Toll Database.
+  // Strict Rule: Never fabricate or guess missing toll rates or synthetic routes — mark UNVERIFIED instead.
+  // Existing State Tax / Border Permit rules remain completely untouched.
   let resolvedEstimatedTollInr = 0;
   let resolvedCashTollInr = 0;
-  let resolvedTollSource: 'tollguru' | 'google_routes' | 'local_default' | 'unavailable' | 'fallback' =
-    tripType === 'local' ? 'local_default' : tollSource || 'fallback';
+  let resolvedTollSource: FareCalculationResult['tollSource'] =
+    tripType === 'local' ? 'local_default' : 'unverified';
+  let resolvedTollVerificationStatus: TollVerificationStatus =
+    tripType === 'local' ? 'VERIFIED' : 'UNVERIFIED';
+  let resolvedTollPlazaBreakdown: TollPlazaBreakdownItem[] = [];
+  let resolvedUnverifiedPlazaCount = 0;
+  let resolvedTollUnverifiedReason: string | null = null;
+  let resolvedTollVehicleCategory: TollVehicleCategory = 'car';
+  let resolvedTollDuplicatesRemoved = 0;
+  let resolvedTollReturnDiscountApplied = false;
 
   if (tripType === 'local') {
     resolvedEstimatedTollInr = 0;
     resolvedCashTollInr = 0;
     resolvedTollSource = 'local_default';
-  } else if (tollSource === 'tollguru') {
-    resolvedEstimatedTollInr = rawExternalTollInr;
-    resolvedCashTollInr = rawExternalCashTollInr > 0 ? rawExternalCashTollInr : rawExternalTollInr;
-  } else if (tollSource === 'google_routes' && rawExternalTollInr > 0) {
-    resolvedEstimatedTollInr =
-      rawExternalTollInr <= maxSaneFastagTollInr
-        ? rawExternalTollInr
-        : fallbackRouteTollInr > 0
-        ? fallbackRouteTollInr
-        : Math.round(effectiveTollDistanceKm * 1.55 * vehicleTollCapMultiplier);
-    resolvedCashTollInr = rawExternalCashTollInr > 0 ? rawExternalCashTollInr : resolvedEstimatedTollInr;
-    resolvedTollSource = rawExternalTollInr <= maxSaneFastagTollInr ? 'google_routes' : 'fallback';
-  } else if (tollSource === 'unavailable') {
-    // Prefer live Google Routes toll if available & sane; otherwise seamless 2026 NHAI corridor & polyline plaza engine
-    if (rawExternalTollInr > 0 && rawExternalTollInr <= maxSaneFastagTollInr) {
-      resolvedEstimatedTollInr = rawExternalTollInr;
-      resolvedCashTollInr = rawExternalCashTollInr > 0 ? rawExternalCashTollInr : rawExternalTollInr;
-      resolvedTollSource = 'google_routes';
-    } else {
-      resolvedEstimatedTollInr = fallbackRouteTollInr;
-      resolvedCashTollInr = fallbackRouteTollInr;
-      resolvedTollSource = 'fallback';
-    }
-  } else if (rawExternalTollInr > 0) {
-    resolvedEstimatedTollInr =
-      rawExternalTollInr <= maxSaneFastagTollInr
-        ? rawExternalTollInr
-        : fallbackRouteTollInr > 0
-        ? fallbackRouteTollInr
-        : Math.round(effectiveTollDistanceKm * 1.55 * vehicleTollCapMultiplier);
-    resolvedCashTollInr = rawExternalCashTollInr > 0 ? rawExternalCashTollInr : resolvedEstimatedTollInr;
-    resolvedTollSource = rawExternalTollInr <= maxSaneFastagTollInr ? 'google_routes' : 'fallback';
+    resolvedTollVerificationStatus = 'VERIFIED';
+    resolvedTollPlazaBreakdown = [];
   } else {
-    resolvedEstimatedTollInr = fallbackRouteTollInr;
-    resolvedCashTollInr = fallbackRouteTollInr;
-    resolvedTollSource = 'fallback';
+    // 1. Prefer passed route toll estimate from SafarIndiaCabs 1,674-plaza engine
+    // 2. Otherwise compute synchronously from the in-memory cached 1,674-plaza DB if real routeGeometry exists
+    const activeEstimate =
+      tollEstimate ||
+      (Array.isArray(routeGeometry) && routeGeometry.length >= 6
+        ? calculateRouteTollsSync({
+            tripType,
+            cabId,
+            routeGeometry,
+            routeProvider,
+            pickupDate,
+            pickupTime,
+            returnDate,
+            returnTime,
+            tripDays: daysCount,
+          })
+        : null);
+
+    if (activeEstimate) {
+      const vehToll = getVehicleTollFromEstimate(activeEstimate, cabId);
+      resolvedEstimatedTollInr = vehToll.tagCost;
+      resolvedCashTollInr = vehToll.cashCost;
+      resolvedTollSource = activeEstimate.source;
+      resolvedTollVerificationStatus = vehToll.verificationStatus;
+      resolvedTollPlazaBreakdown = vehToll.plazas;
+      resolvedUnverifiedPlazaCount = vehToll.unverifiedCount;
+      resolvedTollUnverifiedReason = vehToll.unverifiedReason;
+      resolvedTollVehicleCategory = vehToll.vehicleCategory;
+      resolvedTollDuplicatesRemoved = activeEstimate.duplicatesRemoved || 0;
+      resolvedTollReturnDiscountApplied = Boolean(
+        activeEstimate.totalsByCategory?.[vehToll.vehicleCategory]?.returnDiscountApplied ??
+          activeEstimate.returnDiscountApplied
+      );
+    } else if (tollSource === 'safarindiacabs_db' && Number(estimatedTollInr || 0) >= 0) {
+      resolvedEstimatedTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedTollInr || 0))));
+      resolvedCashTollInr =
+        Number(estimatedCashTollInr || 0) > 0
+          ? Math.round(Number(estimatedCashTollInr))
+          : resolvedEstimatedTollInr * 2;
+      resolvedTollSource = 'safarindiacabs_db';
+      resolvedTollVerificationStatus = 'VERIFIED';
+    } else {
+      // Actual route geometry or toll database unavailable — explicitly UNVERIFIED (never guess!)
+      resolvedEstimatedTollInr = 0;
+      resolvedCashTollInr = 0;
+      resolvedTollSource = 'unverified';
+      resolvedTollVerificationStatus = 'UNVERIFIED';
+      resolvedTollPlazaBreakdown = [];
+      resolvedUnverifiedPlazaCount = 0;
+      resolvedTollUnverifiedReason =
+        'Actual route geometry or toll rate data unavailable — marked UNVERIFIED (not guessed).';
+    }
   }
 
-  const isTollIncludedByCustomer = Boolean(includeTolls) && tripType !== 'local';
+  // Always All-Inclusive for customer fares on non-local trips (no "Toll Extra vs Include" toggle)
+  const isTollIncludedByCustomer = tripType !== 'local' && includeTolls !== false;
   const appliedHighwayToll = isTollIncludedByCustomer ? resolvedEstimatedTollInr : 0;
 
   if (appliedHighwayToll > 0) {
@@ -3751,6 +3779,13 @@ export function computeTripFare(params: {
     estimatedTollInr: resolvedEstimatedTollInr,
     estimatedCashTollInr: resolvedCashTollInr,
     tollSource: resolvedTollSource,
+    tollVerificationStatus: resolvedTollVerificationStatus,
+    tollPlazaBreakdown: resolvedTollPlazaBreakdown,
+    unverifiedTollPlazaCount: resolvedUnverifiedPlazaCount,
+    tollUnverifiedReason: resolvedTollUnverifiedReason,
+    tollVehicleCategory: resolvedTollVehicleCategory,
+    tollDuplicatesRemoved: resolvedTollDuplicatesRemoved,
+    tollReturnDiscountApplied: resolvedTollReturnDiscountApplied,
     statePermitTax: intel.statePermitTax || 0,
     himachalEntryFee: intel.himachalEntryFee || 0,
     stateRoutePath: (intel.stateRoutePath as string[]) || [originState],
@@ -3770,8 +3805,8 @@ export function computeTripFare(params: {
     originState,
     destState,
     expresswayName: regionalCorridorName || tollInfo.expresswayName,
-    tollPlazaCount: tollInfo.tollPlazaCount,
-    tollPlazas: tollInfo.tollPlazas,
+    tollPlazaCount: resolvedTollPlazaBreakdown.length,
+    tollPlazas: resolvedTollPlazaBreakdown.map((p) => p.name),
     extraKmRate: extraKmRateUsed,
     extraHourRate,
     addonsTotal,
@@ -3841,12 +3876,17 @@ export function computeTripFare(params: {
     pricingVersion: intel.pricingVersion || 1,
     pricingVersionLabel: intel.pricingVersionLabel || 'v1.0-intelligent-engine',
     cancellationPolicy: intel.cancellationPolicy || 'Free cancellation up to 6 hours before pickup',
-    tollsExtraActuals: !isTollIncludedByCustomer,
-    tollPolicyText: isTollIncludedByCustomer
-      ? appliedHighwayToll > 0
-        ? 'Highway Toll Included · Parking Extra'
-        : 'Included / ₹0 Toll · Parking Extra'
-      : 'TOLL & PARKING EXTRA (As Per Actuals)'
+    tollsExtraActuals: false,
+    tollPolicyText:
+      tripType === 'local'
+        ? 'Local Package · Parking Extra'
+        : resolvedTollVerificationStatus === 'UNVERIFIED'
+        ? 'Toll UNVERIFIED (Actual route/rate unavailable) · Parking Extra'
+        : resolvedTollVerificationStatus === 'PARTIALLY_VERIFIED'
+        ? `Verified Tolls Included (${resolvedUnverifiedPlazaCount} Plaza Unverified) · Parking Extra`
+        : appliedHighwayToll > 0
+        ? `All-Inclusive (${resolvedTollPlazaBreakdown.length} Verified Toll Plaza${resolvedTollPlazaBreakdown.length === 1 ? '' : 's'} Included) · Parking Extra`
+        : 'All-Inclusive (₹0 Verified Highway Toll) · Parking Extra'
   };
   return sanitizePublicFareBreakdown(publicFarePayload as FareCalculationResult & { internalCostAndProfit?: unknown }) as FareCalculationResult;
 }
@@ -3931,7 +3971,7 @@ export function calculateTripFare(
     returnTime: returnTime || '',
     days,
     localPackageId: localPackageId || '8h_80k',
-    includeTolls: includeTolls !== undefined ? includeTolls : false,
+    includeTolls: includeTolls !== undefined ? includeTolls : true,
     promoDiscount: promoDiscount || 0,
     routeGeometry
   });
@@ -3956,6 +3996,9 @@ export function buildBookingFareSnapshot(
     driverAllowance: fare.driverAllowance,
     nightCharges: fare.nightCharges,
     highwayToll: fare.highwayToll,
+    tollVerificationStatus: fare.tollVerificationStatus,
+    tollPlazaBreakdown: fare.tollPlazaBreakdown,
+    unverifiedTollPlazaCount: fare.unverifiedTollPlazaCount,
     statePermitTax: fare.statePermitTax,
     himachalEntryFee: fare.himachalEntryFee || 0,
     hillStationCharge: fare.hillStationCharge,

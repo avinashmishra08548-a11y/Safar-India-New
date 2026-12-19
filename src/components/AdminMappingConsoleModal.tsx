@@ -69,6 +69,7 @@ import {
   runAbandonedSearchRemindersNow,
   MetaTemplateSetupItem
 } from '../utils/whatsappAutomationService';
+import { AdminTollManagementPanel } from './AdminTollManagementPanel';
 
 interface AdminMappingConsoleModalProps {
   isOpen: boolean;
@@ -101,16 +102,9 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
   onUpsertBooking
 }) => {
   const [activeTab, setActiveTab] = useState<
-    'bookings_bills' | 'payment_logs' | 'pricing' | 'monitoring' | 'benchmark' | 'docs'
+    'bookings_bills' | 'payment_logs' | 'toll_management' | 'pricing' | 'monitoring' | 'benchmark' | 'docs'
   >('bookings_bills');
   const [pricingConfig, setPricingConfig] = useState<AdminPricingConfig>(() => getAdminPricingConfigSync());
-  const [adminTollIncludedDefault, setAdminTollIncludedDefault] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('safar_admin_toll_included_default') === 'true';
-    } catch {
-      return false;
-    }
-  });
   const [saveBanner, setSaveBanner] = useState('');
   const [saveError, setSaveError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -1405,6 +1399,19 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
 
           <button
             type="button"
+            onClick={() => setActiveTab('toll_management')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer ${
+              activeTab === 'toll_management'
+                ? 'bg-slate-900 text-amber-400 shadow-xs'
+                : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200'
+            }`}
+          >
+            <MapPin className="w-3.5 h-3.5" />
+            <span>Toll Management (1,674)</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('pricing')}
             className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer ${
               activeTab === 'pricing'
@@ -1480,6 +1487,8 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
               </button>
             </div>
           )}
+
+          {activeTab === 'toll_management' && <AdminTollManagementPanel />}
 
           {activeTab === 'bookings_bills' && (
             <div className="space-y-6">
@@ -2677,35 +2686,14 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
                   </h4>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-extrabold cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={adminTollIncludedDefault}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setAdminTollIncludedDefault(checked);
-                        try {
-                          localStorage.setItem('safar_admin_toll_included_default', String(checked));
-                          window.dispatchEvent(
-                            new CustomEvent('safar_toll_policy_updated', {
-                              detail: { includeTollsByDefault: checked }
-                            })
-                          );
-                        } catch {}
-                        setSaveBanner(
-                          checked
-                            ? 'Default Toll Policy set to: Toll Charges Included in Total Fare (TollGuru FASTag)'
-                            : 'Default Toll Policy set to: Paid Separately by Customer at Toll Plaza'
-                        );
-                      }}
-                      className="accent-emerald-500"
-                    />
-                    <span className={adminTollIncludedDefault ? 'text-emerald-300' : 'text-slate-200'}>
-                      {adminTollIncludedDefault
-                        ? 'TollGuru FASTag: Included in Fare'
-                        : 'TollGuru FASTag: Paid Separately'}
-                    </span>
-                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('toll_management')}
+                    className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-900/70 border border-emerald-700 text-xs font-extrabold text-emerald-200 hover:bg-emerald-800 transition cursor-pointer"
+                  >
+                    <MapPin className="w-3.5 h-3.5 text-amber-300" />
+                    <span>All-Inclusive Tolls (1,674 DB) → Manage</span>
+                  </button>
                   <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-extrabold cursor-pointer">
                     <input
                       type="checkbox"

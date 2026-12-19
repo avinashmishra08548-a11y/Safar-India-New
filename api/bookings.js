@@ -13,6 +13,7 @@
  */
 
 import crypto from 'crypto';
+import fs from 'fs';
 import { jsPDF } from 'jspdf';
 import {
   calculateIntelligentFare,
@@ -21,6 +22,23 @@ import {
   sanitizePublicFareBreakdown
 } from '../lib/pricing/index.js';
 import { getActivePricingConfigSync } from '../lib/pricing/configStore.js';
+import { detectTollsAlongRoute } from '../lib/toll/tollEngine.js';
+
+let _serverTollDbCache = null;
+function getServerTollDatabase() {
+  if (_serverTollDbCache) return _serverTollDbCache;
+  try {
+    const dbUrl = new URL('../lib/toll/tollPlazasCompact.json', import.meta.url);
+    const parsed = JSON.parse(fs.readFileSync(dbUrl, 'utf8'));
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      _serverTollDbCache = parsed;
+      return _serverTollDbCache;
+    }
+  } catch {
+    // Graceful fallback if file unavailable
+  }
+  return [];
+}
 import {
   applySecurityHeaders,
   claimFirstRunAdminPasscode,
@@ -1507,9 +1525,12 @@ export function computeServerTripFare({
   daysCount: explicitDaysCount,
   tripDays: explicitTripDays,
   localPackageId = '8h_80k',
-  includeTolls = false,
+  includeTolls = true,
   estimatedTollInr = 0,
   tollSource = '',
+  tollVerificationStatus = '',
+  tollPlazaBreakdown = [],
+  routeProvider = '',
   addonCarrier = false,
   addonPet = false,
   addonAssuredModel = false,
@@ -1713,41 +1734,67 @@ export function computeServerTripFare({
   );
   const expresswayName = regionalCorridorName || tollInfo.expresswayName || 'National Highway Corridor';
 
-  // Optional Highway Toll Tax (TollGuru FASTag primary; graceful ₹0 on API limit/local)
-  // Existing State Tax / Border Permit rules remain untouched.
+  // All-Inclusive Highway Toll Calculation powered by SafarIndiaCabs 1,674-Plaza Database
+  // Existing State Tax / Border Permit rules remain completely untouched.
   const rawExternalTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedTollInr || 0))));
-  const fallbackRouteTollInr =
-    tripType === 'roundtrip'
-      ? Math.round(Math.max(0, tollInfo.baseTollOneWay || 0) * 2)
-      : Math.round(Math.max(0, tollInfo.baseTollOneWay || 0));
-  const effectiveTollDistanceKm =
-    tripType === 'roundtrip'
-      ? Math.max(parsedDistance * 2, billedDistanceKm)
-      : Math.max(parsedDistance, billedDistanceKm);
-  const vehicleTollCapMultiplier = cabId === 'tempo' ? 1.45 : 1.0;
-  const maxSaneFastagTollInr = Math.max(
-    300,
-    Math.round(effectiveTollDistanceKm * 2.6 * vehicleTollCapMultiplier)
-  );
-
   const cleanTollSource = String(tollSource || '').trim().toLowerCase();
   let safeEstimatedTollInr = 0;
-  if (tripType === 'local' || cleanTollSource === 'local_default' || cleanTollSource === 'unavailable') {
+  let resolvedTollVerificationStatus = String(tollVerificationStatus || '').toUpperCase() || 'UNVERIFIED';
+  let resolvedTollPlazas = Array.isArray(tollPlazaBreakdown) ? tollPlazaBreakdown : [];
+  let resolvedUnverifiedPlazaCount = 0;
+
+  if (tripType === 'local' || cleanTollSource === 'local_default' || cleanTollSource === 'local_package') {
     safeEstimatedTollInr = 0;
-  } else if (cleanTollSource === 'tollguru') {
+    resolvedTollVerificationStatus = 'VERIFIED';
+    resolvedTollPlazas = [];
+  } else if (Array.isArray(routeGeometry) && routeGeometry.length >= 6) {
+    // Authoritative server-side detection directly against the 1,674-plaza GPS database
+    const serverDb = getServerTollDatabase();
+    const isWithin24h =
+      (tripType === 'roundtrip' || tripType === 'multiday') && computedDaysCount <= 1;
+    const detected = detectTollsAlongRoute(serverDb, {
+      routeGeometry,
+      routeProvider,
+      tripType,
+      cabId,
+      isWithin24Hours: isWithin24h,
+      tripDays: computedDaysCount
+    });
+    if (detected.source === 'safarindiacabs_db') {
+      safeEstimatedTollInr = detected.verifiedTotalToll;
+      resolvedTollVerificationStatus = detected.verificationStatus;
+      resolvedUnverifiedPlazaCount = detected.unverifiedPlazaCount;
+      resolvedTollPlazas = detected.plazas.map((p) => ({
+        id: p.id,
+        name: p.name,
+        road: p.road,
+        state: p.state,
+        rateApplied: p.rateApplied,
+        status: p.status,
+        rateType: p.rateType,
+        unverifiedReason: p.unverifiedReason
+      }));
+    } else {
+      // Geometry was synthetic/invalid — mark UNVERIFIED, never fabricate charges
+      safeEstimatedTollInr = 0;
+      resolvedTollVerificationStatus = 'UNVERIFIED';
+      resolvedTollPlazas = [];
+    }
+  } else if (cleanTollSource === 'safarindiacabs_db' && rawExternalTollInr >= 0) {
     safeEstimatedTollInr = rawExternalTollInr;
-  } else if (rawExternalTollInr > 0) {
-    safeEstimatedTollInr =
-      rawExternalTollInr <= maxSaneFastagTollInr
-        ? rawExternalTollInr
-        : fallbackRouteTollInr > 0
-        ? fallbackRouteTollInr
-        : Math.round(effectiveTollDistanceKm * 1.5 * vehicleTollCapMultiplier);
+    if (!['VERIFIED', 'PARTIALLY_VERIFIED', 'UNVERIFIED'].includes(resolvedTollVerificationStatus)) {
+      resolvedTollVerificationStatus = 'VERIFIED';
+    }
   } else {
-    safeEstimatedTollInr = fallbackRouteTollInr;
+    // No actual route geometry supplied: do NOT guess tolls — mark UNVERIFIED
+    safeEstimatedTollInr = 0;
+    resolvedTollVerificationStatus = 'UNVERIFIED';
+    resolvedTollPlazas = [];
   }
 
-  const appliedHighwayToll = Boolean(includeTolls) && tripType !== 'local' ? safeEstimatedTollInr : 0;
+  // Always All-Inclusive for non-local outstation/airport trips (no customer toll-extra toggle)
+  const effectiveIncludeTolls = tripType !== 'local' && includeTolls !== false;
+  const appliedHighwayToll = effectiveIncludeTolls ? safeEstimatedTollInr : 0;
   if (appliedHighwayToll > 0) {
     totalFareBeforePromo += appliedHighwayToll;
     totalFare += appliedHighwayToll;
@@ -1806,8 +1853,11 @@ export function computeServerTripFare({
     originState,
     destState,
     expresswayName,
-    tollPlazaCount: tollInfo.tollPlazaCount || 0,
-    tollPlazas: tollInfo.tollPlazas || [],
+    tollPlazaCount: resolvedTollPlazas.length,
+    tollPlazas: resolvedTollPlazas.map((p) => (typeof p === 'string' ? p : p.name)),
+    tollPlazaBreakdown: resolvedTollPlazas,
+    tollVerificationStatus: resolvedTollVerificationStatus,
+    unverifiedTollPlazaCount: resolvedUnverifiedPlazaCount,
     addonsTotal,
     gstAmount,
     promoDiscount: appliedPromoDiscount,

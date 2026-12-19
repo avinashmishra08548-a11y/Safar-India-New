@@ -341,8 +341,6 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
   const fareMap = useMemo(() => {
     const activeTollSource =
       tripType === 'local' ? 'local_default' : tollGuruEstimate?.source || undefined;
-    const isLiveServerToll =
-      activeTollSource === 'tollguru' || activeTollSource === 'google_routes';
     return featuredCabs.map((cab) => {
       const vehicleToll = getVehicleTollFromEstimate(tollGuruEstimate, cab.id);
       const fare = computeTripFare({
@@ -356,16 +354,11 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
         pickupTime,
         returnDate: tripType === 'roundtrip' || tripType === 'multiday' ? returnDate : undefined,
         localPackageId,
-        includeTolls,
-        estimatedTollInr: isLiveServerToll
-          ? vehicleToll.tagCost
-          : activeTollSource === 'local_default'
-          ? 0
-          : cab.id === 'tempo'
-          ? Math.round(estimatedTollInr * 1.65)
-          : estimatedTollInr,
-        estimatedCashTollInr: isLiveServerToll ? vehicleToll.cashCost : 0,
+        includeTolls: tripType !== 'local',
+        estimatedTollInr: vehicleToll.tagCost,
+        estimatedCashTollInr: vehicleToll.cashCost,
         tollSource: activeTollSource,
+        tollEstimate: tollGuruEstimate,
         routeVerified: !routeRequiresManualQuote
       });
       return { cab, fare };
@@ -381,8 +374,6 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
     pickupTime,
     returnDate,
     localPackageId,
-    includeTolls,
-    estimatedTollInr,
     tollGuruEstimate,
     routeRequiresManualQuote
   ]);
@@ -400,7 +391,7 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
             Our Verified Commercial Fleet
           </h2>
           <p className="text-xs sm:text-sm text-slate-600 truncate mt-1">
-            {routeCaption} · Yellow-plate AITP cabs · {includeTolls ? 'Toll tax included in total' : 'Toll & parking extra at actuals'}
+            {routeCaption} · Yellow-plate AITP cabs · {tripType === 'local' ? 'Local package · Parking extra' : 'All-Inclusive · Verified highway tolls included'}
           </p>
         </div>
         <button

@@ -40,6 +40,21 @@ export interface CabVehicle {
   description: string;
 }
 
+export interface TollPlazaBreakdownItem {
+  id: number;
+  name: string;
+  road: string;
+  state: string;
+  kmFromStart?: number;
+  status: 'VERIFIED' | 'UNVERIFIED';
+  rateApplied: number | null;
+  singleRate: number | null;
+  returnRate: number | null;
+  rateType: 'single' | 'return_24h' | 'roundtrip_2x' | 'unverified';
+  unverifiedReason?: string | null;
+  dataSource?: string;
+}
+
 export interface BookingRecord {
   id: string;
   bookingId?: string;
@@ -70,6 +85,10 @@ export interface BookingRecord {
   driverAllowance: number;
   tollsAndTaxes: number;
   highwayToll?: number;
+  tollVerificationStatus?: 'VERIFIED' | 'PARTIALLY_VERIFIED' | 'UNVERIFIED';
+  tollPlazaBreakdown?: TollPlazaBreakdownItem[];
+  unverifiedTollPlazaCount?: number;
+  tollUnverifiedReason?: string | null;
   statePermitTax?: number;
   himachalEntryFee?: number;
   hillStationCharge?: number;
@@ -140,6 +159,9 @@ export interface BookingRecord {
     driverAllowance: number;
     nightCharges: number;
     highwayToll: number;
+    tollVerificationStatus?: 'VERIFIED' | 'PARTIALLY_VERIFIED' | 'UNVERIFIED';
+    tollPlazaBreakdown?: TollPlazaBreakdownItem[];
+    unverifiedTollPlazaCount?: number;
     statePermitTax: number;
     himachalEntryFee?: number;
     hillStationCharge: number;

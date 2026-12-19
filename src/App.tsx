@@ -459,13 +459,15 @@ export default function App() {
   const [localPackageId, setLocalPackageId] = useState('8h_80k');
   const [airportMode, setAirportMode] = useState<'pickup' | 'drop'>('drop');
   const [airportTerminal, setAirportTerminal] = useState('');
-  const [includeTolls, setIncludeTolls] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('safar_admin_toll_included_default') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  // All-inclusive pricing by default: highway tolls automatically analyzed & included on outstation routes
+  const [includeTolls, setIncludeTolls] = useState<boolean>(true);
+  const [tollOverridesVersion, setTollOverridesVersion] = useState<number>(0);
+
+  useEffect(() => {
+    const onOverridesChanged = () => setTollOverridesVersion((v) => v + 1);
+    window.addEventListener('sic:toll-overrides-updated', onOverridesChanged);
+    return () => window.removeEventListener('sic:toll-overrides-updated', onOverridesChanged);
+  }, []);
   const [parkingExtra, setParkingExtra] = useState(true);
   const [extraKm, setExtraKm] = useState(0);
   const [waitingMinutes, setWaitingMinutes] = useState(0);
@@ -777,16 +779,28 @@ export default function App() {
       setTollGuruEstimate({
         success: true,
         source: 'local_default',
+        verificationStatus: 'VERIFIED',
+        hasUnverifiedPlazas: false,
+        unverifiedPlazaCount: 0,
+        unverifiedReason: null,
         tripType: 'local',
         vehicleType: '2AxlesAuto',
+        vehicleCategory: 'car',
         tagCost: 0,
         cashCost: 0,
         lcvTagCost: 0,
         lcvCashCost: 0,
+        busTagCost: 0,
+        multiAxleTagCost: 0,
+        verifiedTotalToll: 0,
         currency: 'INR',
         plazaCount: 0,
+        verifiedPlazaCount: 0,
+        duplicatesRemoved: 0,
+        databaseRecordCount: 1674,
         tolls: [],
-        label: 'Payable as per actuals',
+        plazas: [],
+        label: 'Local city package (no highway tolls)',
         note: ''
       });
       return;
@@ -834,6 +848,9 @@ export default function App() {
           googleEstimatedTollInr: googleRouteTollInr,
           polyline: effectivePolyline,
           returnPolyline: tripType === 'roundtrip' ? returnRouteEncodedPolyline : '',
+          routeGeometry,
+          routeProvider,
+          tripDays: roundTripDays,
           pickupLat: effectivePickupCoords?.lat,
           pickupLng: effectivePickupCoords?.lng,
           dropLat: effectiveDropCoords?.lat,
@@ -851,9 +868,9 @@ export default function App() {
 
         if (!isCancelled) {
           setTollGuruEstimate(result);
-          if (result.source === 'tollguru' || result.source === 'google_routes') {
+          if (result.source === 'safarindiacabs_db') {
             setEstimatedTollInr(result.tagCost);
-          } else if (result.source === 'local_default') {
+          } else {
             setEstimatedTollInr(0);
           }
           setIsCalculatingToll(false);
@@ -863,7 +880,7 @@ export default function App() {
           setIsCalculatingToll(false);
         }
       }
-    }, 240);
+    }, 180);
 
     return () => {
       isCancelled = true;
@@ -878,13 +895,16 @@ export default function App() {
     routeEncodedPolyline,
     returnRouteEncodedPolyline,
     routeGeometry,
+    routeProvider,
+    roundTripDays,
     pickupCoords,
     dropCoords,
     pickupDate,
     pickupTime,
     returnDate,
     returnTime,
-    routeRequiresManualQuote
+    routeRequiresManualQuote,
+    tollOverridesVersion
   ]);
 
   const handleSelectAlternativeRoute = (
@@ -2158,6 +2178,7 @@ export default function App() {
               currentUser={currentUser}
               welcomeMessage={authNotice}
               routeGeometry={routeGeometry}
+              routeProvider={routeProvider}
               onSelectCab={(cab, fare) => {
                 setIsCabsModalOpen(false);
                 handleSelectCab(cab, fare);

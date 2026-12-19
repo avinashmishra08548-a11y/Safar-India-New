@@ -344,7 +344,7 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
         route.routeId === selectedRouteId &&
         initialSelectedTollEstimate &&
         initialSelectedTollEstimate.success &&
-        initialSelectedTollEstimate.source === 'tollguru';
+        initialSelectedTollEstimate.source === 'safarindiacabs_db';
 
       seedState[route.routeId] = canReuseInitial
         ? { loading: false, estimate: initialSelectedTollEstimate }
@@ -392,6 +392,8 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
         vehicleType: '2AxlesAuto',
         includeCommercialLcv: true,
         polyline: routePolyline,
+        routeGeometry: route.geometry,
+        routeProvider: route.provider,
         googleEstimatedTollInr: Math.max(0, Math.round(Number(route.estimatedTollInr || 0))),
         pickupLat: startCoords?.lat,
         pickupLng: startCoords?.lng,
@@ -497,32 +499,34 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
     loading: boolean;
     amount: number | null;
     plazaCount: number;
-    isVerifiedTollGuru: boolean;
+    unverifiedCount: number;
+    verificationStatus: 'VERIFIED' | 'PARTIALLY_VERIFIED' | 'UNVERIFIED';
   } => {
     const entry = tollMap[route.routeId];
     if (entry?.loading) {
-      const gToll = Math.max(0, Math.round(Number(route.estimatedTollInr || 0)));
       return {
         loading: true,
-        amount: gToll > 0 ? (isRoundTrip ? gToll * 2 : gToll) : null,
+        amount: null,
         plazaCount: 0,
-        isVerifiedTollGuru: false
+        unverifiedCount: 0,
+        verificationStatus: 'UNVERIFIED'
       };
     }
-    if (entry?.estimate && entry.estimate.source !== 'unavailable') {
+    if (entry?.estimate && entry.estimate.source === 'safarindiacabs_db') {
       return {
         loading: false,
         amount: Math.max(0, Math.round(Number(entry.estimate.tagCost || 0))),
         plazaCount: entry.estimate.plazaCount || 0,
-        isVerifiedTollGuru: entry.estimate.source === 'tollguru'
+        unverifiedCount: entry.estimate.unverifiedPlazaCount || 0,
+        verificationStatus: entry.estimate.verificationStatus
       };
     }
-    const fallbackGoogle = Math.max(0, Math.round(Number(route.estimatedTollInr || 0)));
     return {
       loading: false,
-      amount: fallbackGoogle > 0 ? (isRoundTrip ? fallbackGoogle * 2 : fallbackGoogle) : null,
+      amount: null,
       plazaCount: 0,
-      isVerifiedTollGuru: false
+      unverifiedCount: 0,
+      verificationStatus: 'UNVERIFIED'
     };
   };
 
@@ -722,25 +726,26 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
                             {tollInfo.loading ? (
                               <span className="inline-flex items-center gap-1.5 text-slate-500">
                                 <Loader2 className="w-3 h-3 animate-spin text-amber-600 shrink-0" />
-                                <span>
-                                  {tollInfo.amount !== null
-                                    ? `Est. ₹${tollInfo.amount.toLocaleString('en-IN')} FASTag...`
-                                    : 'Checking FASTag toll...'}
-                                </span>
+                                <span>Scanning 1,674 toll plazas...</span>
                               </span>
-                            ) : tollInfo.amount !== null ? (
+                            ) : tollInfo.verificationStatus === 'UNVERIFIED' || tollInfo.amount === null ? (
+                              <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded text-[11px]">
+                                Toll UNVERIFIED
+                              </span>
+                            ) : (
                               <span className="font-semibold text-slate-800 tabular-nums">
                                 {tollInfo.amount === 0
-                                  ? 'Toll-Free (₹0 FASTag)'
-                                  : `₹${tollInfo.amount.toLocaleString('en-IN')} FASTag`}
+                                  ? '₹0 Verified Toll'
+                                  : `₹${tollInfo.amount.toLocaleString('en-IN')} Toll Included`}
                                 {tollInfo.plazaCount > 0
                                   ? ` · ${tollInfo.plazaCount} ${
                                       tollInfo.plazaCount === 1 ? 'Plaza' : 'Plazas'
                                     }`
                                   : ''}
+                                {tollInfo.unverifiedCount > 0
+                                  ? ` (${tollInfo.unverifiedCount} UNVERIFIED)`
+                                  : ''}
                               </span>
-                            ) : (
-                              <span className="text-slate-500">FASTag toll as per actuals</span>
                             )}
                           </div>
 
@@ -786,7 +791,7 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
           <div className="flex items-center gap-2 text-[11px] text-slate-500 px-1 pt-0.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span>
-              Cab fares, route distance &amp; optional FASTag toll inclusion automatically sync with your chosen route.
+              All-inclusive cab fares, route distance &amp; verified toll plazas automatically sync with your chosen route.
             </span>
           </div>
         </div>

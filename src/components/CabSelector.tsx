@@ -9,7 +9,11 @@ import {
   Tag,
   Sparkles,
   AlertCircle,
-  Loader2
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  ShieldCheck
 } from 'lucide-react';
 import { buildDynamicFleetList } from '../data/cabsFleet';
 import {
@@ -67,6 +71,7 @@ interface CabSelectorProps {
   currentUser?: CustomerUser | null;
   welcomeMessage?: string;
   routeGeometry?: Array<[number, number]>;
+  routeProvider?: string;
   onSelectCab: (cab: CabVehicle, fare: FareBreakdown) => void;
 }
 
@@ -107,9 +112,11 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
   currentUser,
   welcomeMessage,
   routeGeometry,
+  routeProvider = '',
   onSelectCab
 }) => {
   const todayStr = new Date().toISOString().split('T')[0];
+  const [expandedTollCabId, setExpandedTollCabId] = useState<string | null>(null);
   const [manualPhone, setManualPhone] = useState(currentUser?.phone || '');
   const [manualSubmitting, setManualSubmitting] = useState(false);
   const [manualResult, setManualResult] = useState('');
@@ -196,9 +203,6 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       ? 'local_default'
       : tollGuruEstimate?.source || undefined;
 
-  const isLiveServerToll =
-    activeTollSource === 'tollguru' || activeTollSource === 'google_routes';
-
   const sampleFare = useMemo(
     () =>
       computeTripFare({
@@ -216,14 +220,12 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
         returnDate,
         returnTime,
         localPackageId,
-        includeTolls,
-        estimatedTollInr: isLiveServerToll
-          ? sedanVehicleToll.tagCost
-          : activeTollSource === 'local_default'
-          ? 0
-          : safeEstimatedTollInr,
-        estimatedCashTollInr: isLiveServerToll ? sedanVehicleToll.cashCost : 0,
+        includeTolls: tripType !== 'local',
+        estimatedTollInr: sedanVehicleToll.tagCost,
+        estimatedCashTollInr: sedanVehicleToll.cashCost,
         tollSource: activeTollSource,
+        tollEstimate: tollGuruEstimate,
+        routeProvider,
         promoCode: promoCodeValue,
         promoDiscount: promoDiscountValue,
         routeGeometry,
@@ -238,10 +240,10 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       dropCity,
       stops,
       waitingMinutes,
-      includeTolls,
-      safeEstimatedTollInr,
       sedanVehicleToll,
       activeTollSource,
+      tollGuruEstimate,
+      routeProvider,
       pickupDate,
       pickupTime,
       returnDate,
@@ -251,16 +253,6 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       requiresManualQuote
     ]
   );
-
-  const displayRouteTollInr =
-    tripType === 'local'
-      ? 0
-      : Math.max(0, Math.round(Number(sampleFare.estimatedTollInr ?? safeEstimatedTollInr ?? 0)));
-
-  const displayRouteCashTollInr =
-    tripType === 'local'
-      ? 0
-      : Math.max(0, Math.round(Number(sampleFare.estimatedCashTollInr ?? sedanVehicleToll.cashCost ?? 0)));
 
   const computedFleetFares = useMemo(
     () =>
@@ -281,16 +273,12 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
           returnDate,
           returnTime,
           localPackageId,
-          includeTolls,
-          estimatedTollInr: isLiveServerToll
-            ? vehicleToll.tagCost
-            : activeTollSource === 'local_default'
-            ? 0
-            : cab.id === 'tempo'
-            ? Math.round(safeEstimatedTollInr * 1.65)
-            : safeEstimatedTollInr,
-          estimatedCashTollInr: isLiveServerToll ? vehicleToll.cashCost : 0,
+          includeTolls: tripType !== 'local',
+          estimatedTollInr: vehicleToll.tagCost,
+          estimatedCashTollInr: vehicleToll.cashCost,
           tollSource: activeTollSource,
+          tollEstimate: tollGuruEstimate,
+          routeProvider,
           promoCode: promoCodeValue,
           promoDiscount: promoDiscountValue,
           routeGeometry,
@@ -308,10 +296,9 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       dropCity,
       stops,
       waitingMinutes,
-      includeTolls,
-      safeEstimatedTollInr,
       tollGuruEstimate,
       activeTollSource,
+      routeProvider,
       pickupDate,
       pickupTime,
       returnDate,
@@ -450,46 +437,52 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
           )}
 
           {tripType !== 'local' && (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={includeTolls}
-              onClick={() => setIncludeTolls(!includeTolls)}
-              className={`rounded-2xl px-4 py-3 flex items-center justify-between gap-3 border transition cursor-pointer shadow-2xs text-left ${
-                includeTolls
-                  ? 'bg-sky-50 border-sky-300 text-sky-950'
-                  : 'bg-[#FDFBF7] border-amber-200/90 text-slate-900 hover:border-sky-300'
+            <div
+              className={`rounded-2xl px-4 py-3 flex items-center justify-between gap-3 border shadow-2xs text-left ${
+                sampleFare.tollVerificationStatus === 'UNVERIFIED'
+                  ? 'bg-amber-50 border-amber-300 text-amber-950'
+                  : sampleFare.tollVerificationStatus === 'PARTIALLY_VERIFIED'
+                  ? 'bg-amber-50/80 border-amber-200 text-slate-900'
+                  : 'bg-emerald-50/90 border-emerald-200 text-emerald-950'
               }`}
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <span
-                  className={`w-10 h-5.5 rounded-full p-0.5 flex items-center transition-colors shrink-0 ${
-                    includeTolls ? 'bg-sky-600 justify-end' : 'bg-slate-300 justify-start'
-                  }`}
-                >
-                  <span className="w-4.5 h-4.5 rounded-full bg-white shadow-xs" />
-                </span>
+              <div className="flex items-center gap-2.5 min-w-0">
+                {sampleFare.tollVerificationStatus === 'VERIFIED' ? (
+                  <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+                )}
                 <div className="min-w-0">
                   <div className="text-xs sm:text-[13px] font-extrabold tracking-tight text-slate-900">
-                    {includeTolls
-                      ? 'Highway Toll Included in Fare'
-                      : 'Include Highway Toll in Fare'}
+                    All-Inclusive Fare · Route Highway Tolls Included
                   </div>
                   <div className="text-[11px] font-medium text-slate-600">
-                    {includeTolls
-                      ? 'FASTag toll added to total fare · Check exact amount in fare breakup below'
-                      : 'Turn ON to include FASTag toll · Exact amount shown in fare breakup below'}
+                    {isCalculatingToll
+                      ? 'Scanning selected GPS route against 1,674 India toll plazas...'
+                      : sampleFare.tollVerificationStatus === 'UNVERIFIED'
+                      ? 'Route or toll data UNVERIFIED (rates not guessed · check details below)'
+                      : sampleFare.tollVerificationStatus === 'PARTIALLY_VERIFIED'
+                      ? `${sampleFare.tollPlazaCount} plaza${sampleFare.tollPlazaCount === 1 ? '' : 's'} detected (${sampleFare.unverifiedTollPlazaCount} UNVERIFIED) · Parking extra`
+                      : sampleFare.tollPlazaCount > 0
+                      ? `${sampleFare.tollPlazaCount} verified toll plaza${sampleFare.tollPlazaCount === 1 ? '' : 's'} detected on route · Parking extra`
+                      : '0 toll plazas on this route (₹0 verified toll) · Parking extra'}
                   </div>
                 </div>
               </div>
               <span
-                className={`text-[11px] font-extrabold shrink-0 ${
-                  includeTolls ? 'text-emerald-700' : 'text-sky-700'
+                className={`text-[11px] font-mono font-extrabold shrink-0 px-2.5 py-1 rounded-lg ${
+                  sampleFare.tollVerificationStatus === 'UNVERIFIED'
+                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                    : 'bg-white text-emerald-800 border border-emerald-200'
                 }`}
               >
-                {includeTolls ? 'ON' : 'OFF'}
+                {isCalculatingToll
+                  ? '...'
+                  : sampleFare.tollVerificationStatus === 'UNVERIFIED'
+                  ? 'UNVERIFIED'
+                  : `₹${(sampleFare.highwayToll || 0).toLocaleString('en-IN')}`}
               </span>
-            </button>
+            </div>
           )}
         </div>
       </div>
@@ -792,33 +785,101 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                     </div>
                   ) : (
                     <>
-                      <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span>Estimated Toll Charges (FASTag):</span>
-                        <span
-                          className={`font-mono font-bold inline-flex items-center gap-1 ${
-                            includeTolls ? 'text-emerald-700' : 'text-amber-800'
-                          }`}
-                        >
-                          {isCalculatingToll ? (
-                            <>
-                              <Loader2 className="w-3 h-3 animate-spin text-sky-600" />
-                              <span className="text-sky-700">Calculating...</span>
-                            </>
-                          ) : (() => {
-                            const cardTollInr = Math.max(
-                              0,
-                              Math.round(Number(activeFare.estimatedTollInr ?? 0))
-                            );
-                            if (includeTolls) {
-                              return cardTollInr > 0
-                                ? `₹${cardTollInr.toLocaleString('en-IN')} (Included)`
-                                : '₹0 (Included)';
-                            }
-                            return cardTollInr > 0
-                              ? `₹${cardTollInr.toLocaleString('en-IN')} · Paid at Plaza`
-                              : '₹0 · Paid at Plaza';
-                          })()}
-                        </span>
+                      <div className="space-y-1.5 py-1">
+                        <div className="flex justify-between items-center gap-2 text-slate-700">
+                          <span className="font-semibold flex items-center gap-1">
+                            <span>
+                              Highway Tolls
+                              {activeFare.tollPlazaCount > 0 ? ` (${activeFare.tollPlazaCount} Plaza${activeFare.tollPlazaCount === 1 ? '' : 's'})` : ''}:
+                            </span>
+                            {activeFare.tollPlazaBreakdown && activeFare.tollPlazaBreakdown.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedTollCabId((prev) => (prev === cab.id ? null : cab.id))
+                                }
+                                className="inline-flex items-center gap-0.5 text-[10px] font-bold text-sky-700 hover:text-sky-900 underline underline-offset-2 cursor-pointer"
+                              >
+                                {expandedTollCabId === cab.id ? 'Hide' : 'View'}
+                                {expandedTollCabId === cab.id ? (
+                                  <ChevronUp className="w-3 h-3" />
+                                ) : (
+                                  <ChevronDown className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
+                          </span>
+                          <span
+                            className={`font-mono font-bold inline-flex items-center gap-1 ${
+                              activeFare.tollVerificationStatus === 'UNVERIFIED'
+                                ? 'text-amber-800'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            {isCalculatingToll ? (
+                              <>
+                                <Loader2 className="w-3 h-3 animate-spin text-sky-600" />
+                                <span className="text-sky-700">Scanning...</span>
+                              </>
+                            ) : activeFare.tollVerificationStatus === 'UNVERIFIED' ? (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">
+                                UNVERIFIED
+                              </span>
+                            ) : (
+                              <>
+                                ₹{(activeFare.highwayToll || 0).toLocaleString('en-IN')} (Included)
+                                {activeFare.tollVerificationStatus === 'PARTIALLY_VERIFIED' && (
+                                  <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">
+                                    +{activeFare.unverifiedTollPlazaCount} UNVERIFIED
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </span>
+                        </div>
+
+                        {/* Itemized Toll Plazas on Route */}
+                        {!isCalculatingToll &&
+                          activeFare.tollPlazaBreakdown &&
+                          activeFare.tollPlazaBreakdown.length > 0 &&
+                          (expandedTollCabId === cab.id || activeFare.tollPlazaBreakdown.length <= 5) && (
+                            <div className="rounded-lg bg-white border border-slate-200/90 px-2.5 py-1.5 space-y-1">
+                              {activeFare.tollPlazaBreakdown.map((plaza) => (
+                                <div
+                                  key={`${cab.id}-${plaza.id}`}
+                                  className="flex items-center justify-between gap-2 text-[10px]"
+                                >
+                                  <span className="text-slate-700 truncate" title={`${plaza.name} (${plaza.road})`}>
+                                    <span className="font-semibold text-slate-900">{plaza.name}</span>
+                                    <span className="text-slate-400"> · {plaza.road}</span>
+                                  </span>
+                                  {plaza.status === 'VERIFIED' && plaza.rateApplied !== null ? (
+                                    <span className="font-mono font-bold text-emerald-700 shrink-0">
+                                      ₹{plaza.rateApplied.toLocaleString('en-IN')}
+                                      {plaza.rateType === 'return_24h'
+                                        ? ' (24h RT)'
+                                        : plaza.rateType === 'roundtrip_2x'
+                                        ? ' (2×)'
+                                        : ''}
+                                    </span>
+                                  ) : (
+                                    <span className="font-mono font-extrabold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded shrink-0">
+                                      UNVERIFIED
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                        {!isCalculatingToll &&
+                          (activeFare.tollVerificationStatus === 'UNVERIFIED' ||
+                            activeFare.tollVerificationStatus === 'PARTIALLY_VERIFIED') &&
+                          activeFare.tollUnverifiedReason && (
+                            <div className="text-[10px] font-semibold text-amber-800 bg-amber-50/90 border border-amber-200 rounded-lg px-2 py-1">
+                              {activeFare.tollUnverifiedReason}
+                            </div>
+                          )}
                       </div>
                       <div className="flex justify-between text-slate-600">
                         <span>Parking Charges:</span>
@@ -891,37 +952,35 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                   </div>
                 </div>
 
-                {/* Interactive Toll Inclusion Option per Card */}
+                {/* All-Inclusive Fare Assurance Strip (No Toll Extra Toggle) */}
                 {tripType !== 'local' ? (
-                  <button
-                    type="button"
-                    onClick={() => setIncludeTolls(!includeTolls)}
-                    className={`w-full px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 transition cursor-pointer ${
-                      includeTolls
-                        ? 'bg-emerald-50/90 border-emerald-200 text-emerald-950'
-                        : 'bg-sky-50/70 border-sky-200/80 text-slate-800 hover:border-sky-300'
+                  <div
+                    className={`w-full px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+                      activeFare.tollVerificationStatus === 'UNVERIFIED'
+                        ? 'bg-amber-50/90 border-amber-200 text-amber-950'
+                        : 'bg-emerald-50/90 border-emerald-200 text-emerald-950'
                     }`}
                   >
                     <span className="flex items-center gap-1.5 text-[11px] font-extrabold tracking-wide">
-                      <CheckCircle2
-                        className={`w-4 h-4 shrink-0 ${
-                          includeTolls ? 'text-emerald-600' : 'text-sky-600'
-                        }`}
-                      />
+                      {activeFare.tollVerificationStatus === 'UNVERIFIED' ? (
+                        <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                      )}
                       <span>
-                        {includeTolls
-                          ? 'Highway Toll Included'
-                          : 'Include Highway Toll'}
+                        {activeFare.tollVerificationStatus === 'UNVERIFIED'
+                          ? 'Route Toll Status: UNVERIFIED'
+                          : activeFare.tollVerificationStatus === 'PARTIALLY_VERIFIED'
+                          ? `Verified Tolls Included (${activeFare.unverifiedTollPlazaCount} Unverified)`
+                          : 'All-Inclusive · Highway Tolls Included'}
                       </span>
                     </span>
-                    <span
-                      className={`text-[11px] font-extrabold whitespace-nowrap ${
-                        includeTolls ? 'text-emerald-700' : 'text-sky-700'
-                      }`}
-                    >
-                      {includeTolls ? 'Included' : 'Tap to Add'}
+                    <span className="text-[11px] font-mono font-extrabold whitespace-nowrap">
+                      {activeFare.tollVerificationStatus === 'UNVERIFIED'
+                        ? 'UNVERIFIED'
+                        : `₹${(activeFare.highwayToll || 0).toLocaleString('en-IN')}`}
                     </span>
-                  </button>
+                  </div>
                 ) : (
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
                     <div>
@@ -959,9 +1018,11 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                     </div>
                     {tripType !== 'local' && (
                       <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
-                        {includeTolls
-                          ? 'Total including toll tax (Parking extra)'
-                          : 'Excl. Toll & Parking (As per actuals)'}
+                        {activeFare.tollVerificationStatus === 'UNVERIFIED'
+                          ? 'Toll UNVERIFIED · Parking extra'
+                          : activeFare.tollVerificationStatus === 'PARTIALLY_VERIFIED'
+                          ? 'All-Inclusive (Verified Tolls Incl. · Unverified Plazas Flagged)'
+                          : 'All-Inclusive Fare (Verified Tolls Included · Parking extra)'}
                       </div>
                     )}
                   </div>
