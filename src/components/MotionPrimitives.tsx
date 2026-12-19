@@ -4,7 +4,7 @@ import { ArrowRight, MapPin, Phone, ShieldCheck } from 'lucide-react';
 import { POPULAR_ROUTES, PopularRouteDeal } from '../data/indianCities';
 import { formatINR } from '../utils/fareCalculator';
 import { SAFAR_CONTACT_INFO } from '../constants/contactInfo';
-import heroHighwayImg from '../assets/images/hero_indian_highway_cab_1796063406087.jpg';
+import heroHighwayImg from '../assets/images/hero_indian_highway_cab.webp';
 
 export const EDITORIAL_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -15,22 +15,22 @@ export const SPRING_SNAPPY = {
   mass: 0.8
 };
 
-export const ScrollProgressBar: React.FC = () => {
+export const ScrollProgressBar: React.FC = React.memo(() => {
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, {
-    stiffness: 240,
-    damping: 32,
-    restDelta: 0.001
+    stiffness: 280,
+    damping: 34,
+    restDelta: 0.002
   });
 
   return (
     <motion.div
       aria-hidden="true"
       style={{ scaleX }}
-      className="fixed top-[calc(54px+env(safe-area-inset-top,0px))] sm:top-[calc(58px+env(safe-area-inset-top,0px))] lg:top-[calc(90px+env(safe-area-inset-top,0px))] inset-x-0 h-[2.5px] bg-gradient-to-r from-sky-500 via-amber-400 to-amber-500 origin-left z-[1001] pointer-events-none"
+      className="fixed top-[calc(54px+env(safe-area-inset-top,0px))] sm:top-[calc(58px+env(safe-area-inset-top,0px))] lg:top-[calc(90px+env(safe-area-inset-top,0px))] inset-x-0 h-[2.5px] bg-gradient-to-r from-sky-500 via-amber-400 to-amber-500 origin-left z-[1001] pointer-events-none will-change-transform"
     />
   );
-};
+});
 
 interface RevealSectionProps {
   children: React.ReactNode;
@@ -45,11 +45,11 @@ export const RevealSection: React.FC<RevealSectionProps> = ({
 }) => {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 16 }}
+      initial={{ opacity: 0, y: 10 }}
       whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.12 }}
-      transition={{ duration: 0.48, delay, ease: EDITORIAL_EASE }}
-      className={className}
+      viewport={{ once: true, amount: 0.08 }}
+      transition={{ duration: 0.34, delay: Math.min(delay, 0.08), ease: EDITORIAL_EASE }}
+      className={`safar-below-fold ${className}`.trim()}
     >
       {children}
     </motion.div>
@@ -61,7 +61,7 @@ interface HighwaySpotlightHeroProps {
   onSelectRoute: (route: PopularRouteDeal) => void;
 }
 
-export const HighwaySpotlightHero: React.FC<HighwaySpotlightHeroProps> = ({
+export const HighwaySpotlightHero: React.FC<HighwaySpotlightHeroProps> = React.memo(({
   onFocusBooking,
   onSelectRoute
 }) => {
@@ -69,9 +69,9 @@ export const HighwaySpotlightHero: React.FC<HighwaySpotlightHeroProps> = ({
 
   return (
     <motion.section
-      initial={{ opacity: 0, y: 12 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5, ease: EDITORIAL_EASE }}
+      transition={{ duration: 0.36, ease: EDITORIAL_EASE }}
       aria-label="Safar India Cabs Intercity Chauffeur Service"
       className="relative overflow-hidden rounded-3xl bg-[#0F2942] text-white border border-sky-200/70 shadow-md"
     >
@@ -188,4 +188,4 @@ export const HighwaySpotlightHero: React.FC<HighwaySpotlightHeroProps> = ({
       </div>
     </motion.section>
   );
-};
+});

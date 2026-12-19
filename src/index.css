@@ -21,6 +21,19 @@
   box-sizing: border-box;
 }
 
+button,
+a,
+input,
+select {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Defer paint work on offscreen sections for 60fps scrolling on mobile devices */
+.safar-below-fold {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 520px;
+}
+
 html,
 body {
   width: 100%;
@@ -111,6 +124,7 @@ main.safar-main-scroll {
 .booking-modal-container {
   padding-bottom: 96px !important;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 /* 5. Cashfree v3 Checkout Modal / Iframe Overlay Fix */

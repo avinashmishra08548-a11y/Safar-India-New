@@ -1938,99 +1938,72 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
                 </span>
               </button>
 
-              <div className="p-4 space-y-2.5 text-xs">
+              <div className="p-4 sm:p-5 space-y-3 text-xs sm:text-[13px]">
                 {showConfirmedFareBreakup && (
-                  <div className="space-y-1.5 pb-2.5 border-b border-slate-200/80 text-[11px]">
-                    <div className="flex justify-between text-slate-600">
-                      <span>Base Cab Fare ({effectiveBooking.distanceKm} KM):</span>
-                      <span className="font-mono font-bold text-slate-900 tabular-nums">
+                  <div className="space-y-2.5 pb-3.5 border-b border-stone-200/80">
+                    <div className="flex items-center justify-between gap-3 text-slate-600">
+                      <span>Base Cab Fare ({effectiveBooking.distanceKm} KM)</span>
+                      <span className="font-mono font-bold text-slate-950 tabular-nums shrink-0">
                         {formatINR(itemizedBreakup.baseCabFare)}
                       </span>
                     </div>
-                    <div className="flex justify-between text-slate-600">
-                      <span>Driver Allowance ({itemizedBreakup.tripDays === 1 ? '1 Day' : `${itemizedBreakup.tripDays} Days`}):</span>
-                      <span className="font-mono font-bold text-emerald-700 tabular-nums">
-                        {formatINR(itemizedBreakup.driverAllowance)} (Included)
+                    <div className="flex items-center justify-between gap-3 text-slate-600">
+                      <span>Driver Allowance ({itemizedBreakup.tripDays === 1 ? '1 Day' : `${itemizedBreakup.tripDays} Days`})</span>
+                      <span className="font-mono font-semibold text-emerald-700 tabular-nums shrink-0">
+                        {formatINR(itemizedBreakup.driverAllowance)} · Included
                       </span>
                     </div>
                     {itemizedBreakup.hillStationCharge > 0 && (
-                      <div className="flex justify-between text-slate-600">
-                        <span>Hill Station Drive Charge:</span>
-                        <span className="font-mono font-bold text-slate-900 tabular-nums">
+                      <div className="flex items-center justify-between gap-3 text-slate-600">
+                        <span>Hill Station Drive Charge</span>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
                           {formatINR(itemizedBreakup.hillStationCharge)}
                         </span>
                       </div>
                     )}
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-slate-600">
-                        <span>Highway FASTag Toll:</span>
-                        <span
-                          className={`font-mono font-bold tabular-nums ${
-                            (effectiveBooking.tollVerificationStatus || effectiveBooking.fareSnapshot?.tollVerificationStatus) === 'UNVERIFIED'
-                              ? 'text-amber-800'
-                              : 'text-emerald-700'
-                          }`}
-                        >
-                          {(effectiveBooking.tollVerificationStatus || effectiveBooking.fareSnapshot?.tollVerificationStatus) === 'UNVERIFIED'
-                            ? 'UNVERIFIED'
-                            : `${formatINR(itemizedBreakup.highwayToll)} (Included)`}
-                        </span>
-                      </div>
-                      {(() => {
-                        const plazas =
-                          effectiveBooking.tollPlazaBreakdown ||
-                          effectiveBooking.fareSnapshot?.tollPlazaBreakdown ||
-                          [];
-                        if (!plazas.length) return null;
-                        return (
-                          <div className="rounded-lg bg-slate-50 border border-slate-200 px-2 py-1.5 space-y-1">
-                            {plazas.map((p) => (
-                              <div key={p.id} className="flex items-center justify-between gap-2 text-[10px]">
-                                <span className="text-slate-700 truncate">
-                                  <span className="font-semibold text-slate-900">{p.name}</span>
-                                  <span className="text-slate-400"> · {p.road}</span>
-                                </span>
-                                {p.status === 'VERIFIED' && p.rateApplied !== null ? (
-                                  <span className="font-mono font-bold text-emerald-700 shrink-0">
-                                    ₹{p.rateApplied.toLocaleString('en-IN')}
-                                  </span>
-                                ) : (
-                                  <span className="font-mono font-extrabold text-amber-800 bg-amber-100 px-1 rounded shrink-0">
-                                    UNVERIFIED
-                                  </span>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        );
-                      })()}
-                    </div>
                     {itemizedBreakup.statePermitTax > 0 && (
-                      <div className="flex justify-between text-slate-600">
-                        <span>State Permit Tax:</span>
-                        <span className="font-mono font-bold text-emerald-700 tabular-nums">
-                          {formatINR(itemizedBreakup.statePermitTax)} (Included)
+                      <div className="flex items-center justify-between gap-3 text-slate-600">
+                        <span>State Permit Tax</span>
+                        <span className="font-mono font-semibold text-emerald-700 tabular-nums shrink-0">
+                          {formatINR(itemizedBreakup.statePermitTax)} · Included
                         </span>
                       </div>
                     )}
                     {itemizedBreakup.himachalEntryFee > 0 && (
-                      <div className="flex justify-between text-slate-600">
-                        <span>Himachal Entry Parchi (Border Fee):</span>
-                        <span className="font-mono font-bold text-emerald-700 tabular-nums">
-                          {formatINR(itemizedBreakup.himachalEntryFee)} (Included)
+                      <div className="flex items-center justify-between gap-3 text-slate-600">
+                        <span>Himachal Entry Parchi (Border Fee)</span>
+                        <span className="font-mono font-semibold text-emerald-700 tabular-nums shrink-0">
+                          {formatINR(itemizedBreakup.himachalEntryFee)} · Included
                         </span>
                       </div>
                     )}
-                    <div className="flex justify-between text-slate-600">
-                      <span>GST (5% SAC 996412):</span>
-                      <span className="font-mono font-bold text-slate-900 tabular-nums">
+                    <div className="flex items-center justify-between gap-3 text-slate-600">
+                      <span>GST (5% SAC 996412)</span>
+                      <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
                         {formatINR(itemizedBreakup.gstAmount)}
                       </span>
                     </div>
-                    <div className="flex justify-between text-slate-600">
-                      <span>Parking Charges:</span>
-                      <span className="font-bold text-slate-700">Extra (As per actuals)</span>
-                    </div>
+                    {itemizedBreakup.highwayToll > 0 ? (
+                      <>
+                        <div className="flex items-center justify-between gap-3 text-slate-600">
+                          <span>Highway FASTag Toll</span>
+                          <span className="font-mono font-semibold text-emerald-700 tabular-nums shrink-0">
+                            {formatINR(itemizedBreakup.highwayToll)} · Included
+                          </span>
+                        </div>
+                        <div className="rounded-xl bg-amber-50/95 border border-amber-300/90 px-3 py-2 flex items-center justify-between gap-2 text-amber-950">
+                          <span className="font-extrabold text-xs">Parking Charges</span>
+                          <span className="font-extrabold text-xs">Extra (As per actuals)</span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="rounded-xl bg-amber-50/95 border border-amber-300/90 px-3.5 py-2.5 flex items-center justify-between gap-2 text-amber-950">
+                        <span className="font-extrabold text-xs">Toll &amp; Parking Charges</span>
+                        <span className="font-extrabold text-xs bg-amber-400/30 border border-amber-300 px-2 py-0.5 rounded-lg whitespace-nowrap">
+                          Extra (As per actuals)
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 

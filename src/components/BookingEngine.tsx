@@ -900,13 +900,13 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
   };
 
   return (
-    <div className="bg-white rounded-3xl shadow-sm border border-sky-200/80 p-5 sm:p-8 space-y-6 relative z-20">
+    <div className="bg-white rounded-3xl shadow-sm border border-sky-200/80 p-3.5 sm:p-8 space-y-5 sm:space-y-6 relative z-20">
       
       {/* Unified 4-Tab Trip Selector (Single Clean Row, Soft Sky-Blue Palette) */}
       <div
         role="tablist"
         aria-label="Trip type"
-        className="grid grid-cols-4 gap-1.5 bg-sky-50/90 border border-sky-100 p-1.5 rounded-2xl"
+        className="grid grid-cols-4 gap-1 sm:gap-1.5 bg-sky-50/90 border border-sky-100 p-1 sm:p-1.5 rounded-2xl"
       >
         {[
           { id: 'oneway' as const, label: 'One-Way', icon: Navigation },
@@ -923,7 +923,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
               role="tab"
               aria-selected={isActive}
               onClick={() => handleSelectPrimaryMode(tab.id)}
-              className={`min-h-[48px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 px-1.5 sm:px-3 rounded-xl font-bold text-[11px] sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+              className={`min-h-[48px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 px-1 sm:px-3 rounded-xl font-bold text-[10.5px] sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
                 isActive
                   ? 'bg-sky-700 text-white shadow-sm'
                   : 'text-slate-600 hover:text-sky-900 hover:bg-white/80'
@@ -1107,7 +1107,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                     setShowPickupDropdown(val.trim().length >= 1);
                   }}
                   placeholder="Enter pickup city or address"
-                  className="w-full min-h-[54px] bg-slate-50/90 border border-slate-200 hover:border-slate-300 rounded-2xl pl-11 pr-10 py-3.5 text-slate-900 font-semibold text-sm placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-400/20 transition"
+                  className="w-full min-h-[54px] bg-slate-50/90 border border-slate-200 hover:border-slate-300 rounded-2xl pl-11 pr-10 py-3.5 text-slate-900 font-semibold text-base sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-400/20 transition"
                 />
                 {pickupCity && (
                   <button
@@ -1245,7 +1245,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                       setShowDropDropdown(val.trim().length >= 1);
                     }}
                     placeholder="Enter drop city or address"
-                    className="w-full min-h-[54px] bg-slate-50/90 border border-slate-200 hover:border-slate-300 rounded-2xl pl-11 pr-10 py-3.5 text-slate-900 font-semibold text-sm placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-400/20 transition"
+                    className="w-full min-h-[54px] bg-slate-50/90 border border-slate-200 hover:border-slate-300 rounded-2xl pl-11 pr-10 py-3.5 text-slate-900 font-semibold text-base sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-400/20 transition"
                   />
                   {dropCity && (
                     <button
@@ -1672,7 +1672,7 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
                         }}
                         placeholder="10-digit WhatsApp number"
                         aria-invalid={hasPhoneError}
-                        className={`w-full min-h-[48px] bg-slate-50 border rounded-xl pl-16 pr-24 py-3 text-slate-900 font-semibold text-sm focus:outline-none focus:bg-white transition ${
+                        className={`w-full min-h-[48px] bg-slate-50 border rounded-xl pl-16 pr-24 py-3 text-slate-900 font-semibold text-base sm:text-sm focus:outline-none focus:bg-white transition ${
                           hasPhoneError
                             ? 'border-rose-500 bg-rose-50/40 focus:border-rose-600 ring-2 ring-rose-500/15'
                             : 'border-slate-200 hover:border-slate-300 focus:border-amber-500'
@@ -1922,6 +1922,9 @@ export const BookingEngine: React.FC<BookingEngineProps> = ({
             <span className="text-slate-300">•</span>
             <span className="font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg">
               Extra KM: ₹{routePreviewFare.extraKmRate}/km
+            </span>
+            <span className="font-bold text-amber-950 bg-amber-100/85 border border-amber-300 px-2.5 py-1 rounded-lg">
+              {tripType === 'local' ? 'Parking Extra (Actuals)' : 'Toll & Parking Extra (Actuals)'}
             </span>
             {validStops.length > 0 && (
               <>

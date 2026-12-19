@@ -22,23 +22,6 @@ import {
   sanitizePublicFareBreakdown
 } from '../lib/pricing/index.js';
 import { getActivePricingConfigSync } from '../lib/pricing/configStore.js';
-import { detectTollsAlongRoute } from '../lib/toll/tollEngine.js';
-
-let _serverTollDbCache = null;
-function getServerTollDatabase() {
-  if (_serverTollDbCache) return _serverTollDbCache;
-  try {
-    const dbUrl = new URL('../lib/toll/tollPlazasCompact.json', import.meta.url);
-    const parsed = JSON.parse(fs.readFileSync(dbUrl, 'utf8'));
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      _serverTollDbCache = parsed;
-      return _serverTollDbCache;
-    }
-  } catch {
-    // Graceful fallback if file unavailable
-  }
-  return [];
-}
 import {
   applySecurityHeaders,
   claimFirstRunAdminPasscode,
@@ -1734,71 +1717,8 @@ export function computeServerTripFare({
   );
   const expresswayName = regionalCorridorName || tollInfo.expresswayName || 'National Highway Corridor';
 
-  // All-Inclusive Highway Toll Calculation powered by SafarIndiaCabs 1,674-Plaza Database
-  // Existing State Tax / Border Permit rules remain completely untouched.
-  const rawExternalTollInr = Math.min(25000, Math.max(0, Math.round(Number(estimatedTollInr || 0))));
-  const cleanTollSource = String(tollSource || '').trim().toLowerCase();
-  let safeEstimatedTollInr = 0;
-  let resolvedTollVerificationStatus = String(tollVerificationStatus || '').toUpperCase() || 'UNVERIFIED';
-  let resolvedTollPlazas = Array.isArray(tollPlazaBreakdown) ? tollPlazaBreakdown : [];
-  let resolvedUnverifiedPlazaCount = 0;
-
-  if (tripType === 'local' || cleanTollSource === 'local_default' || cleanTollSource === 'local_package') {
-    safeEstimatedTollInr = 0;
-    resolvedTollVerificationStatus = 'VERIFIED';
-    resolvedTollPlazas = [];
-  } else if (Array.isArray(routeGeometry) && routeGeometry.length >= 6) {
-    // Authoritative server-side detection directly against the 1,674-plaza GPS database
-    const serverDb = getServerTollDatabase();
-    const isWithin24h =
-      (tripType === 'roundtrip' || tripType === 'multiday') && computedDaysCount <= 1;
-    const detected = detectTollsAlongRoute(serverDb, {
-      routeGeometry,
-      routeProvider,
-      tripType,
-      cabId,
-      isWithin24Hours: isWithin24h,
-      tripDays: computedDaysCount
-    });
-    if (detected.source === 'safarindiacabs_db') {
-      safeEstimatedTollInr = detected.verifiedTotalToll;
-      resolvedTollVerificationStatus = detected.verificationStatus;
-      resolvedUnverifiedPlazaCount = detected.unverifiedPlazaCount;
-      resolvedTollPlazas = detected.plazas.map((p) => ({
-        id: p.id,
-        name: p.name,
-        road: p.road,
-        state: p.state,
-        rateApplied: p.rateApplied,
-        status: p.status,
-        rateType: p.rateType,
-        unverifiedReason: p.unverifiedReason
-      }));
-    } else {
-      // Geometry was synthetic/invalid — mark UNVERIFIED, never fabricate charges
-      safeEstimatedTollInr = 0;
-      resolvedTollVerificationStatus = 'UNVERIFIED';
-      resolvedTollPlazas = [];
-    }
-  } else if (cleanTollSource === 'safarindiacabs_db' && rawExternalTollInr >= 0) {
-    safeEstimatedTollInr = rawExternalTollInr;
-    if (!['VERIFIED', 'PARTIALLY_VERIFIED', 'UNVERIFIED'].includes(resolvedTollVerificationStatus)) {
-      resolvedTollVerificationStatus = 'VERIFIED';
-    }
-  } else {
-    // No actual route geometry supplied: do NOT guess tolls — mark UNVERIFIED
-    safeEstimatedTollInr = 0;
-    resolvedTollVerificationStatus = 'UNVERIFIED';
-    resolvedTollPlazas = [];
-  }
-
-  // Always All-Inclusive for non-local outstation/airport trips (no customer toll-extra toggle)
-  const effectiveIncludeTolls = tripType !== 'local' && includeTolls !== false;
-  const appliedHighwayToll = effectiveIncludeTolls ? safeEstimatedTollInr : 0;
-  if (appliedHighwayToll > 0) {
-    totalFareBeforePromo += appliedHighwayToll;
-    totalFare += appliedHighwayToll;
-  }
+  // Default Policy: Toll & Parking Extra (As per actuals) — State Permit Tax rules remain untouched.
+  const appliedHighwayToll = 0;
 
   // Apply official FIRST600 coupon cleanly on the final fare (preserving a ₹499 minimum payable safety floor)
   if (requestedPromoAmount > 0 && totalFareBeforePromo > 499) {
@@ -1816,7 +1736,7 @@ export function computeServerTripFare({
   const balanceDue = Math.max(0, totalFare - advanceFare);
   const originalMarketFare = Math.max(
     totalFareBeforePromo + 150,
-    (intel.originalFare || totalFareBeforePromo + 185) + appliedHighwayToll
+    intel.originalFare || totalFareBeforePromo + 185
   );
   const savingsAmount = Math.max(0, originalMarketFare - totalFare);
   const savingsPercent = Math.max(4, Math.round((savingsAmount / Math.max(1, originalMarketFare)) * 100));
@@ -1840,12 +1760,12 @@ export function computeServerTripFare({
     positioningCharge: intel.positioningCharge,
     emptyReturnCost: intel.emptyReturnCost,
     highwayToll: appliedHighwayToll,
-    estimatedTollInr: safeEstimatedTollInr,
+    estimatedTollInr: 0,
     statePermitTax: intel.statePermitTax,
     stateRoutePath: intel.stateRoutePath,
     statePermitBreakdown: intel.statePermitBreakdown,
-    estimatedTollsAndTaxes: (intel.statePermitTax || 0) + safeEstimatedTollInr,
-    tollsAndTaxes: (intel.statePermitTax || 0) + appliedHighwayToll,
+    estimatedTollsAndTaxes: intel.statePermitTax || 0,
+    tollsAndTaxes: intel.statePermitTax || 0,
     hillStationCharge: intel.hillStationCharge,
     isHillRoute: intel.isHillAreaRoute,
     isDifficultMountainRoute: intel.isDifficultMountainRoute,
@@ -1853,11 +1773,13 @@ export function computeServerTripFare({
     originState,
     destState,
     expresswayName,
-    tollPlazaCount: resolvedTollPlazas.length,
-    tollPlazas: resolvedTollPlazas.map((p) => (typeof p === 'string' ? p : p.name)),
-    tollPlazaBreakdown: resolvedTollPlazas,
-    tollVerificationStatus: resolvedTollVerificationStatus,
-    unverifiedTollPlazaCount: resolvedUnverifiedPlazaCount,
+    tollPlazaCount: 0,
+    tollPlazas: [],
+    tollsExtraActuals: true,
+    tollPolicyText:
+      tripType === 'local'
+        ? 'Local Package · Parking Extra (As per actuals)'
+        : 'Toll & Parking Extra (As per actuals)',
     addonsTotal,
     gstAmount,
     promoDiscount: appliedPromoDiscount,

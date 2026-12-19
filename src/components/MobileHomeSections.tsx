@@ -27,19 +27,15 @@ import {
   formatINR
 } from '../utils/fareCalculator';
 import { getAdminPricingConfigSync } from '../utils/googleMapsService';
-import {
-  getVehicleTollFromEstimate,
-  TollGuruEstimateResult
-} from '../utils/tollGuruService';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from '../utils/whatsapp';
 import { SAFAR_CONTACT_INFO } from '../constants/contactInfo';
 import { loadStoredReviews, Review } from './CustomerReviews';
 import { motion } from 'motion/react';
 import { EDITORIAL_EASE } from './MotionPrimitives';
-import destAgraImg from '../assets/images/dest_agra_taj_drive_1796063406848.jpg';
-import destJaipurImg from '../assets/images/dest_jaipur_amber_palace_1796063407837.jpg';
-import destRishikeshImg from '../assets/images/dest_rishikesh_ganga_hills_1796063407795.jpg';
-import destManaliImg from '../assets/images/dest_manali_himalayan_road_1796063408984.jpg';
+import destAgraImg from '../assets/images/dest_agra_taj_drive.webp';
+import destJaipurImg from '../assets/images/dest_jaipur_amber_palace.webp';
+import destRishikeshImg from '../assets/images/dest_rishikesh_ganga_hills.webp';
+import destManaliImg from '../assets/images/dest_manali_himalayan_road.webp';
 
 interface HomeTopContextBarProps {
   currentUser: CustomerUser | null;
@@ -294,9 +290,6 @@ interface HomeFleetPreviewStripProps {
   pickupTime: string;
   returnDate: string;
   localPackageId: string;
-  includeTolls?: boolean;
-  estimatedTollInr?: number;
-  tollGuruEstimate?: TollGuruEstimateResult | null;
   routeRequiresManualQuote: boolean;
   onSelectCab: (cab: CabVehicle, fare: FareCalculationResult) => void;
   onExploreAllCabs: () => void;
@@ -312,9 +305,6 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
   pickupTime,
   returnDate,
   localPackageId,
-  includeTolls = false,
-  estimatedTollInr = 0,
-  tollGuruEstimate = null,
   routeRequiresManualQuote,
   onSelectCab,
   onExploreAllCabs
@@ -339,10 +329,7 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
   }, [pricingRevision]);
 
   const fareMap = useMemo(() => {
-    const activeTollSource =
-      tripType === 'local' ? 'local_default' : tollGuruEstimate?.source || undefined;
     return featuredCabs.map((cab) => {
-      const vehicleToll = getVehicleTollFromEstimate(tollGuruEstimate, cab.id);
       const fare = computeTripFare({
         tripType,
         cabId: cab.id,
@@ -354,11 +341,7 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
         pickupTime,
         returnDate: tripType === 'roundtrip' || tripType === 'multiday' ? returnDate : undefined,
         localPackageId,
-        includeTolls: tripType !== 'local',
-        estimatedTollInr: vehicleToll.tagCost,
-        estimatedCashTollInr: vehicleToll.cashCost,
-        tollSource: activeTollSource,
-        tollEstimate: tollGuruEstimate,
+        includeTolls: false,
         routeVerified: !routeRequiresManualQuote
       });
       return { cab, fare };
@@ -374,7 +357,6 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
     pickupTime,
     returnDate,
     localPackageId,
-    tollGuruEstimate,
     routeRequiresManualQuote
   ]);
 
@@ -391,7 +373,10 @@ export const HomeFleetPreviewStrip: React.FC<HomeFleetPreviewStripProps> = ({
             Our Verified Commercial Fleet
           </h2>
           <p className="text-xs sm:text-sm text-slate-600 truncate mt-1">
-            {routeCaption} · Yellow-plate AITP cabs · {tripType === 'local' ? 'Local package · Parking extra' : 'All-Inclusive · Verified highway tolls included'}
+            {routeCaption} · Yellow-plate AITP cabs ·{' '}
+            <span className="font-bold text-amber-800">
+              {tripType === 'local' ? 'Parking Extra (Actuals)' : 'Toll & Parking Extra (As per actuals)'}
+            </span>
           </p>
         </div>
         <button

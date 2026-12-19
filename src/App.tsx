@@ -33,11 +33,6 @@ import {
   getGoogleMapsApiKey,
   isGoogleMapsJsSdkAllowedOnCurrentHost
 } from './utils/googleMapsService';
-import {
-  encodeLngLatPairsToPolyline,
-  fetchTollGuruEstimate,
-  TollGuruEstimateResult
-} from './utils/tollGuruService';
 import { sanitize10DigitPhone, sendDualBookingNotifications } from './utils/smsService';
 import {
   clearPendingCashfreeCheckout,
@@ -56,7 +51,6 @@ import {
 } from './lib/bookingDatabase';
 import { Header, NavTabId } from './components/Header';
 import { BookingEngine } from './components/BookingEngine';
-import { CabSelector } from './components/CabSelector';
 import { Footer } from './components/Footer';
 import {
   CuratedDestinationsShowcase,
@@ -84,6 +78,9 @@ import {
   trackCustomerFareSearch
 } from './utils/whatsappAutomationService';
 
+const CabSelector = lazy(() =>
+  import('./components/CabSelector').then((m) => ({ default: m.CabSelector }))
+);
 const PopularRoutesSection = lazy(() =>
   import('./components/PopularRoutesSection').then((m) => ({ default: m.PopularRoutesSection }))
 );
@@ -178,18 +175,27 @@ export default function App() {
     }
   });
 
-  // Initial App Launch Splash Screen state (snappy 1.35s spring intro, tap to skip)
-  const [isSplashVisible, setIsSplashVisible] = useState<boolean>(() => !missingRoutePath);
+  // Fast App Launch Splash Screen (snappy 650ms intro on first session launch, 0ms instant on repeat loads)
+  const [isSplashVisible, setIsSplashVisible] = useState<boolean>(() => {
+    if (missingRoutePath) return false;
+    try {
+      if (sessionStorage.getItem('safar_splash_seen') === '1') return false;
+    } catch {}
+    return true;
+  });
   const [isSplashFadingOut, setIsSplashFadingOut] = useState<boolean>(false);
 
   useEffect(() => {
     if (!isSplashVisible) return;
+    try {
+      sessionStorage.setItem('safar_splash_seen', '1');
+    } catch {}
     const fadeTimer = window.setTimeout(() => {
       setIsSplashFadingOut(true);
-    }, 1350);
+    }, 650);
     const hideTimer = window.setTimeout(() => {
       setIsSplashVisible(false);
-    }, 1750);
+    }, 920);
     return () => {
       window.clearTimeout(fadeTimer);
       window.clearTimeout(hideTimer);
@@ -197,10 +203,13 @@ export default function App() {
   }, [isSplashVisible]);
 
   const handleDismissSplashEarly = () => {
+    try {
+      sessionStorage.setItem('safar_splash_seen', '1');
+    } catch {}
     setIsSplashFadingOut(true);
     window.setTimeout(() => {
       setIsSplashVisible(false);
-    }, 350);
+    }, 220);
   };
 
   // Navigation tabs: 'booking' | 'routes' | 'rides' | 'about' | 'help'
@@ -459,15 +468,8 @@ export default function App() {
   const [localPackageId, setLocalPackageId] = useState('8h_80k');
   const [airportMode, setAirportMode] = useState<'pickup' | 'drop'>('drop');
   const [airportTerminal, setAirportTerminal] = useState('');
-  // All-inclusive pricing by default: highway tolls automatically analyzed & included on outstation routes
-  const [includeTolls, setIncludeTolls] = useState<boolean>(true);
-  const [tollOverridesVersion, setTollOverridesVersion] = useState<number>(0);
-
-  useEffect(() => {
-    const onOverridesChanged = () => setTollOverridesVersion((v) => v + 1);
-    window.addEventListener('sic:toll-overrides-updated', onOverridesChanged);
-    return () => window.removeEventListener('sic:toll-overrides-updated', onOverridesChanged);
-  }, []);
+  // Default Policy: Toll & Parking Extra (As per actuals)
+  const [includeTolls, setIncludeTolls] = useState<boolean>(false);
   const [parkingExtra, setParkingExtra] = useState(true);
   const [extraKm, setExtraKm] = useState(0);
   const [waitingMinutes, setWaitingMinutes] = useState(0);
@@ -498,12 +500,8 @@ export default function App() {
 
   const effectiveDropCity = dropCity;
 
-  // Distance, Estimated Highway Toll (FASTag INR), Encoded Polylines & Live Traffic Duration
+  // Distance, Encoded Polylines & Live Traffic Duration
   const [distanceKm, setDistanceKm] = useState(230);
-  const [estimatedTollInr, setEstimatedTollInr] = useState<number>(0);
-  const [googleRouteTollInr, setGoogleRouteTollInr] = useState<number>(0);
-  const [tollGuruEstimate, setTollGuruEstimate] = useState<TollGuruEstimateResult | null>(null);
-  const [isCalculatingToll, setIsCalculatingToll] = useState<boolean>(false);
   const [travelDuration, setTravelDuration] = useState('');
   const [isExactGoogleDistance, setIsExactGoogleDistance] = useState(false);
   const [routeRequiresManualQuote, setRouteRequiresManualQuote] = useState(false);
@@ -553,17 +551,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const handleAdminTollPolicyChange = (evt: Event) => {
-      const customEvt = evt as CustomEvent<{ includeTollsByDefault?: boolean }>;
-      if (typeof customEvt.detail?.includeTollsByDefault === 'boolean') {
-        setIncludeTolls(customEvt.detail.includeTollsByDefault);
-      }
-    };
-    window.addEventListener('safar_toll_policy_updated', handleAdminTollPolicyChange);
-    return () => window.removeEventListener('safar_toll_policy_updated', handleAdminTollPolicyChange);
-  }, []);
-
-  useEffect(() => {
     let isCancelled = false;
 
     const timer = setTimeout(async () => {
@@ -571,7 +558,6 @@ export default function App() {
         const d = localPackageId === '4h_40k' ? 40 : localPackageId === '12h_120k' ? 120 : 80;
         if (!isCancelled) {
           setDistanceKm(d);
-          setEstimatedTollInr(0);
           setRoundTripLegs([]);
           setTravelDuration(localPackageId === '4h_40k' ? '4 hrs' : localPackageId === '12h_120k' ? '12 hrs' : '8 hrs');
           setIsExactGoogleDistance(false);
@@ -605,8 +591,6 @@ export default function App() {
           if (!isCancelled) setIsLoadingRoutes(true);
           const circuitPoints = [...uniqueWaypoints, uniqueWaypoints[0]];
           let totalCircuitKm = 0;
-          let totalCircuitTollInr = 0;
-          let outboundGoogleToll = 0;
           let totalMinutes = 0;
           let manualQuoteNeeded = false;
           let failMsg = '';
@@ -629,8 +613,7 @@ export default function App() {
               break;
             }
             if (i === 0) {
-              outboundPoly = legRes.encodedPolyline || encodeLngLatPairsToPolyline(legRes.geometry);
-              outboundGoogleToll = Math.max(0, Math.round(Number(legRes.estimatedTollInr || 0)));
+              outboundPoly = legRes.encodedPolyline || '';
               outboundSummary = legRes.routeSummary || '';
               if (Array.isArray(legRes.geometry) && legRes.geometry.length >= 2) {
                 outboundGeom = legRes.geometry;
@@ -640,10 +623,9 @@ export default function App() {
               }
             }
             if (i === circuitPoints.length - 2) {
-              returnPoly = legRes.encodedPolyline || encodeLngLatPairsToPolyline(legRes.geometry);
+              returnPoly = legRes.encodedPolyline || '';
             }
             totalCircuitKm += legRes.distanceKm;
-            totalCircuitTollInr += Math.max(0, Math.round(Number(legRes.estimatedTollInr || 0)));
             totalMinutes += legRes.durationMinutes;
             computedLegs.push({
               from: fromLoc.split(',')[0].trim(),
@@ -658,8 +640,6 @@ export default function App() {
               setRouteRequiresManualQuote(true);
               setRouteErrorMessage(failMsg);
               setDistanceKm(0);
-              setEstimatedTollInr(0);
-              setGoogleRouteTollInr(0);
               setRouteEncodedPolyline('');
               setReturnRouteEncodedPolyline('');
               setRoundTripLegs([]);
@@ -670,8 +650,6 @@ export default function App() {
               setRouteRequiresManualQuote(false);
               setRouteErrorMessage('');
               setDistanceKm(Math.max(1, Number((totalCircuitKm / 2).toFixed(1))));
-              setEstimatedTollInr(totalCircuitTollInr);
-              setGoogleRouteTollInr(outboundGoogleToll);
               setRouteEncodedPolyline(outboundPoly);
               setReturnRouteEncodedPolyline(returnPoly);
               if (outboundGeom.length >= 2) {
@@ -699,7 +677,6 @@ export default function App() {
       // One-Way, Multi-Day, Custom, or Airport trip (supports multi-stop waypoints)
       if (cleanPickup.length < 3 || cleanDrop.length < 3) {
         if (!isCancelled) {
-          setEstimatedTollInr(0);
           setRouteRequiresManualQuote(false);
           setRouteErrorMessage('');
         }
@@ -726,8 +703,6 @@ export default function App() {
             res.errorMessage || 'Unable to verify driving route automatically. Please request a manual quotation.'
           );
           setDistanceKm(0);
-          setEstimatedTollInr(0);
-          setGoogleRouteTollInr(0);
           setRoundTripLegs([]);
           setTravelDuration('Manual Quote Required');
           setIsExactGoogleDistance(false);
@@ -736,16 +711,13 @@ export default function App() {
           setRouteGeometry([]);
           setRouteAlternatives([]);
         } else {
-          const liveGoogleToll = Math.max(0, Math.round(Number(res.estimatedTollInr || 0)));
           setRouteRequiresManualQuote(false);
           setRouteErrorMessage('');
           setDistanceKm(res.distanceKm);
-          setEstimatedTollInr(liveGoogleToll);
-          setGoogleRouteTollInr(liveGoogleToll);
           setRoundTripLegs([]);
           setTravelDuration(res.durationText);
           setIsExactGoogleDistance(res.source === 'google_routes_exact');
-          setRouteEncodedPolyline(res.encodedPolyline || encodeLngLatPairsToPolyline(res.geometry));
+          setRouteEncodedPolyline(res.encodedPolyline || '');
           setReturnRouteEncodedPolyline('');
           setRouteGeometry(res.geometry || []);
           setRouteAlternatives(res.alternatives || []);
@@ -771,158 +743,11 @@ export default function App() {
     };
   }, [pickupCity, dropCity, roundTripStops, pickupCoords, dropCoords, tripType, localPackageId]);
 
-  // Live TollGuru FASTag & Cash Toll Calculation whenever route polyline, trip type, or travel dates update
-  useEffect(() => {
-    if (tripType === 'local') {
-      setIsCalculatingToll(false);
-      setEstimatedTollInr(0);
-      setTollGuruEstimate({
-        success: true,
-        source: 'local_default',
-        verificationStatus: 'VERIFIED',
-        hasUnverifiedPlazas: false,
-        unverifiedPlazaCount: 0,
-        unverifiedReason: null,
-        tripType: 'local',
-        vehicleType: '2AxlesAuto',
-        vehicleCategory: 'car',
-        tagCost: 0,
-        cashCost: 0,
-        lcvTagCost: 0,
-        lcvCashCost: 0,
-        busTagCost: 0,
-        multiAxleTagCost: 0,
-        verifiedTotalToll: 0,
-        currency: 'INR',
-        plazaCount: 0,
-        verifiedPlazaCount: 0,
-        duplicatesRemoved: 0,
-        databaseRecordCount: 1674,
-        tolls: [],
-        plazas: [],
-        label: 'Local city package (no highway tolls)',
-        note: ''
-      });
-      return;
-    }
-
-    const cleanPickup = (pickupCity || '').trim();
-    const cleanDrop = (effectiveDropCity || '').trim();
-    const effectivePolyline =
-      routeEncodedPolyline || encodeLngLatPairsToPolyline(routeGeometry);
-
-    const effectivePickupCoords: Coordinates | null =
-      pickupCoords ||
-      (Array.isArray(routeGeometry) && routeGeometry.length >= 2
-        ? { lat: routeGeometry[0][1], lng: routeGeometry[0][0] }
-        : null);
-    const effectiveDropCoords: Coordinates | null =
-      dropCoords ||
-      (Array.isArray(routeGeometry) && routeGeometry.length >= 2
-        ? {
-            lat: routeGeometry[routeGeometry.length - 1][1],
-            lng: routeGeometry[routeGeometry.length - 1][0]
-          }
-        : null);
-
-    if (
-      routeRequiresManualQuote ||
-      (!effectivePolyline &&
-        !(effectivePickupCoords && effectiveDropCoords) &&
-        (cleanPickup.length < 3 || cleanDrop.length < 3))
-    ) {
-      setIsCalculatingToll(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    let isCancelled = false;
-
-    const timer = setTimeout(async () => {
-      setIsCalculatingToll(true);
-      try {
-        const result = await fetchTollGuruEstimate({
-          tripType,
-          vehicleType: '2AxlesAuto',
-          includeCommercialLcv: true,
-          googleEstimatedTollInr: googleRouteTollInr,
-          polyline: effectivePolyline,
-          returnPolyline: tripType === 'roundtrip' ? returnRouteEncodedPolyline : '',
-          routeGeometry,
-          routeProvider,
-          tripDays: roundTripDays,
-          pickupLat: effectivePickupCoords?.lat,
-          pickupLng: effectivePickupCoords?.lng,
-          dropLat: effectiveDropCoords?.lat,
-          dropLng: effectiveDropCoords?.lng,
-          pickupAddress: cleanPickup,
-          dropAddress: cleanDrop,
-          pickupCoords: effectivePickupCoords,
-          dropCoords: effectiveDropCoords,
-          pickupDate,
-          pickupTime,
-          returnDate: tripType === 'roundtrip' || tripType === 'multiday' ? returnDate : undefined,
-          returnTime: tripType === 'roundtrip' || tripType === 'multiday' ? returnTime : undefined,
-          signal: controller.signal
-        });
-
-        if (!isCancelled) {
-          setTollGuruEstimate(result);
-          if (result.source === 'safarindiacabs_db') {
-            setEstimatedTollInr(result.tagCost);
-          } else {
-            setEstimatedTollInr(0);
-          }
-          setIsCalculatingToll(false);
-        }
-      } catch (err: any) {
-        if (!isCancelled && err?.name !== 'AbortError') {
-          setIsCalculatingToll(false);
-        }
-      }
-    }, 180);
-
-    return () => {
-      isCancelled = true;
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [
-    tripType,
-    pickupCity,
-    effectiveDropCity,
-    googleRouteTollInr,
-    routeEncodedPolyline,
-    returnRouteEncodedPolyline,
-    routeGeometry,
-    routeProvider,
-    roundTripDays,
-    pickupCoords,
-    dropCoords,
-    pickupDate,
-    pickupTime,
-    returnDate,
-    returnTime,
-    routeRequiresManualQuote,
-    tollOverridesVersion
-  ]);
-
-  const handleSelectAlternativeRoute = (
-    alt: RouteAlternative,
-    precomputedToll?: TollGuruEstimateResult | null
-  ) => {
-    const altGoogleToll = Math.max(0, Math.round(Number(alt.estimatedTollInr || 0)));
-    const resolvedToll =
-      precomputedToll && precomputedToll.source !== 'unavailable'
-        ? Math.max(0, Math.round(Number(precomputedToll.tagCost || 0)))
-        : altGoogleToll;
-
+  const handleSelectAlternativeRoute = (alt: RouteAlternative) => {
     setSelectedRouteId(alt.routeId);
     setDistanceKm(alt.distanceKm);
-    setEstimatedTollInr(resolvedToll);
-    setGoogleRouteTollInr(altGoogleToll);
     setRouteSummary(alt.summary);
-    setRouteEncodedPolyline(alt.encodedPolyline || encodeLngLatPairsToPolyline(alt.geometry));
+    setRouteEncodedPolyline(alt.encodedPolyline || '');
     setReturnRouteEncodedPolyline('');
     if (Array.isArray(alt.geometry) && alt.geometry.length >= 2) {
       setRouteGeometry(alt.geometry);
@@ -941,11 +766,6 @@ export default function App() {
       setTravelDuration(`${totalHrs} hrs (Round Trip)`);
     } else {
       setTravelDuration(alt.durationText);
-    }
-
-    if (precomputedToll) {
-      setTollGuruEstimate(precomputedToll);
-      setIsCalculatingToll(false);
     }
   };
 
@@ -1461,11 +1281,9 @@ export default function App() {
     setTimeout(() => setAuthNotice(''), 5000);
   };
 
-  const handleOpenAvailableCabs = (overrideDistanceKm?: number, overrideTollInr?: number) => {
+  const handleOpenAvailableCabs = (overrideDistanceKm?: number) => {
     const effectiveDist =
       typeof overrideDistanceKm === 'number' && overrideDistanceKm > 0 ? overrideDistanceKm : distanceKm;
-    const effectiveToll =
-      typeof overrideTollInr === 'number' && overrideTollInr >= 0 ? overrideTollInr : estimatedTollInr;
 
     setIsCabsModalOpen(true);
     if (pickupCity.trim()) {
@@ -1485,8 +1303,7 @@ export default function App() {
             returnDate,
             returnTime,
             localPackageId,
-            includeTolls: false,
-            estimatedTollInr: effectiveToll
+            includeTolls: false
           });
           if (fareRes && Number.isFinite(fareRes.totalFare) && fareRes.totalFare > 0) {
             estFare = Math.round(fareRes.totalFare);
@@ -1515,17 +1332,10 @@ export default function App() {
     setIsRouteSelectorOpen(true);
   };
 
-  const handleConfirmSelectedRoute = (
-    chosenRoute: RouteAlternative,
-    chosenTollEstimate: TollGuruEstimateResult | null
-  ) => {
-    handleSelectAlternativeRoute(chosenRoute, chosenTollEstimate);
+  const handleConfirmSelectedRoute = (chosenRoute: RouteAlternative) => {
+    handleSelectAlternativeRoute(chosenRoute);
     setIsRouteSelectorOpen(false);
-    const syncedToll =
-      chosenTollEstimate && chosenTollEstimate.source !== 'unavailable'
-        ? Math.max(0, Math.round(Number(chosenTollEstimate.tagCost || 0)))
-        : Math.max(0, Math.round(Number(chosenRoute.estimatedTollInr || 0)));
-    handleOpenAvailableCabs(chosenRoute.distanceKm, syncedToll);
+    handleOpenAvailableCabs(chosenRoute.distanceKm);
   };
 
   const googleMapsApiKey = getGoogleMapsApiKey();
@@ -1640,7 +1450,7 @@ export default function App() {
             <motion.div
               initial={{ scaleX: 0 }}
               animate={{ scaleX: 1 }}
-              transition={{ duration: 1.3, ease: 'easeInOut' }}
+              transition={{ duration: 0.62, ease: 'easeOut' }}
               className="h-full bg-gradient-to-r from-sky-500 via-amber-400 to-amber-500 w-full origin-left"
             />
           </div>
@@ -1911,9 +1721,6 @@ export default function App() {
               pickupTime={pickupTime}
               returnDate={returnDate}
               localPackageId={localPackageId}
-              includeTolls={includeTolls}
-              estimatedTollInr={estimatedTollInr}
-              tollGuruEstimate={tollGuruEstimate}
               routeRequiresManualQuote={routeRequiresManualQuote}
               onSelectCab={handleSelectCab}
               onExploreAllCabs={handleOpenAvailableCabs}
@@ -2011,7 +1818,7 @@ export default function App() {
                   handleSwitchTab(tabItem.id);
                 }}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative min-h-[52px] flex flex-col items-center justify-center py-1 px-1 rounded-2xl text-[11px] leading-tight transition-colors duration-150 active:scale-95 whitespace-nowrap cursor-pointer ${
+                className={`relative min-h-[52px] flex flex-col items-center justify-center py-1 px-0.5 sm:px-1 rounded-2xl text-[10px] sm:text-[11px] leading-tight transition-colors duration-150 active:scale-95 whitespace-nowrap cursor-pointer ${
                   isActive
                     ? 'text-sky-900 font-extrabold'
                     : 'text-slate-500 hover:text-sky-800 font-semibold'
@@ -2110,16 +1917,16 @@ export default function App() {
             }
           }}
         >
-          <div className="booking-modal-container bg-[#FAF8F4] border border-sky-200/80 rounded-3xl max-w-4xl w-full p-4 sm:p-6 pb-[130px] space-y-4 shadow-2xl relative my-2 sm:my-6 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between gap-3 border-b border-sky-200/70 pb-3 sticky top-0 bg-[#FAF8F4]/95 backdrop-blur-md z-20 pt-1">
+          <div className="booking-modal-container bg-[#FAF8F4] border border-sky-200/80 rounded-3xl max-w-4xl w-full p-3.5 sm:p-6 pb-[130px] space-y-4 shadow-2xl relative my-2 sm:my-6 max-h-[92dvh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2.5 sm:gap-3 border-b border-sky-200/70 pb-3 sticky top-0 bg-[#FAF8F4]/95 backdrop-blur-md z-20 pt-1">
               <div className="min-w-0">
-                <h3 className="text-lg font-black text-slate-950">Available Cabs &amp; Fares</h3>
+                <h3 className="text-base sm:text-lg font-black text-slate-950 truncate">Available Cabs &amp; Fares</h3>
                 <p className="text-xs text-slate-500 truncate">
                   {pickupCity.split(',')[0]} to {effectiveDropCity.split(',')[0]}
                   {tripType !== 'local' && routeSummary ? ` · via ${routeSummary.replace(/^via\s+/i, '')}` : ''}
                 </p>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 {tripType !== 'local' && !routeRequiresManualQuote && (
                   <button
                     type="button"
@@ -2127,7 +1934,7 @@ export default function App() {
                       setIsCabsModalOpen(false);
                       setIsRouteSelectorOpen(true);
                     }}
-                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-300 text-slate-800 font-bold text-xs transition cursor-pointer whitespace-nowrap"
+                    className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-300 text-slate-800 font-bold text-[11px] sm:text-xs transition cursor-pointer whitespace-nowrap"
                   >
                     Change Route
                   </button>
@@ -2137,53 +1944,58 @@ export default function App() {
                   onClick={() => setIsCabsModalOpen(false)}
                   aria-label="Close cab selection modal"
                   title="Close & Return to Search"
-                  className="w-10 h-10 rounded-full bg-white hover:bg-rose-50 border border-sky-200 text-slate-800 hover:text-rose-600 font-bold flex items-center justify-center shadow-xs transition active:scale-95 cursor-pointer"
+                  className="min-w-[42px] min-h-[42px] w-10 h-10 rounded-full bg-white hover:bg-rose-50 border border-sky-200 text-slate-800 hover:text-rose-600 font-bold flex items-center justify-center shadow-xs transition active:scale-95 cursor-pointer shrink-0"
                 >
                   ✕
                 </button>
               </div>
             </div>
 
-            <CabSelector
-              tripType={tripType}
-              setTripType={setTripType}
-              pickupCity={pickupCity}
-              dropCity={effectiveDropCity}
-              stops={roundTripStops}
-              waitingMinutes={waitingMinutes}
-              requiresManualQuote={routeRequiresManualQuote}
-              routeErrorMessage={routeErrorMessage}
-              distanceKm={distanceKm}
-              estimatedTollInr={estimatedTollInr}
-              tollGuruEstimate={tollGuruEstimate}
-              isCalculatingToll={isCalculatingToll}
-              extraKm={extraKm}
-              setExtraKm={setExtraKm}
-              days={roundTripDays}
-              pickupDate={pickupDate}
-              pickupTime={pickupTime}
-              returnDate={returnDate}
-              setReturnDate={setReturnDate}
-              returnTime={returnTime}
-              setReturnTime={setReturnTime}
-              localPackageId={localPackageId}
-              includeTolls={includeTolls}
-              setIncludeTolls={setIncludeTolls}
-              parkingExtra={parkingExtra}
-              setParkingExtra={setParkingExtra}
-              promoCode={promoCode}
-              setPromoCode={setPromoCode}
-              isPromoApplied={isPromoApplied}
-              setIsPromoApplied={setIsPromoApplied}
-              currentUser={currentUser}
-              welcomeMessage={authNotice}
-              routeGeometry={routeGeometry}
-              routeProvider={routeProvider}
-              onSelectCab={(cab, fare) => {
-                setIsCabsModalOpen(false);
-                handleSelectCab(cab, fare);
-              }}
-            />
+            <Suspense
+              fallback={
+                <div className="py-12 text-center text-sm font-semibold text-slate-600">
+                  Loading available cabs &amp; fare breakup...
+                </div>
+              }
+            >
+              <CabSelector
+                tripType={tripType}
+                setTripType={setTripType}
+                pickupCity={pickupCity}
+                dropCity={effectiveDropCity}
+                stops={roundTripStops}
+                waitingMinutes={waitingMinutes}
+                requiresManualQuote={routeRequiresManualQuote}
+                routeErrorMessage={routeErrorMessage}
+                distanceKm={distanceKm}
+                extraKm={extraKm}
+                setExtraKm={setExtraKm}
+                days={roundTripDays}
+                pickupDate={pickupDate}
+                pickupTime={pickupTime}
+                returnDate={returnDate}
+                setReturnDate={setReturnDate}
+                returnTime={returnTime}
+                setReturnTime={setReturnTime}
+                localPackageId={localPackageId}
+                includeTolls={includeTolls}
+                setIncludeTolls={setIncludeTolls}
+                parkingExtra={parkingExtra}
+                setParkingExtra={setParkingExtra}
+                promoCode={promoCode}
+                setPromoCode={setPromoCode}
+                isPromoApplied={isPromoApplied}
+                setIsPromoApplied={setIsPromoApplied}
+                currentUser={currentUser}
+                welcomeMessage={authNotice}
+                routeGeometry={routeGeometry}
+                routeProvider={routeProvider}
+                onSelectCab={(cab, fare) => {
+                  setIsCabsModalOpen(false);
+                  handleSelectCab(cab, fare);
+                }}
+              />
+            </Suspense>
           </div>
         </div>
       )}
@@ -2213,9 +2025,6 @@ export default function App() {
             currentUser={currentUser}
             includeTolls={includeTolls}
             setIncludeTolls={setIncludeTolls}
-            estimatedTollInr={estimatedTollInr}
-            tollGuruEstimate={tollGuruEstimate}
-            isCalculatingToll={isCalculatingToll}
             parkingExtra={parkingExtra}
             setParkingExtra={setParkingExtra}
             promoCode={promoCode}
@@ -2394,8 +2203,6 @@ export default function App() {
             fallbackRouteSummary={routeSummary}
             fallbackEncodedPolyline={routeEncodedPolyline}
             fallbackGeometry={routeGeometry}
-            fallbackEstimatedTollInr={googleRouteTollInr || estimatedTollInr}
-            initialSelectedTollEstimate={tollGuruEstimate}
             onConfirmRoute={handleConfirmSelectedRoute}
             onOpenFullMap={() => {
               setIsRouteSelectorOpen(false);

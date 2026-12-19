@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -16,11 +16,6 @@ import {
   resolveLocalCoordsSync,
   RouteAlternative
 } from '../utils/googleMapsService';
-import {
-  encodeLngLatPairsToPolyline,
-  fetchTollGuruEstimate,
-  TollGuruEstimateResult
-} from '../utils/tollGuruService';
 import { EnRouteAreaItem, LeafletMultiRouteMap, RouteWithPath } from './LeafletMultiRouteMap';
 
 interface RouteSelectionModalProps {
@@ -44,18 +39,8 @@ interface RouteSelectionModalProps {
   fallbackRouteSummary: string;
   fallbackEncodedPolyline?: string;
   fallbackGeometry?: Array<[number, number]>;
-  fallbackEstimatedTollInr?: number;
-  initialSelectedTollEstimate?: TollGuruEstimateResult | null;
-  onConfirmRoute: (
-    route: RouteAlternative,
-    tollEstimate: TollGuruEstimateResult | null
-  ) => void;
+  onConfirmRoute: (route: RouteAlternative) => void;
   onOpenFullMap?: () => void;
-}
-
-interface RouteTollLookupState {
-  loading: boolean;
-  estimate: TollGuruEstimateResult | null;
 }
 
 function formatDurationMinutes(totalMinutes: number): string {
@@ -257,8 +242,6 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
   fallbackRouteSummary,
   fallbackEncodedPolyline,
   fallbackGeometry,
-  fallbackEstimatedTollInr = 0,
-  initialSelectedTollEstimate = null,
   onConfirmRoute,
   onOpenFullMap
 }) => {
@@ -281,8 +264,8 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
           distanceKm: fallbackDistanceKm,
           durationMinutes: Math.max(30, Math.round((fallbackDistanceKm / 55) * 60)),
           durationText: fallbackDurationText || `${Math.max(1, Math.round(fallbackDistanceKm / 55))} hrs`,
-          estimatedTollInr: fallbackEstimatedTollInr,
-          encodedPolyline: fallbackEncodedPolyline || encodeLngLatPairsToPolyline(fallbackGeometry),
+          estimatedTollInr: 0,
+          encodedPolyline: fallbackEncodedPolyline || '',
           geometry: fallbackGeometry || []
         }
       ];
@@ -295,7 +278,6 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
     fallbackRouteSummary,
     fallbackEncodedPolyline,
     fallbackGeometry,
-    fallbackEstimatedTollInr,
     pickupLabel,
     dropLabel,
     selectedRouteId
@@ -304,11 +286,6 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
   const [activeId, setActiveId] = useState<string>(
     selectedRouteId || routeList[0]?.routeId || 'route_primary'
   );
-  const [tollMap, setTollMap] = useState<Record<string, RouteTollLookupState>>({});
-  const activeRouteIdsKey = routeList
-    .map((r) => `${r.routeId}:${r.distanceKm}:${(r.encodedPolyline || '').slice(0, 18)}`)
-    .join('|');
-  const prevKeyRef = useRef<string>('');
 
   // Sync active route selection whenever modal opens or route list updates
   useEffect(() => {
@@ -331,126 +308,10 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
     return () => window.removeEventListener('keydown', handleKey);
   }, [isOpen, onClose]);
 
-  // Fetch exact live TollGuru FASTag tolls for EVERY route alternative in parallel
-  useEffect(() => {
-    if (!isOpen || routeList.length === 0) return;
-
-    const controller = new AbortController();
-    let isCancelled = false;
-
-    const seedState: Record<string, RouteTollLookupState> = {};
-    routeList.forEach((route) => {
-      const canReuseInitial =
-        route.routeId === selectedRouteId &&
-        initialSelectedTollEstimate &&
-        initialSelectedTollEstimate.success &&
-        initialSelectedTollEstimate.source === 'safarindiacabs_db';
-
-      seedState[route.routeId] = canReuseInitial
-        ? { loading: false, estimate: initialSelectedTollEstimate }
-        : { loading: true, estimate: null };
-    });
-
-    if (prevKeyRef.current !== activeRouteIdsKey) {
-      prevKeyRef.current = activeRouteIdsKey;
-      setTollMap(seedState);
-    } else {
-      setTollMap((prev) => {
-        const merged: Record<string, RouteTollLookupState> = { ...seedState };
-        for (const route of routeList) {
-          if (prev[route.routeId]?.estimate) {
-            merged[route.routeId] = prev[route.routeId];
-          }
-        }
-        return merged;
-      });
-    }
-
-    routeList.forEach((route) => {
-      if (seedState[route.routeId]?.estimate && !seedState[route.routeId]?.loading) {
-        return;
-      }
-
-      const routePolyline =
-        route.encodedPolyline || encodeLngLatPairsToPolyline(route.geometry);
-      const startCoords: Coordinates | null =
-        pickupCoords ||
-        (Array.isArray(route.geometry) && route.geometry.length >= 2
-          ? { lat: route.geometry[0][1], lng: route.geometry[0][0] }
-          : null);
-      const endCoords: Coordinates | null =
-        dropCoords ||
-        (Array.isArray(route.geometry) && route.geometry.length >= 2
-          ? {
-              lat: route.geometry[route.geometry.length - 1][1],
-              lng: route.geometry[route.geometry.length - 1][0]
-            }
-          : null);
-
-      fetchTollGuruEstimate({
-        tripType,
-        vehicleType: '2AxlesAuto',
-        includeCommercialLcv: true,
-        polyline: routePolyline,
-        routeGeometry: route.geometry,
-        routeProvider: route.provider,
-        googleEstimatedTollInr: Math.max(0, Math.round(Number(route.estimatedTollInr || 0))),
-        pickupLat: startCoords?.lat,
-        pickupLng: startCoords?.lng,
-        dropLat: endCoords?.lat,
-        dropLng: endCoords?.lng,
-        pickupAddress: pickupCity,
-        dropAddress: dropCity,
-        pickupCoords: startCoords,
-        dropCoords: endCoords,
-        pickupDate,
-        pickupTime,
-        returnDate: isRoundTrip ? returnDate : undefined,
-        returnTime: isRoundTrip ? returnTime : undefined,
-        signal: controller.signal
-      })
-        .then((res) => {
-          if (isCancelled) return;
-          setTollMap((prev) => ({
-            ...prev,
-            [route.routeId]: { loading: false, estimate: res }
-          }));
-        })
-        .catch(() => {
-          if (isCancelled) return;
-          setTollMap((prev) => ({
-            ...prev,
-            [route.routeId]: { loading: false, estimate: null }
-          }));
-        });
-    });
-
-    return () => {
-      isCancelled = true;
-      controller.abort();
-    };
-  }, [
-    isOpen,
-    activeRouteIdsKey,
-    tripType,
-    pickupCity,
-    dropCity,
-    pickupCoords,
-    dropCoords,
-    pickupDate,
-    pickupTime,
-    returnDate,
-    returnTime,
-    isRoundTrip,
-    selectedRouteId,
-    initialSelectedTollEstimate,
-    routeList
-  ]);
-
-  // Identify fastest, shortest, and lowest-toll route IDs for clean comparison labels
+  // Identify fastest and shortest route IDs for clean comparison labels
   const routeInsights = useMemo(() => {
     if (routeList.length === 0) {
-      return { fastestId: '', shortestId: '', lowestTollId: '' };
+      return { fastestId: '', shortestId: '' };
     }
 
     let fastest = routeList[0];
@@ -460,77 +321,21 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
       if (r.distanceKm < shortest.distanceKm) shortest = r;
     }
 
-    // Only highlight lowest toll when at least 2 routes have resolved tolls with a real difference
-    const resolvedTolls = routeList
-      .map((r) => {
-        const entry = tollMap[r.routeId];
-        if (!entry || entry.loading || !entry.estimate) return null;
-        if (entry.estimate.source === 'unavailable') return null;
-        return { id: r.routeId, cost: Math.max(0, Math.round(entry.estimate.tagCost || 0)) };
-      })
-      .filter((x): x is { id: string; cost: number } => Boolean(x));
-
-    let lowestTollId = '';
-    if (resolvedTolls.length >= 2) {
-      const sorted = [...resolvedTolls].sort((a, b) => a.cost - b.cost);
-      if (sorted[0].cost < sorted[sorted.length - 1].cost) {
-        lowestTollId = sorted[0].id;
-      }
-    }
-
     return {
       fastestId: fastest.routeId,
-      shortestId: shortest.routeId,
-      lowestTollId
+      shortestId: shortest.routeId
     };
-  }, [routeList, tollMap]);
+  }, [routeList]);
 
   if (!isOpen) return null;
 
   const activeRoute = routeList.find((r) => r.routeId === activeId) || routeList[0] || null;
-  const activeTollEntry = activeRoute ? tollMap[activeRoute.routeId] : undefined;
   const activeDisplayKm = activeRoute
     ? isRoundTrip
       ? Math.round(activeRoute.distanceKm * 2)
       : Math.round(activeRoute.distanceKm)
     : 0;
 
-  const resolveDisplayToll = (route: RouteAlternative): {
-    loading: boolean;
-    amount: number | null;
-    plazaCount: number;
-    unverifiedCount: number;
-    verificationStatus: 'VERIFIED' | 'PARTIALLY_VERIFIED' | 'UNVERIFIED';
-  } => {
-    const entry = tollMap[route.routeId];
-    if (entry?.loading) {
-      return {
-        loading: true,
-        amount: null,
-        plazaCount: 0,
-        unverifiedCount: 0,
-        verificationStatus: 'UNVERIFIED'
-      };
-    }
-    if (entry?.estimate && entry.estimate.source === 'safarindiacabs_db') {
-      return {
-        loading: false,
-        amount: Math.max(0, Math.round(Number(entry.estimate.tagCost || 0))),
-        plazaCount: entry.estimate.plazaCount || 0,
-        unverifiedCount: entry.estimate.unverifiedPlazaCount || 0,
-        verificationStatus: entry.estimate.verificationStatus
-      };
-    }
-    return {
-      loading: false,
-      amount: null,
-      plazaCount: 0,
-      unverifiedCount: 0,
-      verificationStatus: 'UNVERIFIED'
-    };
-  };
-
-  const activeTollSummary = activeRoute ? resolveDisplayToll(activeRoute) : null;
   const activeRouteIndex = activeRoute
     ? Math.max(0, routeList.findIndex((r) => r.routeId === activeRoute.routeId))
     : 0;
@@ -540,9 +345,7 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
       onClose();
       return;
     }
-    const chosenTollEstimate =
-      activeTollEntry && !activeTollEntry.loading ? activeTollEntry.estimate : null;
-    onConfirmRoute(activeRoute, chosenTollEstimate);
+    onConfirmRoute(activeRoute);
   };
 
   return (
@@ -616,8 +419,8 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
           <div className="flex items-center justify-between gap-2 text-xs text-slate-600 px-0.5">
             <span className="font-semibold text-slate-800">
               {routeList.length > 1
-                ? 'Select a highway corridor — distance, fare & FASTag toll update automatically'
-                : 'Verified highway route with live distance & FASTag toll calculation'}
+                ? 'Select a highway corridor — distance & cab fares update automatically'
+                : 'Verified highway route with live road distance & travel time'}
             </span>
           </div>
 
@@ -626,7 +429,7 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
               <Loader2 className="w-6 h-6 text-amber-500 animate-spin" />
               <div className="text-sm font-bold text-slate-900">Finding best highway routes...</div>
               <p className="text-xs text-slate-500">
-                Checking live road distance, travel duration and FASTag toll plazas
+                Checking live road distance and travel duration
               </p>
             </div>
           ) : (
@@ -639,7 +442,6 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
                 const displayDuration = isRoundTrip
                   ? formatDurationMinutes(route.durationMinutes * 2)
                   : route.durationText || formatDurationMinutes(route.durationMinutes);
-                const tollInfo = resolveDisplayToll(route);
 
                 // Quiet unboxed semantic descriptors (no pill sandwiches)
                 const labels: string[] = [];
@@ -653,9 +455,6 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
                   routeList.length > 1
                 ) {
                   labels.push('Shortest');
-                }
-                if (route.routeId === routeInsights.lowestTollId && routeList.length > 1) {
-                  labels.push('Lowest Toll');
                 }
 
                 // Helpful delta compared to primary route
@@ -723,30 +522,9 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
                               ·
                             </span>
 
-                            {tollInfo.loading ? (
-                              <span className="inline-flex items-center gap-1.5 text-slate-500">
-                                <Loader2 className="w-3 h-3 animate-spin text-amber-600 shrink-0" />
-                                <span>Scanning 1,674 toll plazas...</span>
-                              </span>
-                            ) : tollInfo.verificationStatus === 'UNVERIFIED' || tollInfo.amount === null ? (
-                              <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded text-[11px]">
-                                Toll UNVERIFIED
-                              </span>
-                            ) : (
-                              <span className="font-semibold text-slate-800 tabular-nums">
-                                {tollInfo.amount === 0
-                                  ? '₹0 Verified Toll'
-                                  : `₹${tollInfo.amount.toLocaleString('en-IN')} Toll Included`}
-                                {tollInfo.plazaCount > 0
-                                  ? ` · ${tollInfo.plazaCount} ${
-                                      tollInfo.plazaCount === 1 ? 'Plaza' : 'Plazas'
-                                    }`
-                                  : ''}
-                                {tollInfo.unverifiedCount > 0
-                                  ? ` (${tollInfo.unverifiedCount} UNVERIFIED)`
-                                  : ''}
-                              </span>
-                            )}
+                            <span className="font-semibold text-amber-800">
+                              Toll &amp; Parking Extra (Actuals)
+                            </span>
                           </div>
 
                           {idx > 0 && (kmDelta !== 0 || Math.abs(minDelta) >= 5) && (
@@ -787,11 +565,11 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
             </div>
           )}
 
-          {/* Subtle reassurance footer note */}
-          <div className="flex items-center gap-2 text-[11px] text-slate-500 px-1 pt-0.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+          {/* Highlighted Toll & Parking policy reassurance */}
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-950 bg-amber-50 border border-amber-200/90 rounded-xl px-3.5 py-2.5">
+            <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0" />
             <span>
-              All-inclusive cab fares, route distance &amp; verified toll plazas automatically sync with your chosen route.
+              Transparent Pricing: Highway Tolls &amp; Parking are payable extra as per actuals.
             </span>
           </div>
         </div>
@@ -813,18 +591,12 @@ export const RouteSelectionModal: React.FC<RouteSelectionModalProps> = ({
                     ? formatDurationMinutes(activeRoute.durationMinutes * 2)
                     : activeRoute.durationText}
                 </span>
-                {activeTollSummary && !activeTollSummary.loading && activeTollSummary.amount !== null && (
-                  <>
-                    <span aria-hidden="true" className="text-slate-300">
-                      ·
-                    </span>
-                    <span className="font-semibold text-emerald-700">
-                      {activeTollSummary.amount === 0
-                        ? '₹0 Toll'
-                        : `₹${activeTollSummary.amount.toLocaleString('en-IN')} FASTag`}
-                    </span>
-                  </>
-                )}
+                <span aria-hidden="true" className="text-slate-300">
+                  ·
+                </span>
+                <span className="font-semibold text-amber-800">
+                  Toll &amp; Parking Extra
+                </span>
               </div>
             </div>
           )}

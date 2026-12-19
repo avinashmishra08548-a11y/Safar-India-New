@@ -70,8 +70,6 @@ export default defineConfig(({ command }) => {
                   handlerMod = await import('./api/payment-gateway.js');
                 } else if (urlPath === '/api/maps') {
                   handlerMod = await import('./api/maps.js');
-                } else if (urlPath === '/api/calculate-toll') {
-                  handlerMod = await import('./api/calculate-toll.js');
                 }
                 if (handlerMod && handlerMod.default) {
                   let body = '';
@@ -150,6 +148,8 @@ export default defineConfig(({ command }) => {
           manualChunks(id) {
             if (id.includes('node_modules')) {
               if (id.includes('@vis.gl/react-google-maps')) return 'google-maps-vendor';
+              if (id.includes('leaflet')) return 'leaflet-vendor';
+              if (id.includes('firebase')) return 'firebase-vendor';
               if (id.includes('@supabase')) return 'supabase-vendor';
               if (id.includes('jspdf')) return 'pdf-vendor';
               if (id.includes('motion') || id.includes('framer-motion')) return 'motion-vendor';

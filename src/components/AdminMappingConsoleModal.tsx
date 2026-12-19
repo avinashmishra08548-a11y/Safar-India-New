@@ -69,7 +69,6 @@ import {
   runAbandonedSearchRemindersNow,
   MetaTemplateSetupItem
 } from '../utils/whatsappAutomationService';
-import { AdminTollManagementPanel } from './AdminTollManagementPanel';
 
 interface AdminMappingConsoleModalProps {
   isOpen: boolean;
@@ -102,7 +101,7 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
   onUpsertBooking
 }) => {
   const [activeTab, setActiveTab] = useState<
-    'bookings_bills' | 'payment_logs' | 'toll_management' | 'pricing' | 'monitoring' | 'benchmark' | 'docs'
+    'bookings_bills' | 'payment_logs' | 'pricing' | 'monitoring' | 'benchmark' | 'docs'
   >('bookings_bills');
   const [pricingConfig, setPricingConfig] = useState<AdminPricingConfig>(() => getAdminPricingConfigSync());
   const [saveBanner, setSaveBanner] = useState('');
@@ -1399,19 +1398,6 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
 
           <button
             type="button"
-            onClick={() => setActiveTab('toll_management')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer ${
-              activeTab === 'toll_management'
-                ? 'bg-slate-900 text-amber-400 shadow-xs'
-                : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200'
-            }`}
-          >
-            <MapPin className="w-3.5 h-3.5" />
-            <span>Toll Management (1,674)</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setActiveTab('pricing')}
             className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer ${
               activeTab === 'pricing'
@@ -1487,8 +1473,6 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
               </button>
             </div>
           )}
-
-          {activeTab === 'toll_management' && <AdminTollManagementPanel />}
 
           {activeTab === 'bookings_bills' && (
             <div className="space-y-6">
@@ -2686,14 +2670,10 @@ export const AdminMappingConsoleModal: React.FC<AdminMappingConsoleModalProps> =
                   </h4>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('toll_management')}
-                    className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-900/70 border border-emerald-700 text-xs font-extrabold text-emerald-200 hover:bg-emerald-800 transition cursor-pointer"
-                  >
+                  <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-400/15 border border-amber-400/40 text-xs font-extrabold text-amber-200">
                     <MapPin className="w-3.5 h-3.5 text-amber-300" />
-                    <span>All-Inclusive Tolls (1,674 DB) → Manage</span>
-                  </button>
+                    <span>Default Policy: Toll &amp; Parking Extra (As per actuals)</span>
+                  </div>
                   <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-extrabold cursor-pointer">
                     <input
                       type="checkbox"

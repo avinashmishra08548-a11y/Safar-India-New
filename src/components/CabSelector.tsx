@@ -9,25 +9,17 @@ import {
   Tag,
   Sparkles,
   AlertCircle,
-  AlertTriangle,
-  ChevronDown,
-  ChevronUp,
-  Loader2,
-  ShieldCheck
+  ShieldCheck,
+  Info
 } from 'lucide-react';
 import { buildDynamicFleetList } from '../data/cabsFleet';
 import {
   getAdminPricingConfigSync,
   submitManualQuoteRequest
 } from '../utils/googleMapsService';
-import {
-  getVehicleTollFromEstimate,
-  TollGuruEstimateResult
-} from '../utils/tollGuruService';
 import { buildWhatsAppSchemeUrl, triggerWhatsAppDeepLink } from '../utils/whatsapp';
 import { CabVehicle, CustomerUser, TripType } from '../types';
 import {
-  calculateTripFare,
   computeTripFare,
   FareBreakdown,
   PROMO_CODE,
@@ -59,9 +51,6 @@ interface CabSelectorProps {
   localPackageId: string;
   includeTolls: boolean;
   setIncludeTolls: (val: boolean) => void;
-  estimatedTollInr?: number;
-  tollGuruEstimate?: TollGuruEstimateResult | null;
-  isCalculatingToll?: boolean;
   parkingExtra?: boolean;
   setParkingExtra?: (val: boolean) => void;
   promoCode?: string;
@@ -81,7 +70,7 @@ const TIME_SLOTS = [
   '05:00 PM', '06:00 PM', '07:00 PM', '08:00 PM', '09:00 PM', '10:00 PM', '11:00 PM'
 ];
 
-export const CabSelector: React.FC<CabSelectorProps> = ({
+export const CabSelector: React.FC<CabSelectorProps> = React.memo(({
   tripType,
   pickupCity,
   dropCity,
@@ -98,13 +87,6 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
   returnTime,
   setReturnTime,
   localPackageId,
-  includeTolls,
-  setIncludeTolls,
-  estimatedTollInr = 0,
-  tollGuruEstimate = null,
-  isCalculatingToll = false,
-  parkingExtra: externalParkingExtra,
-  setParkingExtra: setExternalParkingExtra,
   promoCode: externalPromoCode,
   setPromoCode: setExternalPromoCode,
   isPromoApplied: externalIsPromoApplied,
@@ -112,11 +94,9 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
   currentUser,
   welcomeMessage,
   routeGeometry,
-  routeProvider = '',
   onSelectCab
 }) => {
   const todayStr = new Date().toISOString().split('T')[0];
-  const [expandedTollCabId, setExpandedTollCabId] = useState<string | null>(null);
   const [manualPhone, setManualPhone] = useState(currentUser?.phone || '');
   const [manualSubmitting, setManualSubmitting] = useState(false);
   const [manualResult, setManualResult] = useState('');
@@ -125,13 +105,6 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
     () => buildDynamicFleetList(getAdminPricingConfigSync()),
     []
   );
-
-  const safeEstimatedTollInr =
-    tripType === 'local' ? 0 : Math.max(0, Math.round(Number(estimatedTollInr || 0)));
-
-  useEffect(() => {
-    setExternalParkingExtra?.(true);
-  }, [setExternalParkingExtra]);
 
   const [localPromoInput, setLocalPromoInput] = useState(externalPromoCode || '');
   const [localPromoApplied, setLocalPromoApplied] = useState(Boolean(externalIsPromoApplied));
@@ -193,16 +166,6 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
   const promoCodeValue = activePromoApplied ? PROMO_CODE : '';
   const promoDiscountValue = activePromoApplied ? PROMO_DISCOUNT_AMOUNT : 0;
 
-  const sedanVehicleToll = useMemo(
-    () => getVehicleTollFromEstimate(tollGuruEstimate, 'sedan'),
-    [tollGuruEstimate]
-  );
-
-  const activeTollSource =
-    tripType === 'local'
-      ? 'local_default'
-      : tollGuruEstimate?.source || undefined;
-
   const sampleFare = useMemo(
     () =>
       computeTripFare({
@@ -220,12 +183,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
         returnDate,
         returnTime,
         localPackageId,
-        includeTolls: tripType !== 'local',
-        estimatedTollInr: sedanVehicleToll.tagCost,
-        estimatedCashTollInr: sedanVehicleToll.cashCost,
-        tollSource: activeTollSource,
-        tollEstimate: tollGuruEstimate,
-        routeProvider,
+        includeTolls: false,
         promoCode: promoCodeValue,
         promoDiscount: promoDiscountValue,
         routeGeometry,
@@ -240,14 +198,11 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       dropCity,
       stops,
       waitingMinutes,
-      sedanVehicleToll,
-      activeTollSource,
-      tollGuruEstimate,
-      routeProvider,
       pickupDate,
       pickupTime,
       returnDate,
       returnTime,
+      promoCodeValue,
       promoDiscountValue,
       routeGeometry,
       requiresManualQuote
@@ -257,7 +212,6 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
   const computedFleetFares = useMemo(
     () =>
       dynamicFleet.map((cab) => {
-        const vehicleToll = getVehicleTollFromEstimate(tollGuruEstimate, cab.id);
         const fare = computeTripFare({
           tripType,
           cabId: cab.id,
@@ -273,18 +227,13 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
           returnDate,
           returnTime,
           localPackageId,
-          includeTolls: tripType !== 'local',
-          estimatedTollInr: vehicleToll.tagCost,
-          estimatedCashTollInr: vehicleToll.cashCost,
-          tollSource: activeTollSource,
-          tollEstimate: tollGuruEstimate,
-          routeProvider,
+          includeTolls: false,
           promoCode: promoCodeValue,
           promoDiscount: promoDiscountValue,
           routeGeometry,
           routeVerified: !requiresManualQuote
         });
-        return { cab, activeFare: fare, vehicleToll };
+        return { cab, activeFare: fare };
       }),
     [
       dynamicFleet,
@@ -296,13 +245,11 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       dropCity,
       stops,
       waitingMinutes,
-      tollGuruEstimate,
-      activeTollSource,
-      routeProvider,
       pickupDate,
       pickupTime,
       returnDate,
       returnTime,
+      promoCodeValue,
       promoDiscountValue,
       routeGeometry,
       requiresManualQuote
@@ -436,54 +383,28 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
             </div>
           )}
 
-          {tripType !== 'local' && (
-            <div
-              className={`rounded-2xl px-4 py-3 flex items-center justify-between gap-3 border shadow-2xs text-left ${
-                sampleFare.tollVerificationStatus === 'UNVERIFIED'
-                  ? 'bg-amber-50 border-amber-300 text-amber-950'
-                  : sampleFare.tollVerificationStatus === 'PARTIALLY_VERIFIED'
-                  ? 'bg-amber-50/80 border-amber-200 text-slate-900'
-                  : 'bg-emerald-50/90 border-emerald-200 text-emerald-950'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                {sampleFare.tollVerificationStatus === 'VERIFIED' ? (
-                  <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
-                ) : (
-                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
-                )}
-                <div className="min-w-0">
-                  <div className="text-xs sm:text-[13px] font-extrabold tracking-tight text-slate-900">
-                    All-Inclusive Fare · Route Highway Tolls Included
-                  </div>
-                  <div className="text-[11px] font-medium text-slate-600">
-                    {isCalculatingToll
-                      ? 'Scanning selected GPS route against 1,674 India toll plazas...'
-                      : sampleFare.tollVerificationStatus === 'UNVERIFIED'
-                      ? 'Route or toll data UNVERIFIED (rates not guessed · check details below)'
-                      : sampleFare.tollVerificationStatus === 'PARTIALLY_VERIFIED'
-                      ? `${sampleFare.tollPlazaCount} plaza${sampleFare.tollPlazaCount === 1 ? '' : 's'} detected (${sampleFare.unverifiedTollPlazaCount} UNVERIFIED) · Parking extra`
-                      : sampleFare.tollPlazaCount > 0
-                      ? `${sampleFare.tollPlazaCount} verified toll plaza${sampleFare.tollPlazaCount === 1 ? '' : 's'} detected on route · Parking extra`
-                      : '0 toll plazas on this route (₹0 verified toll) · Parking extra'}
-                  </div>
+          <div className="rounded-2xl px-4 py-3 flex items-center justify-between gap-3 border border-amber-300/90 bg-amber-50/95 text-amber-950 shadow-2xs text-left">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-amber-400/30 text-amber-900 flex items-center justify-center shrink-0">
+                <Info className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs sm:text-[13px] font-extrabold tracking-tight text-amber-950">
+                  {tripType === 'local'
+                    ? 'Parking & Entry Extra (As per actuals)'
+                    : 'Toll & Parking Extra (As per actuals)'}
+                </div>
+                <div className="text-[11px] font-medium text-amber-900/80">
+                  {tripType === 'local'
+                    ? 'Local cab & driver included · Pay parking tickets directly'
+                    : 'Lowest base cab fare · Pay highway FASTag tolls & parking at actuals'}
                 </div>
               </div>
-              <span
-                className={`text-[11px] font-mono font-extrabold shrink-0 px-2.5 py-1 rounded-lg ${
-                  sampleFare.tollVerificationStatus === 'UNVERIFIED'
-                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                    : 'bg-white text-emerald-800 border border-emerald-200'
-                }`}
-              >
-                {isCalculatingToll
-                  ? '...'
-                  : sampleFare.tollVerificationStatus === 'UNVERIFIED'
-                  ? 'UNVERIFIED'
-                  : `₹${(sampleFare.highwayToll || 0).toLocaleString('en-IN')}`}
-              </span>
             </div>
-          )}
+            <span className="text-[11px] font-extrabold shrink-0 px-2.5 py-1 rounded-lg bg-amber-400/25 text-amber-950 border border-amber-300/90 whitespace-nowrap">
+              Default Policy
+            </span>
+          </div>
         </div>
       </div>
 
@@ -638,12 +559,12 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
               }`}
             >
               {/* Cab Image & Header */}
-              <div className="p-6 pb-4">
-                <div className="flex items-center justify-between text-xs text-slate-500 font-semibold mb-3">
+              <div className="p-4 sm:p-6 pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-slate-500 font-semibold mb-3">
                   <span>{cab.category}</span>
                   <span className="text-emerald-700 font-extrabold">
                     Save ₹{activeFare.savingsAmount} vs{' '}
-                    {activeFare.isRegionalPricingActive ? 'Local Market Avg' : 'Market Aggregator Avg'}
+                    {activeFare.isRegionalPricingActive ? 'Local Market Avg' : 'Market Avg'}
                   </span>
                 </div>
 
@@ -704,332 +625,209 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                   </span>
                 </div>
 
-                {/* Transparent Pre-Booking Fare Breakdown (Itemized Separate Breakup) */}
-                <div className="mb-3 p-3 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-1.5 text-[11px]">
-                  <div className="flex items-center justify-between font-extrabold text-slate-900 border-b border-slate-200 pb-1">
-                    <span>
-                      Itemized Fare Breakup (
-                      {tripType === 'local'
-                        ? activeFare.billedDistanceKm
-                        : tripType === 'roundtrip' || tripType === 'multiday'
-                        ? Math.round(distanceKm * 2)
-                        : Math.round(distanceKm)}{' '}
-                      KM)
+                {/* Spacious, Easy-to-Scan Fare Breakup */}
+                <div className="mb-4 rounded-2xl bg-[#FAF9F6] border border-stone-200/90 p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-stone-200/80">
+                    <span className="text-xs sm:text-[13px] font-extrabold text-slate-900 tracking-tight">
+                      Fare Breakup ·{' '}
+                      <span className="font-mono tabular-nums">
+                        {tripType === 'local'
+                          ? activeFare.billedDistanceKm
+                          : tripType === 'roundtrip' || tripType === 'multiday'
+                          ? Math.round(distanceKm * 2)
+                          : Math.round(distanceKm)}{' '}
+                        KM
+                      </span>
                     </span>
-                    <span className="text-emerald-700">100% Honest Pricing</span>
-                  </div>
-                  <div className="flex justify-between text-slate-600">
-                    <span>
-                      Base Cab Fare (
-                      {(() => {
-                        const actualKm =
-                          tripType === 'local'
-                            ? activeFare.billedDistanceKm
-                            : tripType === 'roundtrip' || tripType === 'multiday'
-                            ? Math.round(distanceKm * 2)
-                            : Math.round(distanceKm);
-                        return activeFare.billedDistanceKm > actualKm
-                          ? `Min. ${activeFare.billedDistanceKm} KM package`
-                          : `${actualKm} KM`;
-                      })()}
-                      ):
-                    </span>
-                    <span className="font-mono font-bold text-slate-900">
-                      ₹{Math.max(0, activeFare.baseFare - (activeFare.hillStationCharge || 0)).toLocaleString('en-IN')}
+                    <span className="text-[11px] font-bold text-emerald-700 inline-flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>Transparent</span>
                     </span>
                   </div>
-                  <div className="flex justify-between text-slate-600">
-                    <span>Driver Allowance (Daily Bata):</span>
-                    <span className="font-mono font-bold text-emerald-700">
-                      ₹{activeFare.driverAllowance.toLocaleString('en-IN')} (Included)
-                    </span>
-                  </div>
-                  {activeFare.hillStationCharge > 0 && (
-                    <div className="flex justify-between text-slate-600">
-                      <span>{activeFare.isDifficultMountainRoute ? 'Mountain Drive Charge:' : 'Hill Station Drive Charge:'}</span>
-                      <span className="font-mono font-bold text-slate-900">
-                        ₹{activeFare.hillStationCharge.toLocaleString('en-IN')} (Included)
-                      </span>
-                    </div>
-                  )}
-                  {(activeFare.extraStopsCharge || 0) > 0 && (
-                    <div className="flex justify-between text-slate-600">
-                      <span>Multi-City Stops ({activeFare.validStopsCount || 1}):</span>
-                      <span className="font-mono font-bold text-slate-900">
-                        ₹{(activeFare.extraStopsCharge || 0).toLocaleString('en-IN')} (Included)
-                      </span>
-                    </div>
-                  )}
-                  {(activeFare.waitingCharge || 0) > 0 && (
-                    <div className="flex justify-between text-slate-600">
-                      <span>Waiting Beyond 45m Grace ({activeFare.billableWaitMinutes}m):</span>
-                      <span className="font-mono font-bold text-slate-900">
-                        ₹{(activeFare.waitingCharge || 0).toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                  )}
-                  {(activeFare.positioningCharge || 0) > 0 && (
-                    <div className="flex justify-between text-slate-600">
-                      <span>Fleet Dispatch Positioning ({activeFare.positioningDistanceKm} KM):</span>
-                      <span className="font-mono font-bold text-slate-900">
-                        ₹{(activeFare.positioningCharge || 0).toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                  )}
-                  {tripType === 'local' ? (
-                    <div className="flex justify-between text-slate-600">
-                      <span>Estimated Toll Charges (FASTag):</span>
-                      <span className="font-mono font-bold text-slate-700">
-                        ₹0 · Payable as per actuals
-                      </span>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="space-y-1.5 py-1">
-                        <div className="flex justify-between items-center gap-2 text-slate-700">
-                          <span className="font-semibold flex items-center gap-1">
-                            <span>
-                              Highway Tolls
-                              {activeFare.tollPlazaCount > 0 ? ` (${activeFare.tollPlazaCount} Plaza${activeFare.tollPlazaCount === 1 ? '' : 's'})` : ''}:
-                            </span>
-                            {activeFare.tollPlazaBreakdown && activeFare.tollPlazaBreakdown.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedTollCabId((prev) => (prev === cab.id ? null : cab.id))
-                                }
-                                className="inline-flex items-center gap-0.5 text-[10px] font-bold text-sky-700 hover:text-sky-900 underline underline-offset-2 cursor-pointer"
-                              >
-                                {expandedTollCabId === cab.id ? 'Hide' : 'View'}
-                                {expandedTollCabId === cab.id ? (
-                                  <ChevronUp className="w-3 h-3" />
-                                ) : (
-                                  <ChevronDown className="w-3 h-3" />
-                                )}
-                              </button>
-                            )}
-                          </span>
-                          <span
-                            className={`font-mono font-bold inline-flex items-center gap-1 ${
-                              activeFare.tollVerificationStatus === 'UNVERIFIED'
-                                ? 'text-amber-800'
-                                : 'text-emerald-700'
-                            }`}
-                          >
-                            {isCalculatingToll ? (
-                              <>
-                                <Loader2 className="w-3 h-3 animate-spin text-sky-600" />
-                                <span className="text-sky-700">Scanning...</span>
-                              </>
-                            ) : activeFare.tollVerificationStatus === 'UNVERIFIED' ? (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">
-                                UNVERIFIED
-                              </span>
-                            ) : (
-                              <>
-                                ₹{(activeFare.highwayToll || 0).toLocaleString('en-IN')} (Included)
-                                {activeFare.tollVerificationStatus === 'PARTIALLY_VERIFIED' && (
-                                  <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">
-                                    +{activeFare.unverifiedTollPlazaCount} UNVERIFIED
-                                  </span>
-                                )}
-                              </>
-                            )}
-                          </span>
-                        </div>
 
-                        {/* Itemized Toll Plazas on Route */}
-                        {!isCalculatingToll &&
-                          activeFare.tollPlazaBreakdown &&
-                          activeFare.tollPlazaBreakdown.length > 0 &&
-                          (expandedTollCabId === cab.id || activeFare.tollPlazaBreakdown.length <= 5) && (
-                            <div className="rounded-lg bg-white border border-slate-200/90 px-2.5 py-1.5 space-y-1">
-                              {activeFare.tollPlazaBreakdown.map((plaza) => (
-                                <div
-                                  key={`${cab.id}-${plaza.id}`}
-                                  className="flex items-center justify-between gap-2 text-[10px]"
-                                >
-                                  <span className="text-slate-700 truncate" title={`${plaza.name} (${plaza.road})`}>
-                                    <span className="font-semibold text-slate-900">{plaza.name}</span>
-                                    <span className="text-slate-400"> · {plaza.road}</span>
-                                  </span>
-                                  {plaza.status === 'VERIFIED' && plaza.rateApplied !== null ? (
-                                    <span className="font-mono font-bold text-emerald-700 shrink-0">
-                                      ₹{plaza.rateApplied.toLocaleString('en-IN')}
-                                      {plaza.rateType === 'return_24h'
-                                        ? ' (24h RT)'
-                                        : plaza.rateType === 'roundtrip_2x'
-                                        ? ' (2×)'
-                                        : ''}
-                                    </span>
-                                  ) : (
-                                    <span className="font-mono font-extrabold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded shrink-0">
-                                      UNVERIFIED
-                                    </span>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                  <div className="space-y-2.5 text-xs sm:text-[13px]">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-slate-600">
+                        Base Cab Fare (
+                        {(() => {
+                          const actualKm =
+                            tripType === 'local'
+                              ? activeFare.billedDistanceKm
+                              : tripType === 'roundtrip' || tripType === 'multiday'
+                              ? Math.round(distanceKm * 2)
+                              : Math.round(distanceKm);
+                          return activeFare.billedDistanceKm > actualKm
+                            ? `Min. ${activeFare.billedDistanceKm} KM`
+                            : `${actualKm} KM`;
+                        })()}
+                        )
+                      </span>
+                      <span className="font-mono font-bold text-slate-950 tabular-nums shrink-0">
+                        ₹{Math.max(0, activeFare.baseFare - (activeFare.hillStationCharge || 0)).toLocaleString('en-IN')}
+                      </span>
+                    </div>
 
-                        {!isCalculatingToll &&
-                          (activeFare.tollVerificationStatus === 'UNVERIFIED' ||
-                            activeFare.tollVerificationStatus === 'PARTIALLY_VERIFIED') &&
-                          activeFare.tollUnverifiedReason && (
-                            <div className="text-[10px] font-semibold text-amber-800 bg-amber-50/90 border border-amber-200 rounded-lg px-2 py-1">
-                              {activeFare.tollUnverifiedReason}
-                            </div>
-                          )}
-                      </div>
-                      <div className="flex justify-between text-slate-600">
-                        <span>Parking Charges:</span>
-                        <span className="font-mono font-bold text-amber-800">
-                          Extra (As per actuals)
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-slate-600">
-                        <span>
-                          State Tax{(activeFare.stateTaxDays || 1) > 1 ? ` (${activeFare.stateTaxDays} Days)` : ''}
-                          {(activeFare.delhiMcdToll || 0) > 0 ? ' + Delhi MCD' : ''}:
-                        </span>
-                        <span className={`font-mono font-bold ${activeFare.statePermitTax > 0 ? 'text-emerald-700' : 'text-slate-700'}`}>
-                          {activeFare.statePermitTax > 0
-                            ? `₹${activeFare.statePermitTax.toLocaleString('en-IN')} (Included)`
-                            : '₹0'}
-                        </span>
-                      </div>
-                      {(activeFare.himachalEntryFee || 0) > 0 && (
-                        <div className="flex justify-between text-slate-600">
-                          <span>Himachal Entry Parchi (Border Fee):</span>
-                          <span className="font-mono font-bold text-emerald-700">
-                            ₹{(activeFare.himachalEntryFee || 100).toLocaleString('en-IN')} (Included)
-                          </span>
-                        </div>
-                      )}
-                    </>
-                  )}
-                  <div className="flex justify-between text-slate-600">
-                    <span>GST (5% SAC 996412) · Extra ₹{activeFare.extraKmRate}/km:</span>
-                    <span className="font-mono font-bold text-slate-900">
-                      ₹{activeFare.gstAmount.toLocaleString('en-IN')}
-                    </span>
-                  </div>
-                  {activeFare.promoDiscount > 0 && (
-                    <div className="flex justify-between text-emerald-700 font-bold">
-                      <span>Coupon Discount ({activeFare.promoCodeApplied || PROMO_CODE}):</span>
-                      <span className="font-mono font-black text-emerald-700">
-                        -₹{activeFare.promoDiscount.toLocaleString('en-IN')}
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-slate-600">Driver Allowance</span>
+                      <span className="font-mono font-semibold text-emerald-700 tabular-nums shrink-0">
+                        ₹{activeFare.driverAllowance.toLocaleString('en-IN')} · Included
                       </span>
                     </div>
-                  )}
-                  <div className="pt-1 border-t border-slate-200/80 flex items-center justify-between text-[10px] text-slate-500">
-                    <span>
-                      {activeFare.isRegionalPricingActive
-                        ? 'Local Market Avg Rate:'
-                        : 'Market Aggregator Avg Rate:'}
-                    </span>
-                    <span className="font-mono font-bold text-slate-700">
-                      <span className="line-through text-slate-400">
-                        ₹{(activeFare.competitorBenchmark?.competitorFare || activeFare.competitorRates.marketAverageFare).toLocaleString('en-IN')}
+
+                    {activeFare.hillStationCharge > 0 && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-slate-600">
+                          {activeFare.isDifficultMountainRoute ? 'Mountain Drive Charge' : 'Hill Station Charge'}
+                        </span>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                          ₹{activeFare.hillStationCharge.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    )}
+
+                    {(activeFare.extraStopsCharge || 0) > 0 && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-slate-600">
+                          Multi-City Stops ({activeFare.validStopsCount || 1})
+                        </span>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                          ₹{(activeFare.extraStopsCharge || 0).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    )}
+
+                    {(activeFare.waitingCharge || 0) > 0 && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-slate-600">
+                          Waiting Charge ({activeFare.billableWaitMinutes}m)
+                        </span>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                          ₹{(activeFare.waitingCharge || 0).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    )}
+
+                    {(activeFare.positioningCharge || 0) > 0 && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-slate-600">
+                          Dispatch Positioning ({activeFare.positioningDistanceKm} KM)
+                        </span>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                          ₹{(activeFare.positioningCharge || 0).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    )}
+
+                    {tripType !== 'local' && activeFare.statePermitTax > 0 && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-slate-600">
+                          State Permit Tax{(activeFare.stateTaxDays || 1) > 1 ? ` (${activeFare.stateTaxDays}D)` : ''}
+                          {(activeFare.delhiMcdToll || 0) > 0 ? ' + MCD' : ''}
+                        </span>
+                        <span className="font-mono font-semibold text-emerald-700 tabular-nums shrink-0">
+                          ₹{activeFare.statePermitTax.toLocaleString('en-IN')} · Included
+                        </span>
+                      </div>
+                    )}
+
+                    {tripType !== 'local' && (activeFare.himachalEntryFee || 0) > 0 && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-slate-600">Himachal Entry Fee</span>
+                        <span className="font-mono font-semibold text-emerald-700 tabular-nums shrink-0">
+                          ₹{(activeFare.himachalEntryFee || 100).toLocaleString('en-IN')} · Included
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-slate-600">
+                        GST (5%) <span className="text-slate-400">· Extra ₹{activeFare.extraKmRate}/km</span>
                       </span>
-                      {' · '}
-                      <span className="text-emerald-700">
-                        You Save ₹{activeFare.savingsAmount.toLocaleString('en-IN')}
-                      </span>
-                    </span>
-                  </div>
-                  {activeFare.isRegionalPricingActive && activeFare.regionalTollPolicyNote && (
-                    <div className="pt-1 border-t border-slate-200/70 text-[10px] font-bold text-amber-900 flex items-center justify-between gap-2">
-                      <span>Corridor Rule:</span>
-                      <span className="text-right text-slate-700 font-semibold">
-                        {activeFare.regionalTollPolicyNote}
+                      <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                        ₹{activeFare.gstAmount.toLocaleString('en-IN')}
                       </span>
                     </div>
-                  )}
-                  <div className="pt-1 text-[10px] font-semibold text-emerald-700 flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3 shrink-0" />
-                    <span>{activeFare.cancellationPolicy || 'Free cancellation up to 6 hours before pickup'}</span>
+
+                    {activeFare.promoDiscount > 0 && (
+                      <div className="flex items-center justify-between gap-3 pt-1 text-emerald-700 font-bold">
+                        <span>Coupon ({activeFare.promoCodeApplied || PROMO_CODE})</span>
+                        <span className="font-mono font-black tabular-nums shrink-0">
+                          -₹{activeFare.promoDiscount.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Highlighted Toll & Parking Extra Callout (Default Policy) */}
+                  <div className="rounded-xl bg-amber-50/95 border border-amber-300/90 px-3 sm:px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-amber-950 leading-snug">
+                        {tripType === 'local' ? 'Parking & Entry' : 'Toll & Parking'}
+                      </div>
+                      <div className="text-[11px] font-medium text-amber-900/80">
+                        {tripType === 'local' ? 'Airport / mall parking tickets' : 'FASTag tolls & parking tickets'}
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-extrabold text-amber-950 bg-amber-400/30 border border-amber-300 px-2.5 py-1 rounded-lg whitespace-nowrap shrink-0">
+                      Extra (As per actuals)
+                    </span>
+                  </div>
+
+                  {/* Clean Savings & Cancellation Reassurance */}
+                  <div className="pt-2.5 border-t border-stone-200/80 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span>
+                        {activeFare.isRegionalPricingActive ? 'Local Market Avg' : 'Market Avg Rate'}
+                      </span>
+                      <span className="font-mono font-bold tabular-nums">
+                        <span className="line-through text-slate-400">
+                          ₹{(activeFare.competitorBenchmark?.competitorFare || activeFare.competitorRates.marketAverageFare).toLocaleString('en-IN')}
+                        </span>
+                        {' · '}
+                        <span className="text-emerald-700">
+                          Save ₹{activeFare.savingsAmount.toLocaleString('en-IN')}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{activeFare.cancellationPolicy || 'Free cancellation up to 6 hours before pickup'}</span>
+                    </div>
                   </div>
                 </div>
-
-                {/* All-Inclusive Fare Assurance Strip (No Toll Extra Toggle) */}
-                {tripType !== 'local' ? (
-                  <div
-                    className={`w-full px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 ${
-                      activeFare.tollVerificationStatus === 'UNVERIFIED'
-                        ? 'bg-amber-50/90 border-amber-200 text-amber-950'
-                        : 'bg-emerald-50/90 border-emerald-200 text-emerald-950'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1.5 text-[11px] font-extrabold tracking-wide">
-                      {activeFare.tollVerificationStatus === 'UNVERIFIED' ? (
-                        <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
-                      ) : (
-                        <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-                      )}
-                      <span>
-                        {activeFare.tollVerificationStatus === 'UNVERIFIED'
-                          ? 'Route Toll Status: UNVERIFIED'
-                          : activeFare.tollVerificationStatus === 'PARTIALLY_VERIFIED'
-                          ? `Verified Tolls Included (${activeFare.unverifiedTollPlazaCount} Unverified)`
-                          : 'All-Inclusive · Highway Tolls Included'}
-                      </span>
-                    </span>
-                    <span className="text-[11px] font-mono font-extrabold whitespace-nowrap">
-                      {activeFare.tollVerificationStatus === 'UNVERIFIED'
-                        ? 'UNVERIFIED'
-                        : `₹${(activeFare.highwayToll || 0).toLocaleString('en-IN')}`}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-bold text-slate-900 block">Local Rental Package</span>
-                      <span className="text-[11px] text-slate-500">Fuel &amp; Chauffeur Included</span>
-                    </div>
-                    <div className="text-lg font-black text-slate-950 font-mono tabular-nums">
-                      ₹{activeFare.totalFare.toLocaleString('en-IN')}
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Clean Footer & CTA */}
-              <div className="p-6 pt-4 border-t border-sky-100/80 bg-[#FDFBF7]">
-                <div className="flex items-end justify-between mb-4">
-                  <div>
+              <div className="p-5 sm:p-6 pt-4 border-t border-sky-100/80 bg-[#FDFBF7]">
+                <div className="flex items-end justify-between gap-3 mb-4">
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs text-slate-500 line-through font-mono tabular-nums">
                         ₹{(activeFare.promoDiscount > 0 ? activeFare.totalFareBeforePromo : activeFare.originalFare).toLocaleString('en-IN')}
                       </span>
                       {activeFare.promoDiscount > 0 ? (
                         <span className="text-[11px] font-extrabold text-emerald-700">
-                          {PROMO_CODE} Applied (-₹{activeFare.promoDiscount.toLocaleString('en-IN')})
+                          {PROMO_CODE} (-₹{activeFare.promoDiscount.toLocaleString('en-IN')})
                         </span>
                       ) : (
                         <span className="text-[11px] font-extrabold text-emerald-700">
-                          Save ₹{activeFare.discountAmount.toLocaleString('en-IN')} vs{' '}
-                          {activeFare.isRegionalPricingActive ? 'Local Market Avg' : 'Market Aggregator Avg'}
+                          Save ₹{activeFare.discountAmount.toLocaleString('en-IN')}
                         </span>
                       )}
                     </div>
-                    <div className="text-2xl font-black text-slate-900 font-mono tabular-nums tracking-tight">
+                    <div className="text-2xl sm:text-[26px] font-black text-slate-950 font-mono tabular-nums tracking-tight leading-tight mt-0.5">
                       ₹{activeFare.totalFare.toLocaleString('en-IN')}
                     </div>
-                    {tripType !== 'local' && (
-                      <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
-                        {activeFare.tollVerificationStatus === 'UNVERIFIED'
-                          ? 'Toll UNVERIFIED · Parking extra'
-                          : activeFare.tollVerificationStatus === 'PARTIALLY_VERIFIED'
-                          ? 'All-Inclusive (Verified Tolls Incl. · Unverified Plazas Flagged)'
-                          : 'All-Inclusive Fare (Verified Tolls Included · Parking extra)'}
-                      </div>
-                    )}
+                    <div className="text-[11px] font-semibold text-amber-800 mt-0.5">
+                      {tripType === 'local'
+                        ? 'Excl. Parking (Extra as per actuals)'
+                        : 'Excl. Toll & Parking (As per actuals)'}
+                    </div>
                   </div>
 
-                  <div className="text-right">
-                    <span className="text-[11px] text-slate-600 block">Flexi 20% Advance</span>
-                    <span className="text-sm font-black text-amber-700 font-mono tabular-nums">
+                  <div className="text-right shrink-0">
+                    <span className="text-[11px] text-slate-600 block font-medium">Flexi 20% Advance</span>
+                    <span className="text-sm sm:text-base font-black text-amber-700 font-mono tabular-nums">
                       ₹{activeFare.advanceAmount.toLocaleString('en-IN')}
                     </span>
                   </div>
@@ -1038,7 +836,7 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectCab(cab, activeFare)}
-                  className={`w-full py-3.5 px-4 rounded-xl font-black text-xs uppercase tracking-wider transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+                  className={`w-full min-h-[48px] py-3.5 px-4 rounded-xl font-black text-xs sm:text-[13px] uppercase tracking-wider transition active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
                     cab.popular
                       ? 'bg-amber-400 hover:bg-amber-500 text-slate-950 shadow-sm'
                       : 'bg-sky-700 hover:bg-amber-400 text-white hover:text-slate-950 shadow-sm'
@@ -1054,4 +852,4 @@ export const CabSelector: React.FC<CabSelectorProps> = ({
       )}
     </section>
   );
-};
+});
