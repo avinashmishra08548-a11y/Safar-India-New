@@ -153,9 +153,30 @@ const KNOWN_SPA_PATHS = new Set([
   '/about',
   '/help',
   '/contact',
+  '/contact-us',
   '/privacy',
+  '/privacy-policy',
   '/terms',
-  '/refund'
+  '/terms-and-conditions',
+  '/refund',
+  '/refund-policy',
+  '/cancellation-policy',
+  '/delete-account',
+  '/data-deletion'
+]);
+
+const LEGAL_SPA_PATHS = new Set([
+  '/contact',
+  '/contact-us',
+  '/privacy',
+  '/privacy-policy',
+  '/terms',
+  '/terms-and-conditions',
+  '/refund',
+  '/refund-policy',
+  '/cancellation-policy',
+  '/delete-account',
+  '/data-deletion'
 ]);
 
 function isUnknownAppRoute(pathname: string): boolean {
@@ -175,10 +196,13 @@ export default function App() {
     }
   });
 
-  // Fast App Launch Splash Screen (snappy 650ms intro on first session launch, 0ms instant on repeat loads)
+  // Fast App Launch Splash Screen (snappy 650ms intro on first session launch, 0ms instant on repeat loads or direct policy links)
   const [isSplashVisible, setIsSplashVisible] = useState<boolean>(() => {
     if (missingRoutePath) return false;
     try {
+      const cleanPath = (window.location.pathname || '/').replace(/\/+$/, '').toLowerCase() || '/';
+      const params = new URLSearchParams(window.location.search);
+      if (LEGAL_SPA_PATHS.has(cleanPath) || params.has('policy')) return false;
       if (sessionStorage.getItem('safar_splash_seen') === '1') return false;
     } catch {}
     return true;
@@ -392,7 +416,7 @@ export default function App() {
         } else if (pathname === '/terms-and-conditions' || pathname === '/terms') {
           setLegalPolicyModalTab('terms');
           return;
-        } else if (pathname === '/refund-policy' || pathname === '/cancellation-policy') {
+        } else if (pathname === '/refund' || pathname === '/refund-policy' || pathname === '/cancellation-policy') {
           setLegalPolicyModalTab('refund');
           return;
         } else if (pathname === '/contact-us' || pathname === '/contact') {
@@ -1767,6 +1791,25 @@ export default function App() {
                 pickupTime={pickupTime}
               />
             </RevealSection>
+
+            {/* 10. Official Legal Business Details, Contact & Policy Links Footer */}
+            <div className="-mx-4 sm:-mx-6 lg:-mx-8 pt-2">
+              <Footer
+                activeNavTab={activeTab}
+                activeSectionId={activeSectionId}
+                onNavigateTab={handleSwitchTab}
+                onOpenDriverPartner={() => setIsDriverPartnerOpen(true)}
+                onOpenReviews={() => setIsReviewsModalOpen(true)}
+                onOpenLegalPolicy={(tab) => setLegalPolicyModalTab(tab)}
+                onOpenAdminPanel={() => setIsAdminMappingConsoleOpen(true)}
+                onSelectRoute={(from, to) => {
+                  setTripType('oneway');
+                  setPickupCity(from);
+                  setDropCity(to);
+                  handleSwitchTab('booking', 'booking-section-top');
+                }}
+              />
+            </div>
           </motion.div>
         )}
         </AnimatePresence>

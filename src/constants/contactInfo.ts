@@ -1,4 +1,12 @@
 export const SAFAR_CONTACT_INFO = {
+  legalName: 'Aman (SAFARINDIACABS OPC PVT LTD)',
+  companyName: 'SAFARINDIACABS OPC PVT LTD',
+  proprietorName: 'Aman',
+  complianceEmail: 'avinashmishra08548@gmail.com',
+  complianceMailtoHref: 'mailto:avinashmishra08548@gmail.com',
+  compliancePhoneDisplay: '+91 7710080992',
+  compliancePhoneRaw: '7710080992',
+  complianceTelHref: 'tel:+917710080992',
   phoneDisplay: '+91 95705 71516',
   phoneRaw: '9570571516',
   telHref: 'tel:+919570571516',

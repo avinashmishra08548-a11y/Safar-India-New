@@ -168,9 +168,25 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
               </div>
 
               <p>
-                Welcome to <strong>SafarIndiaCabs</strong> (&ldquo;we,&rdquo; &ldquo;our,&rdquo; or &ldquo;us&rdquo;). We operate the website{' '}
+                Welcome to <strong>SafarIndiaCabs</strong> (&ldquo;we,&rdquo; &ldquo;our,&rdquo; or &ldquo;us&rdquo;), operated by{' '}
+                <strong>Aman (SAFARINDIACABS OPC PVT LTD)</strong>. We operate the website{' '}
                 <strong>https://safarindiacabs.com</strong> and the <strong>SafarIndiaCabs mobile application</strong>. We are committed to protecting the privacy, security, and personal data of our passengers, customers, and driver-partners in compliance with the Information Technology Act, 2000, the Digital Personal Data Protection (DPDP) Act, 2023 (India), and Google Play Store User Data policies.
               </p>
+
+              <div className="bg-sky-50/90 border border-sky-200 rounded-2xl p-4 text-xs text-slate-800 space-y-1">
+                <div><strong>Operated by / Legal Name:</strong> Aman (SAFARINDIACABS OPC PVT LTD)</div>
+                <div>
+                  <strong>Email:</strong>{' '}
+                  <a href="mailto:avinashmishra08548@gmail.com" className="text-sky-800 font-bold underline">
+                    avinashmishra08548@gmail.com
+                  </a>{' '}
+                  | <strong>Phone:</strong>{' '}
+                  <a href="tel:+917710080992" className="font-mono font-bold text-slate-950">
+                    +91 7710080992
+                  </a>
+                </div>
+                <div><strong>Registered Office:</strong> H NO 143 STREET NO 4 JHARODA MAJRA NORTH DELHI BURARI 110084</div>
+              </div>
 
               {/* Prominent Location Permission Disclosure Box */}
               <div className="bg-amber-50/90 border-2 border-amber-300 rounded-2xl p-4 space-y-2">
@@ -195,7 +211,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                     <strong>Precise &amp; Approximate Location Data (GPS):</strong> Pickup address, drop-off destination, intermediate stops, and GPS coordinates collected via device location sensors or map autocomplete strictly for cab booking, distance computation, and trip tracking.
                   </li>
                   <li>
-                    <strong>Payment &amp; Transaction Information:</strong> When you pay the 20% booking advance or full fare online, payments are processed securely through RBI-authorized PCI-DSS compliant payment gateways (<strong>Razorpay / UPI Intent</strong> such as Google Pay, PhonePe, Paytm, or Cards). We store only transaction reference IDs and payment status; we <strong>never</strong> store your credit/debit card numbers, CVV, or UPI PIN on our servers.
+                    <strong>Payment &amp; Transaction Information:</strong> When you pay the 20% booking advance or full fare online, payments are processed securely through RBI-authorized PCI-DSS compliant payment gateways (<strong>Cashfree Payments / UPI Intent</strong> such as Google Pay, PhonePe, Paytm, Debit/Credit Cards, and NetBanking). We store only transaction reference IDs and payment status; we <strong>never</strong> store your credit/debit card numbers, CVV, or UPI PIN on our servers.
                   </li>
                   <li>
                     <strong>Device &amp; Technical Information:</strong> Device model, operating system version, browser user-agent, IP address, crash logs, and network status to ensure seamless app performance, prevent fraud, and support UPI intent checkout on Android/iOS devices.
@@ -234,7 +250,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                     <strong>Assigned Chauffeur / Fleet Partner:</strong> Only your Name, Mobile Number, Pickup/Drop location, and balance collectable amount are shared with the verified driver assigned to fulfill your ride.
                   </li>
                   <li>
-                    <strong>Payment Processors &amp; Map Providers:</strong> Razorpay (for secure payment processing) and Google Maps Platform APIs (for place search, road distance, traffic-aware duration, and geocoding).
+                    <strong>Payment Processors &amp; Map Providers:</strong> Cashfree Payments (for secure payment processing) and Google Maps Platform APIs (for place search, road distance, traffic-aware duration, and geocoding).
                   </li>
                   <li>
                     <strong>Legal &amp; Law Enforcement Authorities:</strong> Only when required by applicable Indian law, court order, or government transport regulation.
@@ -259,11 +275,11 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                     <strong>In-App Instant Deletion:</strong> Open the <strong>&ldquo;Account &amp; Data Deletion&rdquo;</strong> tab in this Legal Center (or go to <code>https://safarindiacabs.com/delete-account.html</code>) to immediately erase your saved account data and submit a permanent server deletion request.
                   </li>
                   <li>
-                    <strong>Via Email or Helpline:</strong> Email us at{' '}
-                    <a href="mailto:safarindiacabs01@gmail.com" className="text-amber-700 font-bold underline">
-                      safarindiacabs01@gmail.com
+                    <strong>Via Email or Helpline:</strong> Email{' '}
+                    <a href="mailto:avinashmishra08548@gmail.com" className="text-amber-700 font-bold underline">
+                      avinashmishra08548@gmail.com
                     </a>{' '}
-                    or WhatsApp/Call <strong>+91-9570571516</strong> with the subject <em>&ldquo;Account &amp; Data Deletion Request&rdquo;</em>. All personal records are permanently deleted within <strong>7 business days</strong> (except statutory tax invoices required to be retained under Indian GST laws).
+                    (or <a href="mailto:safarindiacabs01@gmail.com" className="text-amber-700 font-bold underline">safarindiacabs01@gmail.com</a>) or call <strong>+91 7710080992</strong> / 24×7 Desk <strong>+91-9570571516</strong> with the subject <em>&ldquo;Account &amp; Data Deletion Request&rdquo;</em>. All personal records are permanently deleted within <strong>7 business days</strong> (except statutory tax invoices required to be retained under Indian GST laws).
                   </li>
                 </ul>
               </section>
@@ -284,8 +300,13 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
 
               <p>
                 These Terms &amp; Conditions (&ldquo;Terms&rdquo;) govern your access to and use of the website{' '}
-                <strong>https://safarindiacabs.com</strong> and the <strong>SafarIndiaCabs</strong> mobile application operated by SafarIndiaCabs, having its registered office at{' '}
-                <strong>H NO 143 STREET NO 4 JHARODA MAJRA NORTH DELHI BURARI 110084</strong>. By booking a cab or using our platform, you agree to be bound by these Terms.
+                <strong>https://safarindiacabs.com</strong> and the <strong>SafarIndiaCabs</strong> mobile application operated by{' '}
+                <strong>Aman (SAFARINDIACABS OPC PVT LTD)</strong>, having its registered office at{' '}
+                <strong>H NO 143 STREET NO 4 JHARODA MAJRA NORTH DELHI BURARI 110084</strong> (Email:{' '}
+                <a href="mailto:avinashmishra08548@gmail.com" className="text-amber-700 font-bold underline">
+                  avinashmishra08548@gmail.com
+                </a>
+                , Phone: <strong>+91 7710080992</strong>). By booking a cab or using our platform, you agree to be bound by these Terms.
               </p>
 
               <section className="space-y-2">
@@ -332,7 +353,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                 <h2 className="text-base font-black text-slate-950">4. Payment Methods (20% Advance &amp; Balance to Driver)</h2>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    To confirm a cab booking and lock vehicle inventory, passengers may pay a <strong>20% Advance Deposit</strong> (or 100% Full Pre-Payment) online via Razorpay (UPI, GPay, PhonePe, Paytm, Debit/Credit Cards, or NetBanking).
+                    To confirm a cab booking and lock vehicle inventory, passengers may pay a <strong>20% Advance Deposit</strong> (or 100% Full Pre-Payment) online via Cashfree Payments (UPI, GPay, PhonePe, Paytm, Debit/Credit Cards, or NetBanking).
                   </li>
                   <li>
                     The remaining <strong>80% Balance Payable</strong> amount is paid directly to the assigned chauffeur via Cash or UPI during the trip or upon reaching the destination.
@@ -380,7 +401,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
               </div>
 
               <p>
-                At <strong>SafarIndiaCabs</strong>, we understand that travel plans can change unexpectedly. Our Cancellation and Refund Policy is designed to be fair to both passengers and chauffeurs who reserve their schedule and fuel to reach your pickup location.
+                At <strong>SafarIndiaCabs</strong> (operated by <strong>Aman — SAFARINDIACABS OPC PVT LTD</strong>), we understand that travel plans can change unexpectedly. Our Cancellation and Refund Policy is designed to be fair to both passengers and chauffeurs who reserve their schedule and fuel to reach your pickup location.
               </p>
 
               <section className="space-y-2">
@@ -435,7 +456,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
               <section className="space-y-2">
                 <h2 className="text-base font-black text-slate-950">4. Failed / Duplicate Online Payments</h2>
                 <p>
-                  If your bank account or UPI app is debited during checkout on Razorpay, but a booking voucher is not generated due to network drop or timeout, or if a duplicate payment occurs, the excess/failed amount is automatically reconciled and refunded in full (100%).
+                  If your bank account or UPI app is debited during checkout on Cashfree Payments, but a booking voucher is not generated due to network drop or timeout, or if a duplicate payment occurs, the excess/failed amount is automatically reconciled and refunded in full (100%).
                 </p>
               </section>
 
@@ -446,14 +467,14 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                     <strong>Initiation:</strong> Approved refunds are initiated by our billing desk within <strong>24 to 48 hours</strong> of cancellation confirmation.
                   </li>
                   <li>
-                    <strong>Credit to Original Payment Method:</strong> All refunds are credited strictly back to the <strong>original source of payment</strong> (the same UPI ID, Bank Account, Debit Card, or Credit Card used via Razorpay) within <strong>5 to 7 business days</strong> as per standard RBI and banking settlement timelines.
+                    <strong>Credit to Original Payment Method:</strong> All refunds are credited strictly back to the <strong>original source of payment</strong> (the same UPI ID, Bank Account, Debit Card, or Credit Card used via Cashfree Payments) within <strong>5 to 7 business days</strong> as per standard RBI and banking settlement timelines.
                   </li>
                   <li>
-                    <strong>How to Request a Refund:</strong> You can cancel directly under the <strong>&ldquo;My Rides&rdquo;</strong> section in the app, or send your Booking ID (e.g., <code>SIC-89751</code>) on WhatsApp to <strong>+91-9570571516</strong> or email{' '}
-                    <a href="mailto:safarindiacabs01@gmail.com" className="text-amber-700 font-bold underline">
-                      safarindiacabs01@gmail.com
-                    </a>
-                    .
+                    <strong>How to Request a Refund:</strong> You can cancel directly under the <strong>&ldquo;My Rides&rdquo;</strong> section in the app, call <strong>+91 7710080992</strong> (or 24×7 Dispatch WhatsApp <strong>+91-9570571516</strong>), or email{' '}
+                    <a href="mailto:avinashmishra08548@gmail.com" className="text-amber-700 font-bold underline">
+                      avinashmishra08548@gmail.com
+                    </a>{' '}
+                    (Operated by <strong>Aman — SAFARINDIACABS OPC PVT LTD</strong>).
                   </li>
                 </ul>
               </section>
@@ -468,7 +489,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                   Contact Us &amp; Official Support — SafarIndiaCabs
                 </h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  24×7 Customer Care, Dispatch Helpline, Grievance Redressal &amp; Registered Office Details
+                  Operated by Aman (SAFARINDIACABS OPC PVT LTD) · 24×7 Customer Care, Grievance Redressal &amp; Registered Office
                 </p>
               </div>
 
@@ -479,16 +500,19 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                     <Phone className="w-5 h-5" />
                   </div>
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700">
-                    Customer Support Phone (24×7)
+                    Official Support &amp; Verification Phone
                   </div>
                   <a
-                    href="tel:+919570571516"
+                    href="tel:+917710080992"
                     className="block text-base sm:text-lg font-black text-slate-950 font-mono hover:text-amber-700"
                   >
-                    +91-9570571516
+                    +91 7710080992
                   </a>
-                  <p className="text-xs text-slate-500">
-                    Available 24 Hours, 7 Days a Week for bookings, live driver tracking &amp; emergency support.
+                  <p className="text-xs text-slate-600">
+                    24×7 Dispatch &amp; WhatsApp Desk:{' '}
+                    <a href="tel:+919570571516" className="font-mono font-bold text-slate-900 underline">
+                      +91-9570571516
+                    </a>
                   </p>
                 </div>
 
@@ -501,13 +525,13 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                     Official Email &amp; Grievance Desk
                   </div>
                   <a
-                    href="mailto:safarindiacabs01@gmail.com"
+                    href="mailto:avinashmishra08548@gmail.com"
                     className="block text-sm sm:text-base font-black text-slate-950 break-all hover:text-blue-700"
                   >
-                    safarindiacabs01@gmail.com
+                    avinashmishra08548@gmail.com
                   </a>
                   <p className="text-xs text-slate-500">
-                    For GST invoices, corporate inquiries, refund status, and privacy/data requests.
+                    Dispatch Email: safarindiacabs01@gmail.com · For GST invoices, refunds &amp; verification.
                   </p>
                 </div>
 
@@ -517,36 +541,37 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                     <MapPin className="w-5 h-5" />
                   </div>
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">
-                    Official Registered Address
+                    Operated By &amp; Registered Address
                   </div>
-                  <address className="not-italic text-xs sm:text-sm font-black text-slate-950 leading-snug">
+                  <div className="text-xs sm:text-sm font-black text-slate-950">
+                    Aman (SAFARINDIACABS OPC PVT LTD)
+                  </div>
+                  <address className="not-italic text-xs font-bold text-slate-800 leading-snug">
                     H NO 143 STREET NO 4 JHARODA MAJRA NORTH DELHI BURARI 110084
                   </address>
-                  <p className="text-xs text-slate-500">
-                    New Delhi, Delhi – 110084, India
-                  </p>
                 </div>
               </div>
 
               <div className="bg-slate-900 text-white rounded-2xl p-5 sm:p-6 space-y-3">
                 <h2 className="text-base font-black text-amber-400">
-                  Grievance Officer &amp; Play Store Developer Compliance Contact
+                  Legal Entity, Grievance Officer &amp; Payment Gateway Compliance Details
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  In accordance with the Information Technology Act, 2000 and Consumer Protection (E-Commerce) Rules, 2020, the contact details of our Grievance &amp; Compliance Desk are provided below:
+                  In accordance with the Information Technology Act, 2000 and Consumer Protection (E-Commerce) Rules, 2020, the official legal entity and grievance contact details are provided below:
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-800/90 p-4 rounded-xl border border-slate-700">
                   <div>
-                    <span className="text-slate-400 block">Legal Entity / Brand Name:</span>
-                    <strong className="text-white">SafarIndiaCabs (safarindiacabs.com)</strong>
+                    <span className="text-slate-400 block">Operated by / Legal Name:</span>
+                    <strong className="text-white">Aman (SAFARINDIACABS OPC PVT LTD)</strong>
                   </div>
                   <div>
-                    <span className="text-slate-400 block">Official Support Email:</span>
-                    <strong className="text-amber-400">safarindiacabs01@gmail.com</strong>
+                    <span className="text-slate-400 block">Official Email:</span>
+                    <strong className="text-amber-400 break-all">avinashmishra08548@gmail.com</strong>
                   </div>
                   <div>
-                    <span className="text-slate-400 block">24×7 Helpline &amp; WhatsApp:</span>
-                    <strong className="text-white font-mono">+91-9570571516</strong>
+                    <span className="text-slate-400 block">Official Phone:</span>
+                    <strong className="text-white font-mono">+91 7710080992</strong>
+                    <span className="text-slate-400 block text-[11px] mt-0.5">24×7 Dispatch: +91-9570571516</span>
                   </div>
                   <div>
                     <span className="text-slate-400 block">Registered Office Address:</span>
@@ -556,6 +581,13 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2.5 pt-1">
+                  <a
+                    href="tel:+917710080992"
+                    className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-950 font-black text-xs inline-flex items-center gap-1.5 transition"
+                  >
+                    <Phone className="w-4 h-4 text-amber-600" />
+                    <span>Call +91 7710080992</span>
+                  </a>
                   <a
                     href={buildWhatsAppSchemeUrl(
                       SAFAR_CONTACT_INFO.whatsappRaw,
@@ -571,14 +603,14 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                     className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs inline-flex items-center gap-1.5 transition cursor-pointer"
                   >
                     <MessageSquare className="w-4 h-4 fill-current" />
-                    <span>Chat on WhatsApp (+91-9570571516)</span>
+                    <span>WhatsApp Desk (+91-9570571516)</span>
                   </a>
                   <a
-                    href="mailto:safarindiacabs01@gmail.com"
+                    href="mailto:avinashmishra08548@gmail.com"
                     className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs inline-flex items-center gap-1.5 transition"
                   >
                     <Mail className="w-4 h-4" />
-                    <span>Email safarindiacabs01@gmail.com</span>
+                    <span>Email avinashmishra08548@gmail.com</span>
                   </a>
                 </div>
               </div>
@@ -704,7 +736,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                     </button>
 
                     <a
-                      href={`mailto:safarindiacabs01@gmail.com?subject=${encodeURIComponent(
+                      href={`mailto:avinashmishra08548@gmail.com?subject=${encodeURIComponent(
                         'Account & Data Deletion Request - SafarIndiaCabs'
                       )}&body=${encodeURIComponent(
                         `Please delete my SafarIndiaCabs account and personal data.\nRegistered Mobile: +91 ${deletePhone}\nName: ${deleteName}`

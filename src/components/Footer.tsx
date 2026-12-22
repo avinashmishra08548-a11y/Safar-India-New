@@ -153,6 +153,31 @@ export const Footer: React.FC<FooterProps> = ({
               India's premier outstation taxi network. Providing verified chauffeurs, one-way rides with zero return fare, round trips, local hourly rentals, and airport transfers across 150+ Indian cities.
             </p>
 
+            <div className="rounded-xl bg-white border border-sky-200/80 p-3 space-y-1 text-[11px] text-slate-700 shadow-2xs">
+              <div className="font-extrabold text-slate-900">
+                Operated by / Legal Name:{' '}
+                <span className="text-sky-900">{SAFAR_CONTACT_INFO.legalName}</span>
+              </div>
+              <div>
+                <span className="font-semibold text-slate-500">Email:</span>{' '}
+                <a
+                  href={SAFAR_CONTACT_INFO.complianceMailtoHref}
+                  className="font-bold text-slate-900 hover:text-amber-700 underline underline-offset-2 break-all"
+                >
+                  {SAFAR_CONTACT_INFO.complianceEmail}
+                </a>
+              </div>
+              <div>
+                <span className="font-semibold text-slate-500">Phone:</span>{' '}
+                <a
+                  href={SAFAR_CONTACT_INFO.complianceTelHref}
+                  className="font-mono font-bold text-slate-900 hover:text-amber-700"
+                >
+                  {SAFAR_CONTACT_INFO.compliancePhoneDisplay}
+                </a>
+              </div>
+            </div>
+
             <div className="flex items-center gap-2 text-slate-700 font-semibold">
               <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>All India Tourist Permit (AITP) Verified Fleet</span>
@@ -246,6 +271,23 @@ export const Footer: React.FC<FooterProps> = ({
             </h3>
             <div className="space-y-2 text-slate-700">
               <a
+                href={SAFAR_CONTACT_INFO.complianceTelHref}
+                className="flex items-center gap-2.5 p-2.5 rounded-xl bg-white border border-slate-200 hover:border-amber-400 transition text-slate-900 shadow-2xs"
+              >
+                <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                  <Phone className="w-4 h-4 text-amber-600" />
+                </div>
+                <div>
+                  <div className="text-[10px] text-slate-500 font-bold uppercase">
+                    Official Phone (Legal &amp; Support)
+                  </div>
+                  <div className="font-bold text-xs sm:text-sm text-slate-900 font-mono">
+                    {SAFAR_CONTACT_INFO.compliancePhoneDisplay}
+                  </div>
+                </div>
+              </a>
+
+              <a
                 href={SAFAR_CONTACT_INFO.telHref}
                 className="flex items-center gap-2.5 p-2.5 rounded-xl bg-white border border-slate-200 hover:border-amber-400 transition text-slate-900 shadow-2xs"
               >
@@ -254,7 +296,7 @@ export const Footer: React.FC<FooterProps> = ({
                 </div>
                 <div>
                   <div className="text-[10px] text-slate-500 font-bold uppercase">
-                    Calling Helpline
+                    24×7 Dispatch Helpline
                   </div>
                   <div className="font-bold text-xs sm:text-sm text-slate-900 font-mono">
                     {SAFAR_CONTACT_INFO.phoneDisplay}
@@ -281,7 +323,7 @@ export const Footer: React.FC<FooterProps> = ({
               </a>
 
               <a
-                href={SAFAR_CONTACT_INFO.mailtoHref}
+                href={SAFAR_CONTACT_INFO.complianceMailtoHref}
                 className="flex items-center gap-2.5 p-2.5 rounded-xl bg-white border border-slate-200 hover:border-blue-400 transition text-slate-900 shadow-2xs"
               >
                 <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
@@ -289,10 +331,10 @@ export const Footer: React.FC<FooterProps> = ({
                 </div>
                 <div className="min-w-0">
                   <div className="text-[10px] text-slate-500 font-bold uppercase">
-                    Official Email
+                    Official Business Email
                   </div>
                   <div className="font-bold text-xs text-slate-900 truncate">
-                    {SAFAR_CONTACT_INFO.email}
+                    {SAFAR_CONTACT_INFO.complianceEmail}
                   </div>
                 </div>
               </a>
@@ -305,7 +347,10 @@ export const Footer: React.FC<FooterProps> = ({
                   <div className="text-[10px] text-slate-500 font-bold uppercase">
                     Registered Office Address
                   </div>
-                  <address className="not-italic font-semibold text-[11px] text-slate-800 leading-snug">
+                  <div className="font-extrabold text-[11px] text-slate-900">
+                    {SAFAR_CONTACT_INFO.legalName}
+                  </div>
+                  <address className="not-italic font-semibold text-[11px] text-slate-800 leading-snug mt-0.5">
                     {SAFAR_CONTACT_INFO.address}
                   </address>
                 </div>
@@ -325,13 +370,26 @@ export const Footer: React.FC<FooterProps> = ({
           </div>
         </div>
 
-        {/* Bottom Strip: Copyright & Interactive Policy Links (Owner Panel Removed from Footer) */}
-        <div className="border-t border-slate-200 pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-slate-600">
-          <div>
-            © {new Date().getFullYear()} <strong>Safar India Cabs</strong> (safarindiacabs.com). All rights reserved. Travel Smart.
+        {/* Bottom Strip: Legal Business Disclosure, Copyright & Interactive + Crawlable Policy Links */}
+        <div className="border-t border-slate-200 pt-6 flex flex-col gap-4 text-[11px] text-slate-600">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              © {new Date().getFullYear()} <strong>Safar India Cabs</strong> (safarindiacabs.com) — Operated by{' '}
+              <strong>{SAFAR_CONTACT_INFO.legalName}</strong>. All rights reserved.
+            </div>
+            <div className="font-medium text-slate-700">
+              Email:{' '}
+              <a href={SAFAR_CONTACT_INFO.complianceMailtoHref} className="font-bold text-slate-900 hover:text-amber-700">
+                {SAFAR_CONTACT_INFO.complianceEmail}
+              </a>{' '}
+              · Phone:{' '}
+              <a href={SAFAR_CONTACT_INFO.complianceTelHref} className="font-mono font-bold text-slate-900 hover:text-amber-700">
+                {SAFAR_CONTACT_INFO.compliancePhoneDisplay}
+              </a>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-4 font-semibold">
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3.5 gap-y-2 font-semibold">
             {onOpenReviews && (
               <>
                 <button
@@ -381,61 +439,70 @@ export const Footer: React.FC<FooterProps> = ({
               Fare Rules
             </button>
             <span>·</span>
-            <button
-              type="button"
-              onClick={() => handleSectionSelect('help', 'customer-support-top')}
-              className={`transition cursor-pointer ${
-                activeNavTab === 'help' && activeSectionId !== 'help-faqs-section'
-                  ? 'text-amber-700 font-extrabold underline underline-offset-4'
-                  : 'hover:text-slate-900'
-              }`}
+            <a
+              href="/privacy-policy.html"
+              onClick={(e) => {
+                if (onOpenLegalPolicy) {
+                  e.preventDefault();
+                  onOpenLegalPolicy('privacy');
+                }
+              }}
+              className="hover:text-amber-700 font-bold transition cursor-pointer"
             >
-              Customer Support
-            </button>
-            {onOpenLegalPolicy && (
-              <>
-                <span>·</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenLegalPolicy('privacy')}
-                  className="hover:text-amber-700 font-bold transition cursor-pointer"
-                >
-                  Privacy Policy
-                </button>
-                <span>·</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenLegalPolicy('terms')}
-                  className="hover:text-amber-700 font-bold transition cursor-pointer"
-                >
-                  Terms &amp; Conditions
-                </button>
-                <span>·</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenLegalPolicy('refund')}
-                  className="hover:text-amber-700 font-bold transition cursor-pointer"
-                >
-                  Cancellation &amp; Refund Policy
-                </button>
-                <span>·</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenLegalPolicy('contact')}
-                  className="hover:text-amber-700 font-bold transition cursor-pointer"
-                >
-                  Contact Us
-                </button>
-                <span>·</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenLegalPolicy('delete-account')}
-                  className="text-rose-700 hover:text-rose-800 font-bold transition cursor-pointer"
-                >
-                  Delete Account / Data
-                </button>
-              </>
-            )}
+              Privacy Policy
+            </a>
+            <span>·</span>
+            <a
+              href="/terms-and-conditions.html"
+              onClick={(e) => {
+                if (onOpenLegalPolicy) {
+                  e.preventDefault();
+                  onOpenLegalPolicy('terms');
+                }
+              }}
+              className="hover:text-amber-700 font-bold transition cursor-pointer"
+            >
+              Terms &amp; Conditions
+            </a>
+            <span>·</span>
+            <a
+              href="/refund-policy.html"
+              onClick={(e) => {
+                if (onOpenLegalPolicy) {
+                  e.preventDefault();
+                  onOpenLegalPolicy('refund');
+                }
+              }}
+              className="hover:text-amber-700 font-bold transition cursor-pointer"
+            >
+              Cancellation &amp; Refund Policy
+            </a>
+            <span>·</span>
+            <a
+              href="/contact-us.html"
+              onClick={(e) => {
+                if (onOpenLegalPolicy) {
+                  e.preventDefault();
+                  onOpenLegalPolicy('contact');
+                }
+              }}
+              className="hover:text-amber-700 font-bold transition cursor-pointer"
+            >
+              Contact Us
+            </a>
+            <span>·</span>
+            <a
+              href="/delete-account.html"
+              onClick={(e) => {
+                if (onOpenLegalPolicy) {
+                  e.preventDefault();
+                  onOpenLegalPolicy('delete-account');
+                }
+              }}
+              className="text-rose-700 hover:text-rose-800 font-bold transition cursor-pointer"
+            >
+              Delete Account / Data
+            </a>
           </div>
         </div>
       </div>

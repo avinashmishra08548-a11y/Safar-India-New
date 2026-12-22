@@ -568,21 +568,45 @@ export const HelpSupportView: React.FC<HelpSupportViewProps> = ({
             <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
               <MapPin className="w-6 h-6" />
             </div>
-            <div>
+            <div className="space-y-1">
               <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 block">
-                Official Registered Business Address
+                Operated By &amp; Official Registered Business Address
               </span>
-              <address className="not-italic text-sm sm:text-base font-black text-slate-950 mt-0.5">
+              <div className="text-sm sm:text-base font-black text-slate-950">
+                {SAFAR_CONTACT_INFO.legalName}
+              </div>
+              <address className="not-italic text-xs sm:text-sm font-bold text-slate-800">
                 {SAFAR_CONTACT_INFO.address}
               </address>
-              <span className="text-xs text-slate-500 font-medium mt-0.5 block">
-                Email: {SAFAR_CONTACT_INFO.email} · Customer Care: +91-9570571516
-              </span>
+              <div className="text-xs text-slate-600 font-medium flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <span>
+                  Email:{' '}
+                  <a href={SAFAR_CONTACT_INFO.complianceMailtoHref} className="font-bold text-slate-900 underline">
+                    {SAFAR_CONTACT_INFO.complianceEmail}
+                  </a>
+                </span>
+                <span>·</span>
+                <span>
+                  Phone:{' '}
+                  <a href={SAFAR_CONTACT_INFO.complianceTelHref} className="font-mono font-bold text-slate-900">
+                    {SAFAR_CONTACT_INFO.compliancePhoneDisplay}
+                  </a>
+                </span>
+                <span>·</span>
+                <span>24×7 Dispatch: +91-9570571516</span>
+              </div>
             </div>
           </div>
 
           {onOpenLegalPolicy && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onOpenLegalPolicy('contact')}
+                className="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs transition cursor-pointer"
+              >
+                Contact Us
+              </button>
               <button
                 type="button"
                 onClick={() => onOpenLegalPolicy('privacy')}
